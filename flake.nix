@@ -59,6 +59,10 @@
           src = pkgs.lib.cleanSource ./.;
           cargoLock.lockFile = ./Cargo.lock;
 
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.sqlite ];
+          nativeCheckInputs = [ pkgs.git ];
+
           meta = {
             description = "Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding agents";
             homepage = "https://github.com/hakulab/agent-memory";

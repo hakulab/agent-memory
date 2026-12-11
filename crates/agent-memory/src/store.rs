@@ -1,0 +1,494 @@
+use std::fs;
+use std::io;
+use std::path::PathBuf;
+
+use jiff::Timestamp;
+
+use crate::error::{Error, Result};
+use crate::fs_util::atomic_write;
+use crate::markdown::{parse_memory, render_memory, render_memory_md, slugify, validate_slug};
+use crate::model::{
+    Frontmatter, Memory, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, generate_memory_id,
+    parse_ttl,
+};
+use crate::paths::StorePaths;
+use crate::state::{ConsolidateLock, DreamState};
+
+/// Markdown single-source-of-truth memory store.
+#[derive(Debug, Clone)]
+pub struct Store {
+    paths: StorePaths,
+}
+
+impl Store {
+    /// Opens a store at `paths`, ensuring both scope directories exist.
+    pub fn open(paths: StorePaths) -> Result<Self> {
+        fs::create_dir_all(paths.memories_dir(MemoryScope::Project))?;
+        fs::create_dir_all(paths.memories_dir(MemoryScope::User))?;
+        Ok(Self { paths })
+    }
+
+    /// Returns the resolved filesystem paths for this store.
+    pub fn paths(&self) -> &StorePaths {
+        &self.paths
+    }
+
+    /// Creates a new memory file atomically and refreshes `MEMORY.md`.
+    pub fn create(&self, input: NewMemory) -> Result<Memory> {
+        self.create_at(input, Timestamp::now())
+    }
+
+    /// Reads and parses a single memory by `scope` and `slug`.
+    pub fn get(&self, scope: MemoryScope, slug: &str) -> Result<Memory> {
+        validate_slug(slug)?;
+        let path = self.paths.memory_file(scope, slug);
+        let raw = match fs::read_to_string(&path) {
+            Ok(content) => content,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(Error::NotFound(slug.to_owned()));
+            }
+            Err(err) => return Err(err.into()),
+        };
+        parse_memory(slug, &raw)
+    }
+
+    /// Applies `patch` to an existing memory, writes it atomically, and
+    /// refreshes `MEMORY.md`.
+    pub fn update(&self, scope: MemoryScope, slug: &str, patch: MemoryPatch) -> Result<Memory> {
+        let mut memory = self.get(scope, slug)?;
+        let now = Timestamp::now();
+
+        if let Some(name) = patch.name {
+            memory.frontmatter.name = name;
+        }
+        if let Some(description) = patch.description {
+            memory.frontmatter.description = description;
+        }
+        if let Some(kind) = patch.kind {
+            memory.frontmatter.kind = kind;
+        }
+        if let Some(status) = patch.status {
+            memory.frontmatter.status = status;
+        }
+        if let Some(body) = patch.body {
+            memory.body = body;
+        }
+        if let Some(ttl_update) = patch.ttl {
+            if let Some(ttl) = ttl_update {
+                let expires = compute_expires(now, &ttl)?;
+                memory.frontmatter.ttl = Some(ttl);
+                memory.frontmatter.expires = Some(expires);
+            } else {
+                memory.frontmatter.ttl = None;
+                memory.frontmatter.expires = None;
+            }
+        }
+        if let Some(tags) = patch.tags {
+            memory.frontmatter.tags = tags;
+        }
+        if let Some(sources) = patch.sources {
+            memory.frontmatter.sources = sources;
+        }
+        if let Some(verify_paths) = patch.verify_paths {
+            memory.frontmatter.verify_paths = verify_paths;
+        }
+        if let Some(verify_symbols) = patch.verify_symbols {
+            memory.frontmatter.verify_symbols = verify_symbols;
+        }
+        if let Some(verified_commit) = patch.verified_commit {
+            memory.frontmatter.verified_commit = verified_commit;
+        }
+        if let Some(last_verified) = patch.last_verified {
+            memory.frontmatter.last_verified = last_verified;
+        }
+        if let Some(promotion) = patch.promotion {
+            memory.frontmatter.promotion = promotion;
+        }
+        if let Some(proposal) = patch.proposal {
+            memory.frontmatter.proposal = proposal;
+        }
+
+        memory.frontmatter.updated_at = now;
+        self.write_memory(&memory)?;
+        self.rebuild_memory_md(scope)?;
+
+        Ok(memory)
+    }
+
+    /// Deletes a memory file and refreshes `MEMORY.md`.
+    pub fn delete(&self, scope: MemoryScope, slug: &str) -> Result<()> {
+        validate_slug(slug)?;
+        let path = self.paths.memory_file(scope, slug);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(Error::NotFound(slug.to_owned()));
+            }
+            Err(err) => return Err(err.into()),
+        }
+        self.rebuild_memory_md(scope)?;
+        Ok(())
+    }
+
+    /// Lists all memories in `scope`, sorted by `updated_at DESC, slug ASC`.
+    pub fn list(&self, scope: MemoryScope) -> Result<Vec<Memory>> {
+        let dir = self.paths.memories_dir(scope);
+        let entries = match fs::read_dir(&dir) {
+            Ok(iter) => iter,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err.into()),
+        };
+
+        let mut memories = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+                continue;
+            }
+            let Some(slug) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let raw = fs::read_to_string(&path)?;
+            memories.push(parse_memory(slug, &raw)?);
+        }
+
+        sort_memories(&mut memories);
+        Ok(memories)
+    }
+
+    /// Lists all memories across project and user scopes, sorted by
+    /// `updated_at DESC, slug ASC`.
+    pub fn list_all(&self) -> Result<Vec<Memory>> {
+        let mut memories = self.list(MemoryScope::Project)?;
+        memories.extend(self.list(MemoryScope::User)?);
+        sort_memories(&mut memories);
+        Ok(memories)
+    }
+
+    /// Marks `old_slug` as [`MemoryStatus::Superseded`] and creates its
+    /// replacement with bidirectional links, returning `(old, new)`.
+    pub fn supersede(
+        &self,
+        scope: MemoryScope,
+        old_slug: &str,
+        mut replacement: NewMemory,
+    ) -> Result<(Memory, Memory)> {
+        let mut old = self.get(scope, old_slug)?;
+        let now = Timestamp::now();
+        replacement.scope = scope;
+
+        let mut new_memory = build_new_memory(replacement, now)?;
+        if self.paths.memory_file(scope, &new_memory.slug).exists() {
+            return Err(Error::AlreadyExists(new_memory.slug));
+        }
+
+        new_memory.frontmatter.supersedes = Some(old.frontmatter.id.clone());
+        old.frontmatter.status = MemoryStatus::Superseded;
+        old.frontmatter.superseded_by = Some(new_memory.frontmatter.id.clone());
+        old.frontmatter.invalidated_at = Some(now);
+        old.frontmatter.updated_at = now;
+
+        self.write_memory(&new_memory)?;
+        self.write_memory(&old)?;
+        self.rebuild_memory_md(scope)?;
+
+        Ok((old, new_memory))
+    }
+
+    /// Marks an existing memory with a non-active `status`, records
+    /// `invalidated_at`, and refreshes `MEMORY.md`.
+    pub fn invalidate(
+        &self,
+        scope: MemoryScope,
+        slug: &str,
+        status: MemoryStatus,
+    ) -> Result<Memory> {
+        let mut memory = self.get(scope, slug)?;
+        let now = Timestamp::now();
+        memory.frontmatter.status = status;
+        memory.frontmatter.invalidated_at = Some(now);
+        memory.frontmatter.updated_at = now;
+
+        self.write_memory(&memory)?;
+        self.rebuild_memory_md(scope)?;
+
+        Ok(memory)
+    }
+
+    /// Rebuilds and atomically writes `MEMORY.md` for `scope`.
+    pub fn rebuild_memory_md(&self, scope: MemoryScope) -> Result<PathBuf> {
+        let memories = self.list_valid(scope)?;
+        let rendered = render_memory_md(&memories, Timestamp::now());
+        let path = self.paths.memory_md(scope);
+        atomic_write(&path, rendered.as_bytes())?;
+        Ok(path)
+    }
+
+    /// Loads the project's [`DreamState`].
+    pub fn load_dream_state(&self) -> Result<DreamState> {
+        DreamState::load(&self.paths.dream_state_file())
+    }
+
+    /// Saves the project's [`DreamState`] atomically.
+    pub fn save_dream_state(&self, state: &DreamState) -> Result<()> {
+        state.save(&self.paths.dream_state_file())
+    }
+
+    /// Acquires the project's non-blocking consolidation lock.
+    pub fn try_lock_consolidate(&self) -> Result<ConsolidateLock> {
+        ConsolidateLock::try_acquire(&self.paths.consolidate_lock_file())
+    }
+
+    fn list_valid(&self, scope: MemoryScope) -> Result<Vec<Memory>> {
+        let dir = self.paths.memories_dir(scope);
+        let entries = match fs::read_dir(&dir) {
+            Ok(iter) => iter,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(err) => return Err(err.into()),
+        };
+
+        let mut memories = Vec::new();
+        for entry in entries {
+            let entry = entry?;
+            let path = entry.path();
+            if !entry.file_type()?.is_file() {
+                continue;
+            }
+            if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
+                continue;
+            }
+            let Some(slug) = path.file_stem().and_then(|stem| stem.to_str()) else {
+                continue;
+            };
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            if let Ok(memory) = parse_memory(slug, &raw) {
+                memories.push(memory);
+            }
+        }
+
+        sort_memories(&mut memories);
+        Ok(memories)
+    }
+
+    fn create_at(&self, input: NewMemory, now: Timestamp) -> Result<Memory> {
+        let scope = input.scope;
+        let memory = build_new_memory(input, now)?;
+        let path = self.paths.memory_file(scope, &memory.slug);
+        if path.exists() {
+            return Err(Error::AlreadyExists(memory.slug));
+        }
+
+        self.write_memory(&memory)?;
+        self.rebuild_memory_md(scope)?;
+
+        Ok(memory)
+    }
+
+    fn write_memory(&self, memory: &Memory) -> Result<()> {
+        let path = self
+            .paths
+            .memory_file(memory.frontmatter.scope, &memory.slug);
+        let rendered = render_memory(memory)?;
+        atomic_write(&path, rendered.as_bytes())
+    }
+}
+
+fn build_new_memory(input: NewMemory, now: Timestamp) -> Result<Memory> {
+    let slug = input.slug.unwrap_or_else(|| slugify(&input.name));
+    validate_slug(&slug)?;
+
+    let expires = match &input.ttl {
+        Some(ttl) => Some(compute_expires(now, ttl)?),
+        None => None,
+    };
+
+    let frontmatter = Frontmatter {
+        id: generate_memory_id(now, &slug),
+        name: input.name,
+        description: input.description,
+        kind: input.kind,
+        scope: input.scope,
+        status: MemoryStatus::Active,
+        created_at: now,
+        updated_at: now,
+        ttl: input.ttl,
+        expires,
+        invalidated_at: None,
+        supersedes: None,
+        superseded_by: None,
+        tags: input.tags,
+        sources: input.sources,
+        verify_paths: input.verify_paths,
+        verify_symbols: input.verify_symbols,
+        verified_commit: input.verified_commit,
+        last_verified: None,
+        promotion: None,
+        proposal: None,
+    };
+
+    Ok(Memory {
+        slug,
+        frontmatter,
+        body: input.body,
+    })
+}
+
+fn compute_expires(now: Timestamp, ttl: &str) -> Result<Timestamp> {
+    let delta = parse_ttl(ttl)?;
+    now.checked_add(delta)
+        .map_err(|_| Error::InvalidTtl(ttl.to_owned()))
+}
+
+fn sort_memories(memories: &mut [Memory]) {
+    memories.sort_by(|left, right| {
+        right
+            .frontmatter
+            .updated_at
+            .cmp(&left.frontmatter.updated_at)
+            .then_with(|| left.slug.cmp(&right.slug))
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::model::MemoryKind;
+    use crate::paths::PathEnv;
+
+    fn test_store() -> (TempDir, Store) {
+        let temp = TempDir::new().unwrap();
+        let env = PathEnv {
+            home: Some(temp.path().join("home")),
+            xdg_data_home: Some(temp.path().join("data")),
+            xdg_cache_home: Some(temp.path().join("cache")),
+            agent_memory_dir: Some(temp.path().join("project")),
+            agent_memory_cache_dir: None,
+        };
+        let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+        let store = Store::open(paths).unwrap();
+        (temp, store)
+    }
+
+    fn new_memory(name: &str, scope: MemoryScope) -> NewMemory {
+        NewMemory {
+            slug: None,
+            name: name.to_owned(),
+            description: format!("Description for {name}"),
+            kind: MemoryKind::Semantic,
+            scope,
+            body: format!("Body for {name}\n"),
+            ttl: None,
+            tags: vec!["core".to_owned()],
+            sources: Vec::new(),
+            verify_paths: Vec::new(),
+            verify_symbols: Vec::new(),
+            verified_commit: None,
+        }
+    }
+
+    #[test]
+    fn crud_lifecycle_updates_files_and_memory_md() {
+        let (_temp, store) = test_store();
+
+        let created = store
+            .create(new_memory("Cache Policy", MemoryScope::Project))
+            .unwrap();
+        assert_eq!(created.slug, "cache-policy");
+        assert!(
+            fs::read_to_string(store.paths().memory_md(MemoryScope::Project))
+                .unwrap()
+                .contains("cache-policy.md")
+        );
+
+        let duplicate = store.create(new_memory("Cache Policy", MemoryScope::Project));
+        assert!(matches!(duplicate, Err(Error::AlreadyExists(_))));
+
+        let updated = store
+            .update(
+                MemoryScope::Project,
+                "cache-policy",
+                MemoryPatch {
+                    description: Some("Updated cache policy".to_owned()),
+                    ttl: Some(Some("7d".to_owned())),
+                    ..MemoryPatch::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.frontmatter.description, "Updated cache policy");
+        assert_eq!(updated.frontmatter.ttl.as_deref(), Some("7d"));
+        assert!(updated.frontmatter.expires.is_some());
+
+        let fetched = store.get(MemoryScope::Project, "cache-policy").unwrap();
+        assert_eq!(fetched, updated);
+
+        store.delete(MemoryScope::Project, "cache-policy").unwrap();
+        assert!(matches!(
+            store.get(MemoryScope::Project, "cache-policy"),
+            Err(Error::NotFound(_))
+        ));
+        assert!(
+            !fs::read_to_string(store.paths().memory_md(MemoryScope::Project))
+                .unwrap()
+                .contains("cache-policy.md")
+        );
+    }
+
+    #[test]
+    fn supersede_links_old_and_new_memories_and_hides_old_from_index() {
+        let (_temp, store) = test_store();
+        let original = store
+            .create(new_memory("Old Rule", MemoryScope::Project))
+            .unwrap();
+
+        let (superseded, replacement) = store
+            .supersede(
+                MemoryScope::Project,
+                &original.slug,
+                new_memory("New Rule", MemoryScope::Project),
+            )
+            .unwrap();
+
+        assert_eq!(superseded.frontmatter.status, MemoryStatus::Superseded);
+        assert_eq!(
+            superseded.frontmatter.superseded_by.as_deref(),
+            Some(replacement.frontmatter.id.as_str())
+        );
+        assert!(superseded.frontmatter.invalidated_at.is_some());
+        assert_eq!(
+            replacement.frontmatter.supersedes.as_deref(),
+            Some(superseded.frontmatter.id.as_str())
+        );
+
+        let index = fs::read_to_string(store.paths().memory_md(MemoryScope::Project)).unwrap();
+        assert!(!index.contains("old-rule.md"));
+        assert!(index.contains("new-rule.md"));
+    }
+
+    #[test]
+    fn invalidate_and_list_all_span_project_and_user_scopes() {
+        let (_temp, store) = test_store();
+        store
+            .create(new_memory("Project Note", MemoryScope::Project))
+            .unwrap();
+        store
+            .create(new_memory("User Preference", MemoryScope::User))
+            .unwrap();
+
+        let invalidated = store
+            .invalidate(MemoryScope::Project, "project-note", MemoryStatus::Stale)
+            .unwrap();
+        let all = store.list_all().unwrap();
+
+        assert_eq!(invalidated.frontmatter.status, MemoryStatus::Stale);
+        assert!(invalidated.frontmatter.invalidated_at.is_some());
+        assert_eq!(all.len(), 2);
+    }
+}

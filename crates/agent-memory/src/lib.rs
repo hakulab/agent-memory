@@ -1,3 +1,26 @@
+pub mod error;
+mod fs_util;
+pub mod index;
+pub mod markdown;
+pub mod model;
+pub mod paths;
+pub mod state;
+pub mod store;
+
+pub use error::{Error, Result};
+pub use index::{MemoryIndex, SearchHit, SearchQuery, SyncReport};
+pub use markdown::{
+    MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, parse_memory, render_memory, render_memory_md,
+    slugify, validate_slug,
+};
+pub use model::{
+    Frontmatter, Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory,
+    PromotionInfo, ProposalInfo, generate_memory_id, parse_ttl,
+};
+pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git_remote};
+pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
+pub use store::Store;
+
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 pub const USAGE: &str = "\
@@ -7,7 +30,7 @@ Options:
   -h, --help     Print help
   -V, --version  Print version";
 
-pub fn render_cli(args: &[String]) -> Result<String, String> {
+pub fn render_cli(args: &[String]) -> std::result::Result<String, String> {
     match args
         .iter()
         .map(String::as_str)
