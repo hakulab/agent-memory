@@ -537,7 +537,7 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64, limit: usize) -> (String, 
         sql.push_str(" ORDER BY m.updated_at_ms DESC, m.slug ASC");
     }
 
-    if query.tags.is_empty() {
+    if query.tags.is_empty() && query.include_expired {
         sql.push_str(" LIMIT ?");
         values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
     }
@@ -962,6 +962,44 @@ mod tests {
             })
             .unwrap();
         assert_eq!(at_expiry, Vec::new());
+    }
+
+    #[test]
+    fn search_limit_does_not_under_return_when_same_ms_expired_row_ranks_first() {
+        let (_temp, store) = test_store();
+        seed_memory(
+            &store,
+            "z-active",
+            "Active Entry",
+            "Still valid",
+            "Active body.\n",
+            None,
+        );
+        seed_memory(
+            &store,
+            "a-expiring",
+            "Expiring Entry",
+            "Expires at exact timestamp",
+            "Expiring body.\n",
+            Some("1h"),
+        );
+
+        let mut index = MemoryIndex::open_in_memory().unwrap();
+        index.sync(store.paths()).unwrap();
+
+        let expiring = store.get(MemoryScope::Project, "a-expiring").unwrap();
+        let expires = expiring.frontmatter.expires.unwrap();
+
+        let hits = index
+            .search(&SearchQuery {
+                limit: Some(1),
+                now: Some(expires),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].slug, "z-active");
     }
 
     #[test]

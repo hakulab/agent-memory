@@ -367,6 +367,15 @@ mod tests {
     }
 
     #[test]
+    fn from_process_resolves_xdg_dirs_when_home_is_set() {
+        if env::var_os("HOME").is_some() {
+            let env = PathEnv::from_process();
+            assert!(env.xdg_data_home.is_some());
+            assert!(env.xdg_cache_home.is_some());
+        }
+    }
+
+    #[test]
     fn resolve_prefers_agent_memory_dir_override() {
         let temp = TempDir::new().unwrap();
         let override_dir = temp.path().join("custom-store");
@@ -514,15 +523,6 @@ mod tests {
                 .join(&plain_paths.project_key.raw)
                 .join("index.sqlite")
         );
-    }
-
-    #[test]
-    fn from_process_resolves_xdg_dirs_when_home_is_set() {
-        if env::var_os("HOME").is_some() {
-            let env = PathEnv::from_process();
-            assert!(env.xdg_data_home.is_some());
-            assert!(env.xdg_cache_home.is_some());
-        }
     }
 
     #[test]
