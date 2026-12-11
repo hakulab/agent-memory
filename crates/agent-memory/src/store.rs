@@ -370,10 +370,27 @@ mod tests {
         assert_eq!(updated.frontmatter.ttl.as_deref(), Some("7d"));
         assert!(updated.frontmatter.expires.is_some());
 
+        let cleared_ttl = store
+            .update(
+                MemoryScope::Project,
+                "cache-policy",
+                MemoryPatch {
+                    ttl: Some(None),
+                    ..MemoryPatch::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(cleared_ttl.frontmatter.ttl, None);
+        assert_eq!(cleared_ttl.frontmatter.expires, None);
+
         let fetched = store.get(MemoryScope::Project, "cache-policy").unwrap();
-        assert_eq!(fetched, updated);
+        assert_eq!(fetched, cleared_ttl);
 
         store.delete(MemoryScope::Project, "cache-policy").unwrap();
+        assert!(matches!(
+            store.delete(MemoryScope::Project, "cache-policy"),
+            Err(Error::NotFound(_))
+        ));
         assert!(matches!(
             store.get(MemoryScope::Project, "cache-policy"),
             Err(Error::NotFound(_))

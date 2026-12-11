@@ -517,6 +517,15 @@ mod tests {
     }
 
     #[test]
+    fn from_process_resolves_xdg_dirs_when_home_is_set() {
+        if env::var_os("HOME").is_some() {
+            let env = PathEnv::from_process();
+            assert!(env.xdg_data_home.is_some());
+            assert!(env.xdg_cache_home.is_some());
+        }
+    }
+
+    #[test]
     fn resolve_returns_path_resolution_error_when_xdg_and_home_are_missing() {
         let temp = TempDir::new().unwrap();
 

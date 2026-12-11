@@ -1,6 +1,7 @@
 # agent-memory
 
 [![CI](https://github.com/hakulab/agent-memory/actions/workflows/ci.yml/badge.svg)][ci]
+[![Coverage](https://codecov.io/gh/hakulab/agent-memory/graph/badge.svg)][codecov]
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)][license]
 
 `agent-memory` is a local-first, harness-agnostic Rust memory and auto-dream engine for AI coding agents.
@@ -22,5 +23,6 @@ Copyright (c) 2026 [Hakula]. Licensed under the [MIT License][license].
 
 [agents]: AGENTS.md
 [ci]: https://github.com/hakulab/agent-memory/actions/workflows/ci.yml
+[codecov]: https://codecov.io/gh/hakulab/agent-memory
 [Hakula]: https://hakula.xyz
 [license]: LICENSE
