@@ -150,8 +150,8 @@ impl Store {
         Ok(memories)
     }
 
-    /// Marks `old_slug` as [`MemoryStatus::Superseded`] and creates its
-    /// replacement with bidirectional links, returning `(old, new)`.
+    /// Marks `old_slug` as [`MemoryStatus::Superseded`] and creates its replacement with
+    /// bidirectional links, returning `(old, new)`.
     pub fn supersede(
         &self,
         scope: MemoryScope,
@@ -182,8 +182,7 @@ impl Store {
         Ok((old, new_memory))
     }
 
-    /// Marks an existing memory with a non-active `status`, records
-    /// `invalidated_at`, and refreshes `MEMORY.md`.
+    /// Sets a non-active `status` and `invalidated_at` on a memory, then refreshes `MEMORY.md`.
     pub fn invalidate(
         &self,
         scope: MemoryScope,

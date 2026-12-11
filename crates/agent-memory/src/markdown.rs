@@ -33,8 +33,8 @@ pub fn slugify(input: &str) -> String {
     slug
 }
 
-/// Validates that `slug` is non-empty lowercase ASCII `[a-z0-9-]` with no
-/// leading or trailing hyphen, parent traversal, or path separators.
+/// Validates that `slug` is non-empty lowercase ASCII `[a-z0-9-]` with no leading or trailing
+/// hyphen, parent traversal, or path separators.
 pub fn validate_slug(slug: &str) -> Result<()> {
     let valid = !slug.is_empty()
         && !slug.starts_with('-')
@@ -52,9 +52,8 @@ pub fn validate_slug(slug: &str) -> Result<()> {
 
 /// Parses a memory Markdown document with YAML frontmatter.
 ///
-/// Handles both LF and CRLF line endings without rewriting body line endings,
-/// and stops frontmatter scanning at the first closing `---` or `...` line so
-/// horizontal rules inside the body stay intact.
+/// Handles LF and CRLF endings without rewriting body line endings, and stops frontmatter scanning
+/// at the first closing `---` or `...` line so horizontal rules inside the body stay intact.
 pub fn parse_memory(slug: &str, raw: &str) -> Result<Memory> {
     validate_slug(slug)?;
 
@@ -99,8 +98,8 @@ pub fn render_memory(memory: &Memory) -> Result<String> {
     Ok(out)
 }
 
-/// Renders the compact `MEMORY.md` index for active memories, enforcing
-/// [`MAX_MEMORY_MD_LINES`] and [`MAX_MEMORY_MD_BYTES`] (including any marker).
+/// Renders the compact `MEMORY.md` index for active memories, enforcing [`MAX_MEMORY_MD_LINES`]
+/// and [`MAX_MEMORY_MD_BYTES`] (including any marker).
 pub fn render_memory_md(memories: &[Memory], now: Timestamp) -> String {
     const HEADER: &str = "# Memory Index\n\n";
     const HEADER_LINES: usize = 2;

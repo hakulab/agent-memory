@@ -38,8 +38,7 @@ impl Default for DreamState {
 }
 
 impl DreamState {
-    /// Loads dream state from `path`, returning [`DreamState::default`] when
-    /// the file does not exist.
+    /// Loads dream state from `path`, returning [`DreamState::default`] if the file is missing.
     pub fn load(path: &Path) -> Result<Self> {
         match fs::read(path) {
             Ok(bytes) => {
@@ -103,8 +102,8 @@ impl ConsolidateLock {
 
 impl Drop for ConsolidateLock {
     fn drop(&mut self) {
-        // Explicitly unlock before closing so a concurrent `fork` before `exec`
-        // cannot keep the open file description locked past drop.
+        // Explicitly unlock before closing so a concurrent `fork` before `exec` cannot keep the
+        // open file description locked past drop.
         _ = self.file.unlock();
     }
 }

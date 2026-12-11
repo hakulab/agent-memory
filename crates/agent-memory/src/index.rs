@@ -199,8 +199,8 @@ pub struct MemoryIndex {
 }
 
 impl MemoryIndex {
-    /// Opens or creates the SQLite cache at `path`, auto-rebuilding on schema
-    /// version mismatch or database corruption.
+    /// Opens or creates the SQLite cache at `path`, auto-rebuilding on schema version mismatch
+    /// or database corruption.
     pub fn open(path: &Path) -> Result<Self> {
         if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
             fs::create_dir_all(parent)?;
@@ -319,8 +319,8 @@ impl MemoryIndex {
         self.sync(paths)
     }
 
-    /// Searches the index with BM25 weighting (`name` > `description` > `tags`
-    /// > `verify_symbols` > `body`) and read-time expiration filtering.
+    /// Searches the index with BM25 weighting (`name` > `description` > `tags` > `verify_symbols`
+    /// > `body`) and read-time expiration filtering.
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<SearchHit>> {
         let limit = query.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
         if limit == 0 {

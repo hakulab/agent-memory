@@ -147,8 +147,7 @@ impl StorePaths {
     }
 }
 
-/// Normalizes SSH, HTTPS, HTTP, and SCP-style Git remote URLs into canonical
-/// lowercase `host/org/repo` form.
+/// Normalizes SSH, HTTPS, HTTP, and SCP Git remote URLs to lowercase `host/org/repo` form.
 pub fn normalize_git_remote(remote: &str) -> String {
     let trimmed = remote.trim();
     let raw = match gix_url::parse(trimmed.as_bytes()) {
