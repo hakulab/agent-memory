@@ -86,6 +86,9 @@ pub enum Command {
 
     /// Import memories from a Claude Code memory directory.
     MigrateClaude(MigrateClaudeArgs),
+
+    /// Run a protocol server over stdio.
+    Serve(ServeArgs),
 }
 
 /// CLI scope argument mapping to [`MemoryScope`].
@@ -360,6 +363,14 @@ pub struct MigrateClaudeArgs {
     pub dry_run: bool,
 }
 
+/// Arguments for `agent-memory serve`.
+#[derive(Debug, Args)]
+pub struct ServeArgs {
+    /// Serve the Model Context Protocol (MCP) over stdio.
+    #[arg(long, required = true)]
+    pub mcp: bool,
+}
+
 pub(crate) struct CliContext {
     pub cwd: PathBuf,
     pub env: PathEnv,
@@ -395,5 +406,6 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Gc(args) => commands::gc(&ctx, &args),
         Command::Status => commands::status(&ctx),
         Command::MigrateClaude(args) => commands::migrate_claude(&ctx, args),
+        Command::Serve(args) => commands::serve(&ctx, &args),
     }
 }

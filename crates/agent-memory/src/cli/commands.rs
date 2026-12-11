@@ -10,15 +10,16 @@ use serde::Serialize;
 use crate::cli::output;
 use crate::cli::{
     CliContext, DeleteArgs, GcArgs, IndexArgs, ListArgs, MigrateClaudeArgs, ReadArgs, SearchArgs,
-    SupersedeArgs, VerifyArgs, WriteArgs,
+    ServeArgs, SupersedeArgs, VerifyArgs, WriteArgs,
 };
 use crate::error::{Error, Result};
-use crate::fs_util::{git_stdout, list_markdown_files};
+use crate::fs_util::{list_markdown_files, resolve_repo_root};
 use crate::gc::{GcOptions, run_gc};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{
     MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, parse_memory, slugify, validate_slug,
 };
+use crate::mcp;
 use crate::migrate::{MigrateClaudeOptions, migrate_claude as run_migrate_claude};
 use crate::model::{
     Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, parse_ttl,
@@ -397,6 +398,15 @@ pub(crate) fn migrate_claude(ctx: &CliContext, args: MigrateClaudeArgs) -> Resul
     output::print_migrate_claude(&report, ctx.json)
 }
 
+pub(crate) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {
+    if args.mcp {
+        let stdin = io::stdin();
+        let stdout = io::stdout();
+        mcp::serve(stdin.lock(), stdout.lock(), &ctx.cwd, &ctx.env)?;
+    }
+    Ok(())
+}
+
 fn scan_memories_readonly(paths: &StorePaths, scope: MemoryScope) -> Result<Vec<Memory>> {
     let mut memories = Vec::new();
     for entry in list_markdown_files(&paths.memories_dir(scope))? {
@@ -430,11 +440,6 @@ fn open_store(paths: &StorePaths, dry_run: bool) -> Result<Store> {
     } else {
         Store::open(paths.clone())
     }
-}
-
-fn resolve_repo_root(cwd: &Path) -> PathBuf {
-    git_stdout(cwd, &["rev-parse", "--show-toplevel"])
-        .map_or_else(|| cwd.to_path_buf(), PathBuf::from)
 }
 
 fn inspect_scope_readonly(

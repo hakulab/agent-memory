@@ -367,3 +367,40 @@ fn human_output_renders_subcommands_cleanly() {
     assert_eq!(missing_err.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&missing_err.stderr).starts_with("error:"));
 }
+
+#[test]
+fn serve_mcp_handles_stdio_session_end_to_end() {
+    let env = TestEnv::new();
+    let session = indoc! {r#"
+        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}
+        {"jsonrpc":"2.0","method":"notifications/initialized"}
+        {"jsonrpc":"2.0","id":2,"method":"tools/list"}
+        {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_write","arguments":{"name":"Stdio Memory","description":"Stored through MCP","body":"Persisted over stdio.\n"}}}
+        {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"Persisted"}}}
+        {"jsonrpc":"2.0","id":5,"method":"ping"}
+        "#
+    };
+
+    let output = env.cmd_with_stdin(&["serve", "--mcp"], Some(session));
+
+    assert!(
+        output.status.success(),
+        "serve --mcp failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let replies: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 5);
+    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert!(replies[2]["result"].get("isError").is_none());
+
+    let hits_text = replies[3]["result"]["content"][0]["text"].as_str().unwrap();
+    let hits: Value = serde_json::from_str(hits_text).unwrap();
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    assert_eq!(hits[0]["slug"], "stdio-memory");
+    assert_eq!(replies[4]["result"], serde_json::json!({}));
+}

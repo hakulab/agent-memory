@@ -40,6 +40,9 @@ agent-memory gc --prune --older-than 30d
 agent-memory supersede build-hooks --name "Build Hooks V2" --description "Updated workflow"
 agent-memory delete build-hooks-v2
 agent-memory migrate-claude --dry-run
+
+# Serve the MCP tool server over stdio
+agent-memory serve --mcp
 ```
 
 ## Development
