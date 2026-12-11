@@ -4,8 +4,10 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use crate::cli::commands::{DeleteOutput, IndexOutput, ScopeStatus, StatusOutput, SupersedeOutput};
+use crate::dream::DreamPreflightReport;
 use crate::error::Result;
 use crate::gc::{GcAction, GcReport};
+use crate::hooks::{HookOutcome, format_hook_output};
 use crate::index::SearchHit;
 use crate::migrate::{MigrateAction, MigrateReport};
 use crate::model::Memory;
@@ -196,6 +198,47 @@ pub(crate) fn print_gc(report: &GcReport, json: bool) -> Result<()> {
             GcAction::Deleted => "deleted",
         };
         println!("  {} ({}): {action}", entry.slug, entry.scope);
+    }
+    Ok(())
+}
+
+pub(crate) fn print_dream_preflight(report: &DreamPreflightReport, json: bool) -> Result<()> {
+    if json {
+        return print_json(report);
+    }
+
+    println!(
+        "dream-preflight: dry_run={} lock_acquired={} verify_drifted={} gc_expired={} transcripts={}",
+        report.dry_run,
+        report.lock_acquired,
+        report.verify.drifted,
+        report.gc.marked_expired,
+        report.transcripts.transcripts.len()
+    );
+    if let Some(backup) = &report.backup {
+        println!(
+            "backup: {} (files_copied={} pruned_backups={})",
+            backup.backup_dir.display(),
+            backup.files_copied,
+            backup.pruned_backups
+        );
+    }
+    println!();
+    print!("{}", report.prompt);
+    if !report.prompt.ends_with('\n') {
+        println!();
+    }
+    Ok(())
+}
+
+pub(crate) fn print_hook(outcome: &HookOutcome, json: bool) -> Result<()> {
+    if json {
+        return print_json(outcome);
+    }
+
+    let formatted = format_hook_output(outcome)?;
+    if !formatted.is_empty() {
+        println!("{formatted}");
     }
     Ok(())
 }

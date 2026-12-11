@@ -31,6 +31,10 @@ pub enum Error {
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
 
+    /// Configuration value failed validation.
+    #[error("invalid configuration: {0}")]
+    InvalidConfig(String),
+
     /// Dream state file has an unsupported schema version.
     #[error("unsupported dream state schema version: {0}")]
     UnsupportedSchemaVersion(u32),
@@ -50,6 +54,10 @@ pub enum Error {
     /// JSON serialization or deserialization failed.
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
+
+    /// Failed to parse TOML configuration.
+    #[error("toml error: {0}")]
+    Toml(#[from] toml::de::Error),
 
     /// SQLite operation failed.
     #[error("sqlite error: {0}")]

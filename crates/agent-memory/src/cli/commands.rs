@@ -9,12 +9,15 @@ use serde::Serialize;
 
 use crate::cli::output;
 use crate::cli::{
-    CliContext, DeleteArgs, GcArgs, IndexArgs, ListArgs, MigrateClaudeArgs, ReadArgs, SearchArgs,
-    ServeArgs, SupersedeArgs, VerifyArgs, WriteArgs,
+    CliContext, DeleteArgs, DreamArgs, GcArgs, HookArgs, IndexArgs, ListArgs, MigrateClaudeArgs,
+    ReadArgs, SearchArgs, ServeArgs, SupersedeArgs, VerifyArgs, WriteArgs,
 };
+use crate::config::load_config;
+use crate::dream::{DreamPreflightOptions, run_preflight};
 use crate::error::{Error, Result};
 use crate::fs_util::{list_markdown_files, resolve_repo_root};
 use crate::gc::{GcOptions, run_gc};
+use crate::hooks::{HookEvent, handle_hook, parse_event_from_stdin};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{
     MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, parse_memory, slugify, validate_slug,
@@ -28,6 +31,7 @@ use crate::ox_plugin;
 use crate::paths::StorePaths;
 use crate::state::DreamState;
 use crate::store::Store;
+use crate::transcripts::TranscriptEnv;
 use crate::verify::{VerifyOptions, verify_store};
 
 #[derive(Debug, Serialize)]
@@ -363,6 +367,53 @@ pub(crate) fn gc(ctx: &CliContext, args: &GcArgs) -> Result<()> {
     )?;
 
     output::print_gc(&report, ctx.json)
+}
+
+pub(crate) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
+    if !args.preflight {
+        return Err(Error::InvalidArgument(
+            "only --preflight mode is supported".to_owned(),
+        ));
+    }
+
+    let config = load_config(&ctx.cwd, &ctx.paths, &ctx.env)?;
+    let store = open_store(&ctx.paths, args.dry_run)?;
+    let transcript_env = TranscriptEnv::from_process();
+    let report = run_preflight(
+        &store,
+        &config,
+        &transcript_env,
+        &DreamPreflightOptions {
+            cwd: ctx.cwd.clone(),
+            scope: args.scope.map(MemoryScope::from),
+            dry_run: args.dry_run,
+            now: Timestamp::now(),
+        },
+    )?;
+
+    output::print_dream_preflight(&report, ctx.json)
+}
+
+pub(crate) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
+    let event = if let Some(event) = args.event {
+        HookEvent::from(event)
+    } else {
+        let mut input = String::new();
+        io::stdin().read_to_string(&mut input)?;
+        parse_event_from_stdin(&input)?
+    };
+
+    let config = load_config(&ctx.cwd, &ctx.paths, &ctx.env)?;
+    let store = Store::from_paths(ctx.paths.clone());
+    let outcome = handle_hook(
+        &store,
+        &config,
+        args.harness.into(),
+        event,
+        Timestamp::now(),
+    )?;
+
+    output::print_hook(&outcome, ctx.json)
 }
 
 pub(crate) fn status(ctx: &CliContext) -> Result<()> {

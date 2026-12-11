@@ -51,6 +51,7 @@ pub struct PathEnv {
     pub home: Option<PathBuf>,
     pub xdg_data_home: Option<PathBuf>,
     pub xdg_cache_home: Option<PathBuf>,
+    pub xdg_config_home: Option<PathBuf>,
     pub agent_memory_dir: Option<PathBuf>,
     pub agent_memory_cache_dir: Option<PathBuf>,
 }
@@ -65,9 +66,33 @@ impl PathEnv {
                 .or_else(|| xdg.as_ref().map(Xdg::data_dir)),
             xdg_cache_home: non_empty_env("XDG_CACHE_HOME")
                 .or_else(|| xdg.as_ref().map(Xdg::cache_dir)),
+            xdg_config_home: non_empty_env("XDG_CONFIG_HOME")
+                .or_else(|| xdg.as_ref().map(Xdg::config_dir)),
             agent_memory_dir: non_empty_env("AGENT_MEMORY_DIR"),
             agent_memory_cache_dir: non_empty_env("AGENT_MEMORY_CACHE_DIR"),
         }
+    }
+
+    /// Returns the global user configuration file path, if XDG config or `HOME` is available.
+    pub fn config_file(&self) -> Option<PathBuf> {
+        if let Some(xdg) = &self.xdg_config_home {
+            return Some(xdg.join("agent-memory").join("config.toml"));
+        }
+        self.home.as_ref().map(|home| {
+            home.join(".config")
+                .join("agent-memory")
+                .join("config.toml")
+        })
+    }
+
+    /// Returns the base XDG data directory, falling back to `$HOME/.local/share`.
+    pub fn data_home(&self) -> Option<PathBuf> {
+        if let Some(xdg) = &self.xdg_data_home {
+            return Some(xdg.clone());
+        }
+        self.home
+            .as_ref()
+            .map(|home| home.join(".local").join("share"))
     }
 }
 
@@ -143,6 +168,16 @@ impl StorePaths {
     /// Returns the project's `consolidate.lock` path.
     pub fn consolidate_lock_file(&self) -> PathBuf {
         self.project_dir.join("consolidate.lock")
+    }
+
+    /// Returns the project's pre-consolidation backup directory.
+    pub fn backups_dir(&self) -> PathBuf {
+        self.project_dir.join("backups")
+    }
+
+    /// Returns the project-level configuration file path.
+    pub fn project_config_file(&self) -> PathBuf {
+        self.project_dir.join("config.toml")
     }
 }
 
@@ -352,7 +387,41 @@ mod tests {
             let env = PathEnv::from_process();
             assert!(env.xdg_data_home.is_some());
             assert!(env.xdg_cache_home.is_some());
+            assert!(env.xdg_config_home.is_some());
         }
+    }
+
+    #[test]
+    fn path_env_helpers_prefer_xdg_and_fall_back_to_home() {
+        let temp = TempDir::new().unwrap();
+        let xdg_env = PathEnv {
+            home: Some(temp.path().join("home")),
+            xdg_data_home: Some(temp.path().join("xdg-data")),
+            xdg_cache_home: None,
+            xdg_config_home: Some(temp.path().join("xdg-config")),
+            agent_memory_dir: None,
+            agent_memory_cache_dir: None,
+        };
+        let home_only = PathEnv {
+            home: Some(temp.path().join("home")),
+            ..PathEnv::default()
+        };
+
+        assert_eq!(
+            xdg_env.config_file(),
+            Some(temp.path().join("xdg-config/agent-memory/config.toml"))
+        );
+        assert_eq!(xdg_env.data_home(), Some(temp.path().join("xdg-data")));
+        assert_eq!(
+            home_only.config_file(),
+            Some(temp.path().join("home/.config/agent-memory/config.toml"))
+        );
+        assert_eq!(
+            home_only.data_home(),
+            Some(temp.path().join("home/.local/share"))
+        );
+        assert_eq!(PathEnv::default().config_file(), None);
+        assert_eq!(PathEnv::default().data_home(), None);
     }
 
     #[test]
@@ -364,6 +433,7 @@ mod tests {
             home: Some(temp.path().join("home")),
             xdg_data_home: None,
             xdg_cache_home: None,
+            xdg_config_home: None,
             agent_memory_dir: Some(override_dir),
             agent_memory_cache_dir: None,
         };
@@ -372,6 +442,11 @@ mod tests {
 
         assert_eq!(paths.project_key.source, ProjectKeySource::EnvOverride);
         assert_eq!(paths.project_dir, expected_dir);
+        assert_eq!(paths.backups_dir(), expected_dir.join("backups"));
+        assert_eq!(
+            paths.project_config_file(),
+            expected_dir.join("config.toml")
+        );
         assert!(paths.project_key.raw.starts_with("custom-store-"));
         assert_eq!(
             paths.cache_db,
@@ -396,6 +471,7 @@ mod tests {
             home: Some(temp.path().join("home")),
             xdg_data_home: None,
             xdg_cache_home: None,
+            xdg_config_home: None,
             agent_memory_dir: Some(override_dir.clone()),
             agent_memory_cache_dir: None,
         };
@@ -435,6 +511,7 @@ mod tests {
             home: Some(temp.path().join("home")),
             xdg_data_home: Some(temp.path().join("data")),
             xdg_cache_home: Some(temp.path().join("cache")),
+            xdg_config_home: None,
             agent_memory_dir: None,
             agent_memory_cache_dir: None,
         };
@@ -485,6 +562,7 @@ mod tests {
             home: Some(temp.path().join("home")),
             xdg_data_home: None,
             xdg_cache_home: None,
+            xdg_config_home: None,
             agent_memory_dir: None,
             agent_memory_cache_dir: Some(temp.path().join("custom-cache")),
         };
