@@ -18,26 +18,23 @@ use crate::paths::StorePaths;
 const SCHEMA_VERSION: i32 = 1;
 const DEFAULT_SEARCH_LIMIT: usize = 20;
 
-const PRAGMAS_SQL: &str = indoc! {
-    "
+const PRAGMAS_SQL: &str = indoc! {"
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = 5000;
-"
+    "
 };
 
-const DROP_SCHEMA_SQL: &str = indoc! {
-    "
+const DROP_SCHEMA_SQL: &str = indoc! {"
     DROP TRIGGER IF EXISTS memories_ai;
     DROP TRIGGER IF EXISTS memories_ad;
     DROP TRIGGER IF EXISTS memories_au;
     DROP TABLE IF EXISTS memories_fts;
     DROP TABLE IF EXISTS memories;
-"
+    "
 };
 
-const SCHEMA_SQL: &str = indoc! {
-    "
+const SCHEMA_SQL: &str = indoc! {"
     CREATE TABLE memories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         memory_id TEXT NOT NULL,
@@ -95,11 +92,10 @@ const SCHEMA_SQL: &str = indoc! {
         INSERT INTO memories_fts(rowid, name, description, tags, verify_symbols, body)
         VALUES (new.id, new.name, new.description, new.tags, new.verify_symbols, new.body);
     END;
-"
+    "
 };
 
-const UPSERT_ROW_SQL: &str = indoc! {
-    "
+const UPSERT_ROW_SQL: &str = indoc! {"
     INSERT INTO memories (
         memory_id, scope, slug, name, description, kind, status,
         tags, tags_json, verify_symbols, body,
@@ -128,38 +124,31 @@ const UPSERT_ROW_SQL: &str = indoc! {
         expires_ms = excluded.expires_ms,
         file_mtime_ns = excluded.file_mtime_ns,
         file_size = excluded.file_size,
-        content_sha256 = excluded.content_sha256
-"
+        content_sha256 = excluded.content_sha256"
 };
 
-const UPDATE_FILE_META_SQL: &str = indoc! {
-    "
+const UPDATE_FILE_META_SQL: &str = indoc! {"
     UPDATE memories
     SET file_mtime_ns = ?1, file_size = ?2
-    WHERE scope = ?3 AND slug = ?4
-"
+    WHERE scope = ?3 AND slug = ?4"
 };
 
-const SEARCH_FTS_SELECT_SQL: &str = indoc! {
-    "
+const SEARCH_FTS_SELECT_SQL: &str = indoc! {"
     SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires,
            -bm25(memories_fts, 10.0, 8.0, 5.0, 4.0, 1.0) AS score,
            snippet(memories_fts, 4, '[', ']', '...', 16) AS snippet
     FROM memories_fts
     JOIN memories m ON m.id = memories_fts.rowid
-    WHERE memories_fts MATCH ?
-"
+    WHERE memories_fts MATCH ?"
 };
 
-const SEARCH_BROWSE_SELECT_SQL: &str = indoc! {
-    "
+const SEARCH_BROWSE_SELECT_SQL: &str = indoc! {"
     SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires,
            0.0 AS score, NULL AS snippet
     FROM memories m
-    WHERE 1 = 1
-"
+    WHERE 1 = 1"
 };
 
 /// Filter and ranking options for [`MemoryIndex::search`].
@@ -729,12 +718,11 @@ mod tests {
             .memory_file(MemoryScope::Project, "broken-note");
         fs::write(
             &corrupt_path,
-            indoc! {
-                "
+            indoc! {"
                 ---
                 not: valid: frontmatter
                 ---
-            "
+                "
             },
         )
         .unwrap();

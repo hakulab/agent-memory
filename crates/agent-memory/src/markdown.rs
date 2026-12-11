@@ -274,8 +274,7 @@ mod tests {
                 promotion: None,
                 proposal: None,
             },
-            body: indoc! {
-                "
+            body: indoc! {"
                 # Notes
 
                 First paragraph.
@@ -283,7 +282,7 @@ mod tests {
                 ---
 
                 Second paragraph after a horizontal rule.
-            "
+                "
             }
             .to_owned(),
         }
