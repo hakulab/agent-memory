@@ -24,6 +24,7 @@ use crate::migrate::{MigrateClaudeOptions, migrate_claude as run_migrate_claude}
 use crate::model::{
     Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, parse_ttl,
 };
+use crate::ox_plugin;
 use crate::paths::StorePaths;
 use crate::state::DreamState;
 use crate::store::Store;
@@ -399,10 +400,12 @@ pub(crate) fn migrate_claude(ctx: &CliContext, args: MigrateClaudeArgs) -> Resul
 }
 
 pub(crate) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
     if args.mcp {
-        let stdin = io::stdin();
-        let stdout = io::stdout();
         mcp::serve(stdin.lock(), stdout.lock(), &ctx.cwd, &ctx.env)?;
+    } else if args.ox_plugin {
+        ox_plugin::serve(stdin.lock(), stdout.lock(), &ctx.cwd, &ctx.env)?;
     }
     Ok(())
 }

@@ -404,3 +404,43 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
     assert_eq!(hits[0]["slug"], "stdio-memory");
     assert_eq!(replies[4]["result"], serde_json::json!({}));
 }
+
+#[test]
+fn serve_ox_plugin_handles_stdio_session_end_to_end() {
+    let env = TestEnv::new();
+    let session = indoc! {r#"
+        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1}}
+        {"jsonrpc":"2.0","id":2,"method":"tool/call","params":{"name":"memory_write","arguments":{"name":"Plugin Note","description":"Created via ox-plugin","body":"Persisted through ox-plugin.\n"}}}
+        {"jsonrpc":"2.0","id":3,"method":"prompt/sections","params":{"trusted":true}}
+        {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"status"}}
+        {"jsonrpc":"2.0","id":5,"method":"hook/invoke","params":{"event":"SessionEnd"}}
+        {"jsonrpc":"2.0","id":6,"method":"shutdown"}
+        "#
+    };
+
+    let output = env.cmd_with_stdin(&["serve", "--ox-plugin"], Some(session));
+
+    assert!(
+        output.status.success(),
+        "serve --ox-plugin failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let replies: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 6);
+    assert_eq!(replies[0]["result"]["name"], "agent-memory");
+    assert_eq!(replies[0]["result"]["tools"].as_array().unwrap().len(), 7);
+    assert!(replies[1]["result"].get("is_error").is_none());
+    assert!(
+        replies[2]["result"]["sections"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Plugin Note")
+    );
+    assert_eq!(replies[3]["result"]["mode"], "markdown");
+    assert_eq!(replies[4]["result"], serde_json::json!({}));
+    assert_eq!(replies[5]["result"], serde_json::json!({}));
+}

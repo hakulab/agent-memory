@@ -6,7 +6,7 @@ mod output;
 use std::env;
 use std::path::PathBuf;
 
-use clap::{Args, CommandFactory as _, Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, CommandFactory as _, Parser, Subcommand, ValueEnum};
 
 use crate::error::Result;
 use crate::model::{MemoryKind, MemoryScope, MemoryStatus};
@@ -365,10 +365,19 @@ pub struct MigrateClaudeArgs {
 
 /// Arguments for `agent-memory serve`.
 #[derive(Debug, Args)]
+#[command(group(
+    ArgGroup::new("mode")
+        .required(true)
+        .multiple(false)
+))]
 pub struct ServeArgs {
     /// Serve the Model Context Protocol (MCP) over stdio.
-    #[arg(long, required = true)]
+    #[arg(long, group = "mode")]
     pub mcp: bool,
+
+    /// Serve the `ox-protocol` v1 plugin interface over stdio.
+    #[arg(long, group = "mode")]
+    pub ox_plugin: bool,
 }
 
 pub(crate) struct CliContext {

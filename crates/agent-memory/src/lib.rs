@@ -10,6 +10,7 @@ pub mod markdown;
 pub mod mcp;
 pub mod migrate;
 pub mod model;
+pub mod ox_plugin;
 pub mod paths;
 pub mod state;
 pub mod store;
