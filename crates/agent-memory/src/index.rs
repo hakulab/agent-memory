@@ -1,6 +1,7 @@
+//! Derived SQLite FTS5 search index backed by the Markdown store.
+
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use indoc::indoc;
@@ -9,7 +10,7 @@ use rusqlite::types::Value;
 use rusqlite::{Connection, ErrorCode, Row, TransactionBehavior, params, params_from_iter};
 
 use crate::error::{Error, Result};
-use crate::fs_util::{mtime_ns, sha256_hex};
+use crate::fs_util::{list_markdown_files, mtime_ns, sha256_hex};
 use crate::markdown::parse_memory;
 use crate::model::{Memory, MemoryKind, MemoryScope, MemoryStatus};
 use crate::paths::StorePaths;
@@ -17,21 +18,26 @@ use crate::paths::StorePaths;
 const SCHEMA_VERSION: i32 = 1;
 const DEFAULT_SEARCH_LIMIT: usize = 20;
 
-const PRAGMAS_SQL: &str = indoc! {"
+const PRAGMAS_SQL: &str = indoc! {
+    "
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = 5000;
-"};
+"
+};
 
-const DROP_SCHEMA_SQL: &str = indoc! {"
+const DROP_SCHEMA_SQL: &str = indoc! {
+    "
     DROP TRIGGER IF EXISTS memories_ai;
     DROP TRIGGER IF EXISTS memories_ad;
     DROP TRIGGER IF EXISTS memories_au;
     DROP TABLE IF EXISTS memories_fts;
     DROP TABLE IF EXISTS memories;
-"};
+"
+};
 
-const SCHEMA_SQL: &str = indoc! {"
+const SCHEMA_SQL: &str = indoc! {
+    "
     CREATE TABLE memories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         memory_id TEXT NOT NULL,
@@ -73,19 +79,27 @@ const SCHEMA_SQL: &str = indoc! {"
     END;
 
     CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
-        INSERT INTO memories_fts(memories_fts, rowid, name, description, tags, verify_symbols, body)
-        VALUES ('delete', old.id, old.name, old.description, old.tags, old.verify_symbols, old.body);
+        INSERT INTO memories_fts(
+            memories_fts, rowid, name, description, tags, verify_symbols, body
+        ) VALUES (
+            'delete', old.id, old.name, old.description, old.tags, old.verify_symbols, old.body
+        );
     END;
 
     CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
-        INSERT INTO memories_fts(memories_fts, rowid, name, description, tags, verify_symbols, body)
-        VALUES ('delete', old.id, old.name, old.description, old.tags, old.verify_symbols, old.body);
+        INSERT INTO memories_fts(
+            memories_fts, rowid, name, description, tags, verify_symbols, body
+        ) VALUES (
+            'delete', old.id, old.name, old.description, old.tags, old.verify_symbols, old.body
+        );
         INSERT INTO memories_fts(rowid, name, description, tags, verify_symbols, body)
         VALUES (new.id, new.name, new.description, new.tags, new.verify_symbols, new.body);
     END;
-"};
+"
+};
 
-const UPSERT_ROW_SQL: &str = indoc! {"
+const UPSERT_ROW_SQL: &str = indoc! {
+    "
     INSERT INTO memories (
         memory_id, scope, slug, name, description, kind, status,
         tags, tags_json, verify_symbols, body,
@@ -115,9 +129,19 @@ const UPSERT_ROW_SQL: &str = indoc! {"
         file_mtime_ns = excluded.file_mtime_ns,
         file_size = excluded.file_size,
         content_sha256 = excluded.content_sha256
-"};
+"
+};
 
-const SEARCH_FTS_SELECT_SQL: &str = indoc! {"
+const UPDATE_FILE_META_SQL: &str = indoc! {
+    "
+    UPDATE memories
+    SET file_mtime_ns = ?1, file_size = ?2
+    WHERE scope = ?3 AND slug = ?4
+"
+};
+
+const SEARCH_FTS_SELECT_SQL: &str = indoc! {
+    "
     SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires,
            -bm25(memories_fts, 10.0, 8.0, 5.0, 4.0, 1.0) AS score,
@@ -125,15 +149,18 @@ const SEARCH_FTS_SELECT_SQL: &str = indoc! {"
     FROM memories_fts
     JOIN memories m ON m.id = memories_fts.rowid
     WHERE memories_fts MATCH ?
-"};
+"
+};
 
-const SEARCH_BROWSE_SELECT_SQL: &str = indoc! {"
+const SEARCH_BROWSE_SELECT_SQL: &str = indoc! {
+    "
     SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires,
            0.0 AS score, NULL AS snippet
     FROM memories m
     WHERE 1 = 1
-"};
+"
+};
 
 /// Filter and ranking options for [`MemoryIndex::search`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -166,8 +193,7 @@ pub struct SearchHit {
     pub snippet: Option<String>,
 }
 
-/// Summary of changes applied during [`MemoryIndex::sync`] or
-/// [`MemoryIndex::rebuild`].
+/// Summary of changes applied during [`MemoryIndex::sync`] or [`MemoryIndex::rebuild`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SyncReport {
     pub added: usize,
@@ -204,16 +230,17 @@ impl MemoryIndex {
 
     /// Opens an ephemeral in-memory SQLite FTS5 index.
     pub fn open_in_memory() -> Result<Self> {
-        let conn = Connection::open_in_memory()?;
+        let mut conn = Connection::open_in_memory()?;
         apply_pragmas(&conn)?;
-        ensure_schema(&conn)?;
+        ensure_schema(&mut conn)?;
         Ok(Self { conn })
     }
 
     /// Incrementally synchronizes the index with Markdown files under `paths`.
     ///
-    /// Uses `(mtime_ns, file_size)` as a fast path, verifies changed files with
-    /// SHA-256, and skips corrupt Markdown files with warnings.
+    /// Uses `(mtime_ns, file_size)` as a fast path and verifies changed files with SHA-256.
+    /// Corrupt Markdown files emit warnings and are excluded from the index, removing any
+    /// previously indexed row for that file.
     pub fn sync(&mut self, paths: &StorePaths) -> Result<SyncReport> {
         let tx = self
             .conn
@@ -224,50 +251,31 @@ impl MemoryIndex {
 
         for scope in [MemoryScope::Project, MemoryScope::User] {
             let dir = paths.memories_dir(scope);
-            let entries = match fs::read_dir(&dir) {
-                Ok(iter) => iter,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-                Err(err) => return Err(err.into()),
-            };
-
-            for entry in entries {
-                let entry = entry?;
-                let path = entry.path();
-                if !entry.file_type()?.is_file() {
-                    continue;
-                }
-                if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
-                    continue;
-                }
-                let Some(slug) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                    continue;
-                };
-
-                let key = (scope.as_str().to_owned(), slug.to_owned());
-                seen.insert(key.clone());
-
-                let meta = entry.metadata()?;
-                let file_mtime = mtime_ns(&meta)?;
-                let file_size = i64::try_from(meta.len()).unwrap_or(i64::MAX);
+            for entry in list_markdown_files(&dir)? {
+                let key = (scope.as_str().to_owned(), entry.slug.clone());
+                let file_mtime = mtime_ns(&entry.metadata)?;
+                let file_size = i64::try_from(entry.metadata.len()).unwrap_or(i64::MAX);
 
                 if let Some(prev) = existing.get(&key)
                     && prev.mtime_ns == file_mtime
                     && prev.file_size == file_size
                 {
+                    seen.insert(key);
                     report.unchanged += 1;
                     continue;
                 }
 
-                let bytes = fs::read(&path)?;
+                let bytes = fs::read(&entry.path)?;
                 let sha = sha256_hex(&bytes);
 
                 if let Some(prev) = existing.get(&key)
                     && prev.content_sha256 == sha
                 {
                     tx.execute(
-                        "UPDATE memories SET file_mtime_ns = ?1, file_size = ?2 WHERE scope = ?3 AND slug = ?4",
+                        UPDATE_FILE_META_SQL,
                         params![file_mtime, file_size, &key.0, &key.1],
                     )?;
+                    seen.insert(key);
                     report.unchanged += 1;
                     continue;
                 }
@@ -277,20 +285,23 @@ impl MemoryIndex {
                     Err(err) => {
                         report
                             .warnings
-                            .push(format!("{}: invalid UTF-8: {err}", path.display()));
+                            .push(format!("{}: invalid UTF-8: {err}", entry.path.display()));
                         continue;
                     }
                 };
 
-                let memory = match parse_memory(slug, &raw) {
+                let memory = match parse_memory(&entry.slug, &raw) {
                     Ok(parsed) => parsed,
                     Err(err) => {
-                        report.warnings.push(format!("{}: {err}", path.display()));
+                        report
+                            .warnings
+                            .push(format!("{}: {err}", entry.path.display()));
                         continue;
                     }
                 };
 
                 upsert_row(&tx, scope, &memory, file_mtime, file_size, &sha)?;
+                seen.insert(key.clone());
                 if existing.contains_key(&key) {
                     report.updated += 1;
                 } else {
@@ -315,7 +326,7 @@ impl MemoryIndex {
 
     /// Drops and recreates the SQLite schema, then repopulates it from `paths`.
     pub fn rebuild(&mut self, paths: &StorePaths) -> Result<SyncReport> {
-        recreate_schema(&self.conn)?;
+        recreate_schema(&mut self.conn)?;
         self.sync(paths)
     }
 
@@ -328,7 +339,7 @@ impl MemoryIndex {
         }
 
         let now = query.now.unwrap_or_else(Timestamp::now);
-        let (sql, values) = build_search_sql(query, now.as_millisecond());
+        let (sql, values) = build_search_sql(query, now.as_millisecond(), limit);
 
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(values), read_raw_hit)?;
@@ -336,7 +347,7 @@ impl MemoryIndex {
         let mut hits = Vec::new();
         for row in rows {
             let raw = row?;
-            let Some(hit) = decode_search_hit(raw, &query.tags, now)? else {
+            let Some(hit) = decode_search_hit(raw, &query.tags, query.include_expired, now)? else {
                 continue;
             };
             hits.push(hit);
@@ -350,7 +361,7 @@ impl MemoryIndex {
 }
 
 fn open_and_init_file(path: &Path) -> Result<Connection> {
-    let conn = Connection::open(path)?;
+    let mut conn = Connection::open(path)?;
     apply_pragmas(&conn)?;
     let check: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
     if check != "ok" {
@@ -359,7 +370,7 @@ fn open_and_init_file(path: &Path) -> Result<Connection> {
             Some(check),
         )));
     }
-    ensure_schema(&conn)?;
+    ensure_schema(&mut conn)?;
     Ok(conn)
 }
 
@@ -368,7 +379,7 @@ fn apply_pragmas(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn ensure_schema(conn: &Connection) -> Result<()> {
+fn ensure_schema(conn: &mut Connection) -> Result<()> {
     let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     if version != SCHEMA_VERSION {
         recreate_schema(conn)?;
@@ -376,10 +387,12 @@ fn ensure_schema(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-fn recreate_schema(conn: &Connection) -> Result<()> {
-    conn.execute_batch(DROP_SCHEMA_SQL)?;
-    conn.execute_batch(SCHEMA_SQL)?;
-    conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+fn recreate_schema(conn: &mut Connection) -> Result<()> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    tx.execute_batch(DROP_SCHEMA_SQL)?;
+    tx.execute_batch(SCHEMA_SQL)?;
+    tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+    tx.commit()?;
     Ok(())
 }
 
@@ -477,22 +490,7 @@ fn upsert_row(
     Ok(())
 }
 
-struct RawHit {
-    id: String,
-    slug: String,
-    scope: String,
-    kind: String,
-    status: String,
-    name: String,
-    description: String,
-    tags_json: String,
-    updated_at: String,
-    expires: Option<String>,
-    rank_score: f64,
-    snippet: Option<String>,
-}
-
-fn build_search_sql(query: &SearchQuery, now_ms: i64) -> (String, Vec<Value>) {
+fn build_search_sql(query: &SearchQuery, now_ms: i64, limit: usize) -> (String, Vec<Value>) {
     let fts_query = sanitize_fts5_query(&query.text);
     let has_text = !fts_query.is_empty();
 
@@ -519,7 +517,7 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64) -> (String, Vec<Value>) {
     append_in_clause(&mut sql, &mut values, "m.status", &statuses);
 
     if !query.include_expired {
-        sql.push_str(" AND (m.expires_ms IS NULL OR m.expires_ms > ?)");
+        sql.push_str(" AND (m.expires_ms IS NULL OR m.expires_ms >= ?)");
         values.push(Value::Integer(now_ms));
     }
 
@@ -539,10 +537,15 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64) -> (String, Vec<Value>) {
         sql.push_str(" ORDER BY m.updated_at_ms DESC, m.slug ASC");
     }
 
+    if query.tags.is_empty() {
+        sql.push_str(" LIMIT ?");
+        values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
+    }
+
     (sql, values)
 }
 
-pub(crate) fn sanitize_fts5_query(raw: &str) -> String {
+fn sanitize_fts5_query(raw: &str) -> String {
     raw.split_whitespace()
         .map(|token| {
             let escaped = token.replace('"', "\"\"");
@@ -566,6 +569,21 @@ fn append_in_clause(sql: &mut String, values: &mut Vec<Value>, column: &str, ite
     sql.push(')');
 }
 
+struct RawHit {
+    id: String,
+    slug: String,
+    scope: String,
+    kind: String,
+    status: String,
+    name: String,
+    description: String,
+    tags_json: String,
+    updated_at: String,
+    expires: Option<String>,
+    rank_score: f64,
+    snippet: Option<String>,
+}
+
 fn read_raw_hit(row: &Row<'_>) -> rusqlite::Result<RawHit> {
     Ok(RawHit {
         id: row.get(0)?,
@@ -586,6 +604,7 @@ fn read_raw_hit(row: &Row<'_>) -> rusqlite::Result<RawHit> {
 fn decode_search_hit(
     raw: RawHit,
     required_tags: &[String],
+    include_expired: bool,
     now: Timestamp,
 ) -> Result<Option<SearchHit>> {
     let tags: Vec<String> = serde_json::from_str(&raw.tags_json)?;
@@ -603,6 +622,9 @@ fn decode_search_hit(
     let expires = raw.expires.as_deref().map(parse_timestamp).transpose()?;
 
     if status == MemoryStatus::Active && expires.is_some_and(|exp| now >= exp) {
+        if !include_expired {
+            return Ok(None);
+        }
         status = MemoryStatus::Expired;
     }
 
@@ -629,26 +651,10 @@ fn parse_timestamp(raw: &str) -> Result<Timestamp> {
 
 #[cfg(test)]
 mod tests {
-    use tempfile::TempDir;
-
     use super::*;
     use crate::model::{MemoryPatch, NewMemory};
-    use crate::paths::PathEnv;
     use crate::store::Store;
-
-    fn test_store() -> (TempDir, Store) {
-        let temp = TempDir::new().unwrap();
-        let env = PathEnv {
-            home: Some(temp.path().join("home")),
-            xdg_data_home: Some(temp.path().join("data")),
-            xdg_cache_home: Some(temp.path().join("cache")),
-            agent_memory_dir: Some(temp.path().join("project")),
-            agent_memory_cache_dir: None,
-        };
-        let paths = StorePaths::resolve(temp.path(), &env).unwrap();
-        let store = Store::open(paths).unwrap();
-        (temp, store)
-    }
+    use crate::test_support::test_store;
 
     fn seed_memory(
         store: &Store,
@@ -723,11 +729,13 @@ mod tests {
             .memory_file(MemoryScope::Project, "broken-note");
         fs::write(
             &corrupt_path,
-            indoc! {"
+            indoc! {
+                "
                 ---
                 not: valid: frontmatter
                 ---
-            "},
+            "
+            },
         )
         .unwrap();
 
@@ -771,6 +779,38 @@ mod tests {
         store.delete(MemoryScope::Project, "alpha").unwrap();
         let fourth = index.sync(store.paths()).unwrap();
         assert_eq!(fourth.removed, 1);
+    }
+
+    #[test]
+    fn sync_removes_previously_indexed_row_when_file_becomes_corrupt() {
+        let (_temp, store) = test_store();
+        seed_memory(
+            &store,
+            "fragile",
+            "Fragile Note",
+            "Will be corrupted",
+            "Searchable content\n",
+            None,
+        );
+
+        let mut index = MemoryIndex::open_in_memory().unwrap();
+        let initial = index.sync(store.paths()).unwrap();
+        assert_eq!(initial.added, 1);
+
+        let path = store.paths().memory_file(MemoryScope::Project, "fragile");
+        fs::write(&path, "---\nnot: valid: yaml\n---\n").unwrap();
+
+        let report = index.sync(store.paths()).unwrap();
+        let hits = index
+            .search(&SearchQuery {
+                text: "Fragile".to_owned(),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+
+        assert_eq!(report.removed, 1);
+        assert_eq!(report.warnings.len(), 1);
+        assert_eq!(hits, Vec::new());
     }
 
     #[test]
@@ -897,6 +937,31 @@ mod tests {
             .find(|hit| hit.slug == "short-lived")
             .unwrap();
         assert_eq!(expired_hit.status, MemoryStatus::Expired);
+
+        let short_lived = store.get(MemoryScope::Project, "short-lived").unwrap();
+        let expires = short_lived.frontmatter.expires.unwrap();
+        let sub_ms_before = expires
+            .checked_sub(jiff::SignedDuration::from_nanos(500))
+            .unwrap();
+
+        let sub_ms_active = index
+            .search(&SearchQuery {
+                text: "Cache".to_owned(),
+                now: Some(sub_ms_before),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        assert_eq!(sub_ms_active.len(), 1);
+        assert_eq!(sub_ms_active[0].slug, "short-lived");
+
+        let at_expiry = index
+            .search(&SearchQuery {
+                text: "Cache".to_owned(),
+                now: Some(expires),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        assert_eq!(at_expiry, Vec::new());
     }
 
     #[test]

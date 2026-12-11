@@ -1,16 +1,11 @@
-use std::env;
-use std::process::ExitCode;
+//! CLI entry point for `agent-memory`.
 
-fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
-    match agent_memory::render_cli(&args) {
-        Ok(output) => {
-            println!("{output}");
-            ExitCode::SUCCESS
-        }
-        Err(err) => {
-            eprintln!("{err}");
-            ExitCode::FAILURE
-        }
-    }
+use clap::Parser;
+
+#[derive(Debug, Parser)]
+#[command(name = "agent-memory", version, about)]
+struct Cli {}
+
+fn main() {
+    _ = Cli::parse();
 }

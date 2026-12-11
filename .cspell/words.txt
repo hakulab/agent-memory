@@ -5,14 +5,15 @@ direnv
 envrc
 hakula
 hakulab
-idents
 indoc
 nixfmt
 nixos
 nixpkgs
+noclobber
 oxalica
 pkgs
 pname
+replacen
 rsplit
 rusqlite
 rustc

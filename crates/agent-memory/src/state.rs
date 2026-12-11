@@ -1,3 +1,5 @@
+//! Persistent consolidation state and advisory file locking.
+
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -40,7 +42,13 @@ impl DreamState {
     /// the file does not exist.
     pub fn load(path: &Path) -> Result<Self> {
         match fs::read(path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+            Ok(bytes) => {
+                let state: Self = serde_json::from_slice(&bytes)?;
+                if state.schema_version != DREAM_STATE_SCHEMA_VERSION {
+                    return Err(Error::UnsupportedSchemaVersion(state.schema_version));
+                }
+                Ok(state)
+            }
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
             Err(err) => Err(err.into()),
         }
@@ -126,6 +134,20 @@ mod tests {
         let loaded = DreamState::load(&path).unwrap();
 
         assert_eq!(loaded, saved);
+    }
+
+    #[test]
+    fn dream_state_load_rejects_unsupported_schema_version() {
+        let temp = TempDir::new().unwrap();
+        let path = temp.path().join("dream-state.json");
+        let invalid = DreamState {
+            schema_version: DREAM_STATE_SCHEMA_VERSION + 1,
+            ..DreamState::default()
+        };
+        invalid.save(&path).unwrap();
+
+        let err = DreamState::load(&path);
+        assert!(matches!(err, Err(Error::UnsupportedSchemaVersion(2))));
     }
 
     #[test]
