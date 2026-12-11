@@ -8,6 +8,7 @@ use indoc::indoc;
 use jiff::Timestamp;
 use rusqlite::types::Value;
 use rusqlite::{Connection, ErrorCode, Row, TransactionBehavior, params, params_from_iter};
+use serde::Serialize;
 
 use crate::error::{Error, Result};
 use crate::fs_util::{list_markdown_files, mtime_ns, sha256_hex};
@@ -166,7 +167,7 @@ pub struct SearchQuery {
 }
 
 /// Ranked search result returned by [`MemoryIndex::search`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchHit {
     pub id: String,
     pub slug: String,
@@ -183,7 +184,7 @@ pub struct SearchHit {
 }
 
 /// Summary of changes applied during [`MemoryIndex::sync`] or [`MemoryIndex::rebuild`].
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
 pub struct SyncReport {
     pub added: usize,
     pub updated: usize,

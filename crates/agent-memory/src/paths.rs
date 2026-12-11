@@ -73,7 +73,7 @@ impl PathEnv {
 }
 
 /// Resolved filesystem locations for a project's memory store and cache.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StorePaths {
     pub project_key: ProjectKey,
     pub global_dir: PathBuf,

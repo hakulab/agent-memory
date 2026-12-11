@@ -4,14 +4,43 @@
 [![Coverage](https://codecov.io/gh/hakulab/agent-memory/graph/badge.svg)][codecov]
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)][license]
 
-`agent-memory` is a local-first, harness-agnostic Rust memory and auto-dream engine for AI coding agents.
-
-> [!NOTE]
-> `agent-memory` is in early development. The Markdown single-source-of-truth store and derived SQLite FTS5 search index are implemented, while the CLI subcommands and `dream` / `auto-dream` consolidation workflows are planned.
+`agent-memory` is a local-first, harness-agnostic Rust memory and verification engine for AI coding agents.
 
 ## Overview
 
-Long-lived agent memory tends to accumulate append-only notes that drift out of date and bloat the context window. Today, `agent-memory` provides a Markdown store with YAML frontmatter, a bounded `MEMORY.md` index, project-key resolution, and a rebuildable SQLite FTS5 search cache. Planned `dream` and `auto-dream` workflows will build on this foundation to merge duplicates, supersede contradicted facts, prune expired or stale notes, and graduate durable rules into `AGENTS.md`, skills, or plugins.
+`agent-memory` stores durable project and user memories as plain Markdown files with YAML frontmatter, maintains a bounded `MEMORY.md` index for prompt injection, and indexes entries in a rebuildable SQLite FTS5 cache with BM25 ranking. Deterministic verification checks recorded file paths, symbols, and Git commits against the working tree to flag drifted notes as stale without calling an LLM.
+
+## Usage
+
+Pass `--json` to any subcommand for machine-readable output, or `--cwd <PATH>` to target another workspace.
+
+```bash
+# Inspect resolved store paths and health without creating files
+agent-memory resolve
+agent-memory status
+
+# Create or update a memory with verification targets
+agent-memory write \
+  --name "Build Hooks" \
+  --description "Run repository hooks before pushing" \
+  --tag ci \
+  --verify-path flake.nix \
+  --verify-symbol run-hooks \
+  --body "Run nix develop -c run-hooks before pushing."
+
+# Read, list, search, verify, and prune memories
+agent-memory list --scope project --tag ci
+agent-memory read build-hooks
+agent-memory search "run-hooks"
+agent-memory verify --refresh-commit
+agent-memory index --rebuild --memory-md
+agent-memory gc --prune --older-than 30d
+
+# Supersede, delete, or import from Claude Code
+agent-memory supersede build-hooks --name "Build Hooks V2" --description "Updated workflow"
+agent-memory delete build-hooks-v2
+agent-memory migrate-claude --dry-run
+```
 
 ## Development
 

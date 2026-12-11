@@ -1,19 +1,29 @@
-//! Local-first Markdown memory store and SQLite FTS5 search cache.
+//! Local-first Markdown memory store, verification engine, and SQLite FTS5 search cache.
 
+pub mod cli;
 pub mod error;
 mod fs_util;
+pub mod gc;
 pub mod index;
 pub mod markdown;
+pub mod migrate;
 pub mod model;
 pub mod paths;
 pub mod state;
 pub mod store;
+pub mod verify;
 
+pub use cli::Cli;
 pub use error::{Error, Result};
+pub use gc::{GcAction, GcEntry, GcOptions, GcReport, run_gc};
 pub use index::{MemoryIndex, SearchHit, SearchQuery, SyncReport};
 pub use markdown::{
     MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, parse_memory, render_memory, render_memory_md,
     slugify, validate_slug,
+};
+pub use migrate::{
+    MigrateAction, MigrateClaudeOptions, MigrateEntry, MigrateReport, discover_claude_memory_dir,
+    encode_claude_project_path, map_claude_type, migrate_claude,
 };
 pub use model::{
     Frontmatter, Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory,
@@ -22,6 +32,10 @@ pub use model::{
 pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git_remote};
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
 pub use store::Store;
+pub use verify::{
+    DriftReason, VerifyEntry, VerifyOptions, VerifyOutcome, VerifyReport, verify_memory,
+    verify_store,
+};
 
 #[cfg(test)]
 pub(crate) mod test_support {
