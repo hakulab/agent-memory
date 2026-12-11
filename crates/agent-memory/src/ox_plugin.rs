@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::config::{DEFAULT_MIN_INTERVAL_HOURS, DEFAULT_MIN_SESSIONS};
 use crate::error::{Error, Result};
 use crate::fs_util::resolve_repo_root;
 use crate::index::{MemoryIndex, SearchHit, SearchQuery};
@@ -27,8 +28,6 @@ use crate::tools::{self, ToolContext, ToolSpec};
 use crate::verify::{VerifyOptions, VerifyOutcome, VerifyReport, verify_store};
 
 const PROTOCOL_VERSION: u32 = 1;
-const DEFAULT_AUTO_DREAM_SESSIONS: u64 = 5;
-const DEFAULT_AUTO_DREAM_HOURS: u64 = 24;
 const HOST_METHOD_COMPLETE: &str = "host/complete";
 const HOST_METHOD_EMIT_HINT: &str = "host/emit_hint";
 
@@ -67,8 +66,8 @@ struct PluginRuntimeConfig {
 impl Default for PluginRuntimeConfig {
     fn default() -> Self {
         Self {
-            auto_dream_sessions: DEFAULT_AUTO_DREAM_SESSIONS,
-            auto_dream_hours: DEFAULT_AUTO_DREAM_HOURS,
+            auto_dream_sessions: DEFAULT_MIN_SESSIONS,
+            auto_dream_hours: DEFAULT_MIN_INTERVAL_HOURS,
             dream_target: DreamModelTarget::Default,
             dream_max_tokens: None,
         }
@@ -91,10 +90,8 @@ impl TryFrom<PluginConfigInput> for PluginRuntimeConfig {
         };
 
         Ok(Self {
-            auto_dream_sessions: input
-                .auto_dream_sessions
-                .unwrap_or(DEFAULT_AUTO_DREAM_SESSIONS),
-            auto_dream_hours: input.auto_dream_hours.unwrap_or(DEFAULT_AUTO_DREAM_HOURS),
+            auto_dream_sessions: input.auto_dream_sessions.unwrap_or(DEFAULT_MIN_SESSIONS),
+            auto_dream_hours: input.auto_dream_hours.unwrap_or(DEFAULT_MIN_INTERVAL_HOURS),
             dream_target,
             dream_max_tokens: input.dream_max_tokens,
         })

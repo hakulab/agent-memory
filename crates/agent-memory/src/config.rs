@@ -13,10 +13,10 @@ use crate::fs_util::resolve_repo_root;
 use crate::paths::{PathEnv, StorePaths};
 
 /// Default minimum hours elapsed between automatic dream nudges.
-pub const DEFAULT_MIN_INTERVAL_HOURS: u64 = 24;
+pub(crate) const DEFAULT_MIN_INTERVAL_HOURS: u64 = 24;
 
 /// Default minimum completed sessions before an automatic dream nudge.
-pub const DEFAULT_MIN_SESSIONS: u64 = 5;
+pub(crate) const DEFAULT_MIN_SESSIONS: u64 = 5;
 
 /// Default maximum recent transcripts included in a dream preflight report.
 pub const DEFAULT_MAX_TRANSCRIPTS: usize = 20;
@@ -171,8 +171,7 @@ struct PartialGraduationConfig {
     targets: Option<Vec<GraduationTarget>>,
 }
 
-/// Loads layered configuration from defaults, user config, project store config, and repository
-/// `.agent-memory.toml`.
+/// Loads layered config from defaults, user, project store, and repository `.agent-memory.toml`.
 pub fn load_config(cwd: &Path, paths: &StorePaths, env: &PathEnv) -> Result<Config> {
     let global = env.config_file();
     let project = paths.project_config_file();

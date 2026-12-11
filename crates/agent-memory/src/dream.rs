@@ -522,6 +522,7 @@ mod tests {
                 now: Timestamp::now(),
             },
         );
+
         assert!(matches!(contended, Err(Error::LockContended(_))));
     }
 

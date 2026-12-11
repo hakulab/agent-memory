@@ -321,6 +321,20 @@ fn detect_message_schema(conn: &Connection) -> rusqlite::Result<Option<OxMessage
     }))
 }
 
+fn parse_sqlite_timestamp(raw: &str) -> Option<Timestamp> {
+    let trimmed = raw.trim();
+    if let Ok(ts) = trimmed.parse::<Timestamp>() {
+        return Some(ts);
+    }
+    if let Ok(num) = trimmed.parse::<i64>() {
+        if num.abs() >= 1_000_000_000_000 {
+            return Timestamp::from_millisecond(num).ok();
+        }
+        return Timestamp::from_second(num).ok();
+    }
+    None
+}
+
 fn query_ox_messages(
     conn: &Connection,
     schema: &OxMessageSchema,
@@ -345,20 +359,6 @@ fn query_ox_messages(
     };
 
     Ok((count, excerpt))
-}
-
-fn parse_sqlite_timestamp(raw: &str) -> Option<Timestamp> {
-    let trimmed = raw.trim();
-    if let Ok(ts) = trimmed.parse::<Timestamp>() {
-        return Some(ts);
-    }
-    if let Ok(num) = trimmed.parse::<i64>() {
-        if num.abs() >= 1_000_000_000_000 {
-            return Timestamp::from_millisecond(num).ok();
-        }
-        return Timestamp::from_second(num).ok();
-    }
-    None
 }
 
 fn scan_claude(
@@ -386,7 +386,10 @@ fn scan_claude(
     let search_root = opts
         .cwd
         .as_deref()
-        .map(|cwd| projects_root.join(encode_claude_project_path(cwd)))
+        .map(|cwd| {
+            let canonical = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+            projects_root.join(encode_claude_project_path(&canonical))
+        })
         .filter(|dir| dir.is_dir())
         .unwrap_or(projects_root);
 
@@ -492,13 +495,19 @@ fn scan_jsonl_file(
     }
 
     let file = File::open(path).ok()?;
-    let reader = BufReader::new(file);
+    let mut reader = BufReader::new(file);
     let mut message_count = 0usize;
     let mut first_excerpt: Option<String> = None;
+    let mut buf = Vec::new();
 
-    for line in reader.lines().take(MAX_JSONL_LINES_PER_FILE) {
-        let Ok(raw_line) = line else {
-            break;
+    for _ in 0..MAX_JSONL_LINES_PER_FILE {
+        buf.clear();
+        match reader.read_until(b'\n', &mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let Ok(raw_line) = std::str::from_utf8(&buf) else {
+            continue;
         };
         let trimmed = raw_line.trim();
         if trimmed.is_empty() {
@@ -543,8 +552,10 @@ fn system_time_to_timestamp(time: SystemTime) -> Option<Timestamp> {
 }
 
 fn extract_jsonl_text(value: &Value) -> Option<String> {
-    if let Some(message) = value.get("message")
-        && let Some(text) = extract_content_value(message.get("content")?)
+    if let Some(content) = value
+        .get("message")
+        .and_then(|message| message.get("content"))
+        && let Some(text) = extract_content_value(content)
     {
         return Some(text);
     }
@@ -799,6 +810,7 @@ mod tests {
                 cwd: None,
             },
         );
+
         assert_eq!(limited.transcripts.len(), 1);
         assert!(limited.transcripts[0].excerpt.chars().count() <= 8);
 
@@ -814,6 +826,37 @@ mod tests {
                 cwd: None,
             },
         );
+
         assert_eq!(filtered.transcripts, []);
+    }
+
+    #[test]
+    fn scan_jsonl_skips_invalid_utf8_lines_and_falls_through_message_without_content() {
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let codex_dir = home.join(".codex/sessions");
+        fs::create_dir_all(&codex_dir).unwrap();
+
+        let mut raw = Vec::new();
+        raw.extend_from_slice(b"\xff\xfe invalid utf8 line\n");
+        raw.extend_from_slice(
+            br#"{"message":{"role":"system"},"text":"Fallback text after message"}"#,
+        );
+        raw.push(b'\n');
+        raw.extend_from_slice(br#"{"content":"Second valid line"}"#);
+        raw.push(b'\n');
+        fs::write(codex_dir.join("mixed.jsonl"), raw).unwrap();
+
+        let env = TranscriptEnv {
+            home: Some(home),
+            xdg_data_home: None,
+            ox_state_db: None,
+        };
+
+        let report = scan_transcripts(&env, &TranscriptScanOptions::default());
+
+        assert_eq!(report.transcripts.len(), 1);
+        assert_eq!(report.transcripts[0].message_count, 2);
+        assert_eq!(report.transcripts[0].excerpt, "Fallback text after message");
     }
 }

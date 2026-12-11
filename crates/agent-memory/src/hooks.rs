@@ -254,7 +254,7 @@ fn build_nudge(
     let sessions = gates.sessions_since_last;
     if event == HookEvent::SessionStart && (stale_count > 0 || expired_count > 0) {
         format!(
-            "Memory consolidation is due ({sessions} sessions since last dream; \
+            "Memory consolidation is due ({sessions} sessions since last dream, \
              {stale_count} stale, {expired_count} expired). Run `agent-memory dream --preflight` \
              to self-clean, merge duplicates, and prune outdated notes."
         )
