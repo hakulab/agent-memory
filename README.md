@@ -41,8 +41,9 @@ agent-memory supersede build-hooks --name "Build Hooks V2" --description "Update
 agent-memory delete build-hooks-v2
 agent-memory migrate-claude --dry-run
 
-# Serve the MCP tool server over stdio
+# Serve the MCP tool server or ox-protocol plugin over stdio
 agent-memory serve --mcp
+agent-memory serve --ox-plugin
 ```
 
 ## Development

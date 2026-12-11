@@ -224,6 +224,31 @@ pub fn parse_optional_params<T: DeserializeOwned + Default>(
     }
 }
 
+/// Deserializes required JSON-RPC `params`, returning [`INVALID_PARAMS`] when missing or invalid.
+pub fn parse_required_params<T: DeserializeOwned>(
+    method: &str,
+    params: Option<Value>,
+) -> Result<T, RpcError> {
+    let Some(raw) = params else {
+        return Err(RpcError::invalid_params(format!(
+            "missing params for `{method}`"
+        )));
+    };
+    serde_json::from_value(raw)
+        .map_err(|err| RpcError::invalid_params(format!("invalid params for `{method}`: {err}")))
+}
+
+/// Serializes `payload` into a successful [`Response`], or an internal error response on failure.
+pub fn encode_ok<T: Serialize>(id: Value, payload: &T) -> Response {
+    match serde_json::to_value(payload) {
+        Ok(value) => Response::ok(id, value),
+        Err(err) => Response::err(
+            id,
+            RpcError::internal_error(format!("failed to serialize response: {err}")),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::io::Cursor;

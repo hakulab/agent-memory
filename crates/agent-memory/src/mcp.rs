@@ -7,7 +7,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::jsonrpc::{
-    Request, Response, RpcError, parse_optional_params, parse_request, read_line, write_message,
+    Request, Response, RpcError, encode_ok, parse_optional_params, parse_request,
+    parse_required_params, read_line, write_message,
 };
 use crate::paths::PathEnv;
 use crate::tools::{self, ToolContext, ToolSpec};
@@ -149,21 +150,9 @@ fn handle_tools_list(id: Value) -> Response {
 }
 
 fn handle_tools_call(ctx: &ToolContext<'_>, id: Value, params: Option<Value>) -> Response {
-    let Some(raw_params) = params else {
-        return Response::err(
-            id,
-            RpcError::invalid_params("missing params for `tools/call`"),
-        );
-    };
-
-    let call: ToolCallParams = match serde_json::from_value(raw_params) {
+    let call: ToolCallParams = match parse_required_params("tools/call", params) {
         Ok(call) => call,
-        Err(err) => {
-            return Response::err(
-                id,
-                RpcError::invalid_params(format!("invalid params for `tools/call`: {err}")),
-            );
-        }
+        Err(err) => return Response::err(id, err),
     };
 
     let arguments = call.arguments.unwrap_or_else(|| json!({}));
@@ -179,16 +168,6 @@ fn handle_tools_call(ctx: &ToolContext<'_>, id: Value, params: Option<Value>) ->
             },
         ),
         Err(err) => Response::err(id, RpcError::invalid_params(err.to_string())),
-    }
-}
-
-fn encode_ok<T: Serialize>(id: Value, payload: &T) -> Response {
-    match serde_json::to_value(payload) {
-        Ok(value) => Response::ok(id, value),
-        Err(err) => Response::err(
-            id,
-            RpcError::internal_error(format!("failed to serialize response: {err}")),
-        ),
     }
 }
 
