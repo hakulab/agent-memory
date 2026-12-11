@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use crate::error::{Error, Result};
-use crate::fs_util::git_stdout;
+use crate::fs_util::resolve_repo_root;
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{slugify, validate_slug};
 use crate::model::{Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory};
@@ -25,9 +25,9 @@ use crate::verify::{VerifyOptions, verify_store};
 pub struct ToolSpec {
     pub name: &'static str,
     pub description: &'static str,
-    pub input_schema: Value,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_arg: Option<&'static str>,
+    pub input_schema: Value,
 }
 
 /// Outcome returned by a dispatched memory tool.
@@ -626,7 +626,7 @@ fn memory_verify_spec() -> ToolSpec {
 fn memory_index_spec() -> ToolSpec {
     ToolSpec {
         name: "memory_index",
-        description: "Read MEMORY.md or sync/rebuild MEMORY.md and the SQLite FTS5 search cache.",
+        description: "Read MEMORY.md or sync or rebuild MEMORY.md and the SQLite FTS5 search cache.",
         display_arg: Some("action"),
         input_schema: json!({
             "type": "object",
@@ -758,6 +758,9 @@ fn handle_write(
     }
 
     let exists = paths.memory_file(scope, &slug).exists();
+    if exists && !args.overwrite {
+        return Ok(ToolResult::runtime_error(&Error::AlreadyExists(slug)));
+    }
     if args.overwrite && exists {
         return Ok(wrap_runtime(write_update(&paths, scope, &slug, args)));
     }
@@ -791,16 +794,6 @@ fn handle_write(
     Ok(wrap_runtime(write_create(&paths, input)))
 }
 
-fn write_create(paths: &StorePaths, input: NewMemory) -> Result<ToolResult> {
-    let store = Store::open(paths.clone())?;
-    let memory = store.create(input)?;
-    sync_search_index(paths)?;
-    ToolResult::json(
-        &memory,
-        format!("wrote {}/{}", memory.frontmatter.scope, memory.slug),
-    )
-}
-
 fn write_update(
     paths: &StorePaths,
     scope: MemoryScope,
@@ -829,6 +822,16 @@ fn write_update(
     let memory = store.update(scope, slug, patch)?;
     sync_search_index(paths)?;
     ToolResult::json(&memory, format!("updated {scope}/{}", memory.slug))
+}
+
+fn write_create(paths: &StorePaths, input: NewMemory) -> Result<ToolResult> {
+    let store = Store::open(paths.clone())?;
+    let memory = store.create(input)?;
+    sync_search_index(paths)?;
+    ToolResult::json(
+        &memory,
+        format!("wrote {}/{}", memory.frontmatter.scope, memory.slug),
+    )
 }
 
 fn handle_supersede(ctx: &ToolContext<'_>, args: SupersedeToolArgs) -> Result<ToolResult> {
@@ -978,27 +981,10 @@ fn sync_search_index(paths: &StorePaths) -> Result<()> {
     Ok(())
 }
 
-fn resolve_repo_root(cwd: &Path) -> PathBuf {
-    git_stdout(cwd, &["rev-parse", "--show-toplevel"])
-        .map_or_else(|| cwd.to_path_buf(), PathBuf::from)
-}
-
 #[cfg(test)]
 mod tests {
-    use tempfile::TempDir;
-
     use super::*;
-    use crate::test_support::test_store;
-
-    fn test_env(temp: &TempDir) -> PathEnv {
-        PathEnv {
-            home: Some(temp.path().join("home")),
-            xdg_data_home: Some(temp.path().join("data")),
-            xdg_cache_home: Some(temp.path().join("cache")),
-            agent_memory_dir: Some(temp.path().join("project")),
-            agent_memory_cache_dir: None,
-        }
-    }
+    use crate::test_support::{test_env, test_store};
 
     fn parse_result_json(result: &ToolResult) -> Value {
         assert!(
@@ -1078,6 +1064,20 @@ mod tests {
             .unwrap();
 
         let active_only = parse_result_json(&dispatch(&ctx, "memory_list", Value::Null).unwrap());
+        let project_only = parse_result_json(
+            &dispatch(&ctx, "memory_list", json!({ "scope": "project" })).unwrap(),
+        );
+        let user_stale = parse_result_json(
+            &dispatch(
+                &ctx,
+                "memory_list",
+                json!({ "scope": "user", "kind": "feedback", "include_stale": true }),
+            )
+            .unwrap(),
+        );
+        let wrong_kind = parse_result_json(
+            &dispatch(&ctx, "memory_list", json!({ "kind": "reference" })).unwrap(),
+        );
         let with_stale = parse_result_json(
             &dispatch(
                 &ctx,
@@ -1092,6 +1092,11 @@ mod tests {
 
         assert_eq!(active_only.as_array().unwrap().len(), 1);
         assert_eq!(active_only[0]["slug"], "alpha");
+        assert_eq!(project_only.as_array().unwrap().len(), 1);
+        assert_eq!(project_only[0]["slug"], "alpha");
+        assert_eq!(user_stale.as_array().unwrap().len(), 1);
+        assert_eq!(user_stale[0]["slug"], "beta");
+        assert_eq!(wrong_kind, json!([]));
         assert_eq!(with_stale.as_array().unwrap().len(), 1);
         assert_eq!(stale_only.as_array().unwrap().len(), 1);
         assert_eq!(stale_only[0]["slug"], "beta");
@@ -1163,6 +1168,15 @@ mod tests {
             }),
         )
         .unwrap();
+        let slug_only_duplicate = dispatch(
+            &ctx,
+            "memory_write",
+            json!({
+                "slug": "build-hooks",
+                "body": "Attempted patch without overwrite.\n"
+            }),
+        )
+        .unwrap();
         let updated = parse_result_json(
             &dispatch(
                 &ctx,
@@ -1179,6 +1193,8 @@ mod tests {
         assert_eq!(created["slug"], "build-hooks");
         assert!(duplicate.is_error);
         assert!(duplicate.content.contains("already exists"));
+        assert!(slug_only_duplicate.is_error);
+        assert!(slug_only_duplicate.content.contains("already exists"));
         assert_eq!(
             updated["frontmatter"]["description"],
             "Updated hook summary"

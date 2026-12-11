@@ -47,15 +47,19 @@ pub(crate) mod test_support {
     use crate::paths::{PathEnv, StorePaths};
     use crate::store::Store;
 
-    pub(crate) fn test_store() -> (TempDir, Store) {
-        let temp = TempDir::new().unwrap();
-        let env = PathEnv {
+    pub(crate) fn test_env(temp: &TempDir) -> PathEnv {
+        PathEnv {
             home: Some(temp.path().join("home")),
             xdg_data_home: Some(temp.path().join("data")),
             xdg_cache_home: Some(temp.path().join("cache")),
             agent_memory_dir: Some(temp.path().join("project")),
             agent_memory_cache_dir: None,
-        };
+        }
+    }
+
+    pub(crate) fn test_store() -> (TempDir, Store) {
+        let temp = TempDir::new().unwrap();
+        let env = test_env(&temp);
         let paths = StorePaths::resolve(temp.path(), &env).unwrap();
         let store = Store::open(paths).unwrap();
         (temp, store)

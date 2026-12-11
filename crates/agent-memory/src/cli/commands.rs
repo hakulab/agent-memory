@@ -13,7 +13,7 @@ use crate::cli::{
     ServeArgs, SupersedeArgs, VerifyArgs, WriteArgs,
 };
 use crate::error::{Error, Result};
-use crate::fs_util::{git_stdout, list_markdown_files};
+use crate::fs_util::{list_markdown_files, resolve_repo_root};
 use crate::gc::{GcOptions, run_gc};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{
@@ -440,11 +440,6 @@ fn open_store(paths: &StorePaths, dry_run: bool) -> Result<Store> {
     } else {
         Store::open(paths.clone())
     }
-}
-
-fn resolve_repo_root(cwd: &Path) -> PathBuf {
-    git_stdout(cwd, &["rev-parse", "--show-toplevel"])
-        .map_or_else(|| cwd.to_path_buf(), PathBuf::from)
 }
 
 fn inspect_scope_readonly(

@@ -107,13 +107,6 @@ pub fn serve<R: BufRead, W: Write>(
 }
 
 fn handle_request(ctx: &ToolContext<'_>, request: Request) -> Option<Response> {
-    if matches!(
-        request.method.as_str(),
-        "notifications/initialized" | "notifications/cancelled"
-    ) {
-        return None;
-    }
-
     let id = request.id?;
 
     let response = match request.method.as_str() {
@@ -208,16 +201,7 @@ mod tests {
 
     use super::*;
     use crate::jsonrpc;
-
-    fn test_env(temp: &TempDir) -> PathEnv {
-        PathEnv {
-            home: Some(temp.path().join("home")),
-            xdg_data_home: Some(temp.path().join("data")),
-            xdg_cache_home: Some(temp.path().join("cache")),
-            agent_memory_dir: Some(temp.path().join("project")),
-            agent_memory_cache_dir: None,
-        }
-    }
+    use crate::test_support::test_env;
 
     fn run_session(temp: &TempDir, input: &str) -> Vec<Response> {
         let env = test_env(temp);

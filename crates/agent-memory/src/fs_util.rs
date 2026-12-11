@@ -118,6 +118,12 @@ pub(crate) fn git_stdout(cwd: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
+/// Resolves the Git repository root for `cwd`, falling back to `cwd` outside a Git worktree.
+pub(crate) fn resolve_repo_root(cwd: &Path) -> PathBuf {
+    git_stdout(cwd, &["rev-parse", "--show-toplevel"])
+        .map_or_else(|| cwd.to_path_buf(), PathBuf::from)
+}
+
 fn write_temp_file(path: &Path, content: &[u8]) -> Result<NamedTempFile> {
     let parent = path
         .parent()

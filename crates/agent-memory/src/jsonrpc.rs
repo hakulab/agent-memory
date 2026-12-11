@@ -25,9 +25,6 @@ pub const INVALID_PARAMS: i64 = -32_602;
 /// Standard JSON-RPC error code for internal server errors.
 pub const INTERNAL_ERROR: i64 = -32_603;
 
-/// Error code indicating that a request was cancelled by the client.
-pub const REQUEST_CANCELLED: i64 = -32_800;
-
 /// Incoming JSON-RPC 2.0 request or notification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
@@ -180,7 +177,16 @@ pub fn parse_request(line: &str) -> Result<Request, Response> {
         ));
     };
 
-    let fallback_id = obj.get("id").cloned().unwrap_or(Value::Null);
+    let fallback_id = match obj.get("id") {
+        None => Value::Null,
+        Some(id @ (Value::String(_) | Value::Number(_))) => id.clone(),
+        Some(_) => {
+            return Err(Response::err(
+                Value::Null,
+                RpcError::invalid_request("id must be a string or number"),
+            ));
+        }
+    };
     let request: Request = serde_json::from_value(value).map_err(|err| {
         Response::err(
             fallback_id.clone(),
@@ -290,6 +296,16 @@ mod tests {
                 json!("abc"),
             ),
             (r#"{"jsonrpc":"2.0","id":3}"#, INVALID_REQUEST, json!(3)),
+            (
+                r#"{"jsonrpc":"2.0","id":null,"method":"ping"}"#,
+                INVALID_REQUEST,
+                Value::Null,
+            ),
+            (
+                r#"{"jsonrpc":"2.0","id":{},"method":"ping"}"#,
+                INVALID_REQUEST,
+                Value::Null,
+            ),
         ];
 
         for (line, expected_code, expected_id) in cases {
