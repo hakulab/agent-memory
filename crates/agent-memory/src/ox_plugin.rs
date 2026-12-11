@@ -13,10 +13,10 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::fs_util::resolve_repo_root;
-use crate::index::{MemoryIndex, SearchQuery};
+use crate::index::{MemoryIndex, SearchHit, SearchQuery};
 use crate::jsonrpc::{
-    JSONRPC_VERSION, METHOD_NOT_FOUND, Request, Response, RpcError, parse_optional_params,
-    parse_request, read_line, write_message,
+    JSONRPC_VERSION, METHOD_NOT_FOUND, Request, Response, RpcError, encode_ok,
+    parse_optional_params, parse_request, parse_required_params, read_line, write_message,
 };
 use crate::markdown::{MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, render_memory_md};
 use crate::model::{Memory, MemoryScope, MemoryStatus};
@@ -24,7 +24,7 @@ use crate::paths::{PathEnv, StorePaths};
 use crate::state::{ConsolidateLock, DreamState};
 use crate::store::Store;
 use crate::tools::{self, ToolContext, ToolSpec};
-use crate::verify::{VerifyOptions, VerifyOutcome, verify_store};
+use crate::verify::{VerifyOptions, VerifyOutcome, VerifyReport, verify_store};
 
 const PROTOCOL_VERSION: u32 = 1;
 const DEFAULT_AUTO_DREAM_SESSIONS: u64 = 5;
@@ -48,12 +48,19 @@ struct PluginConfigInput {
     dream_max_tokens: Option<u32>,
 }
 
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+enum DreamModelTarget {
+    #[default]
+    Default,
+    Profile(String),
+    Model(String),
+}
+
 #[derive(Debug, Clone)]
 struct PluginRuntimeConfig {
     auto_dream_sessions: u64,
     auto_dream_hours: u64,
-    dream_profile: Option<String>,
-    dream_model: Option<String>,
+    dream_target: DreamModelTarget,
     dream_max_tokens: Option<u32>,
 }
 
@@ -62,24 +69,35 @@ impl Default for PluginRuntimeConfig {
         Self {
             auto_dream_sessions: DEFAULT_AUTO_DREAM_SESSIONS,
             auto_dream_hours: DEFAULT_AUTO_DREAM_HOURS,
-            dream_profile: None,
-            dream_model: None,
+            dream_target: DreamModelTarget::Default,
             dream_max_tokens: None,
         }
     }
 }
 
-impl From<PluginConfigInput> for PluginRuntimeConfig {
-    fn from(input: PluginConfigInput) -> Self {
-        Self {
+impl TryFrom<PluginConfigInput> for PluginRuntimeConfig {
+    type Error = RpcError;
+
+    fn try_from(input: PluginConfigInput) -> std::result::Result<Self, Self::Error> {
+        let dream_target = match (input.dream_profile, input.dream_model) {
+            (Some(_), Some(_)) => {
+                return Err(RpcError::invalid_params(
+                    "`dream_profile` and `dream_model` cannot both be set",
+                ));
+            }
+            (Some(profile), None) => DreamModelTarget::Profile(profile),
+            (None, Some(model)) => DreamModelTarget::Model(model),
+            (None, None) => DreamModelTarget::Default,
+        };
+
+        Ok(Self {
             auto_dream_sessions: input
                 .auto_dream_sessions
                 .unwrap_or(DEFAULT_AUTO_DREAM_SESSIONS),
             auto_dream_hours: input.auto_dream_hours.unwrap_or(DEFAULT_AUTO_DREAM_HOURS),
-            dream_profile: input.dream_profile,
-            dream_model: input.dream_model,
+            dream_target,
             dream_max_tokens: input.dream_max_tokens,
-        }
+        })
     }
 }
 
@@ -217,12 +235,6 @@ struct HookInvokeParams {
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PluginHookResult {
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    block: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    reason: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    system_message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     hook_specific_output: Option<HookSpecificOutput>,
 }
@@ -279,6 +291,23 @@ impl MemoryCounts {
             MemoryStatus::Superseded => self.superseded += 1,
             MemoryStatus::Expired => self.expired += 1,
         }
+    }
+}
+
+enum ServerError {
+    Io(io::Error),
+    App(Error),
+}
+
+impl From<io::Error> for ServerError {
+    fn from(err: io::Error) -> Self {
+        Self::Io(err)
+    }
+}
+
+impl From<Error> for ServerError {
+    fn from(err: Error) -> Self {
+        Self::App(err)
     }
 }
 
@@ -378,7 +407,10 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         }
 
         if let Some(config) = parsed.config {
-            self.config = PluginRuntimeConfig::from(config);
+            match PluginRuntimeConfig::try_from(config) {
+                Ok(runtime_config) => self.config = runtime_config,
+                Err(err) => return Response::err(id, err),
+            }
         }
         _ = parsed.state_db_path;
 
@@ -471,11 +503,12 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
                     return Ok(Response::err(id, RpcError::internal_error(err.to_string())));
                 }
             },
-            "dream" => match self.handle_dream_command(&cwd, &raw_args)? {
+            "dream" => match self.handle_dream_command(&cwd, &raw_args) {
                 Ok(out) => out,
-                Err(err) => {
+                Err(ServerError::App(err)) => {
                     return Ok(Response::err(id, RpcError::internal_error(err.to_string())));
                 }
+                Err(ServerError::Io(err)) => return Err(err),
             },
             other => {
                 return Ok(Response::err(
@@ -574,29 +607,20 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         &mut self,
         cwd: &Path,
         raw_args: &str,
-    ) -> io::Result<Result<PluginCommandOutput>> {
+    ) -> std::result::Result<PluginCommandOutput, ServerError> {
         let (action, _rest) = split_first_word(raw_args);
-        let paths = match StorePaths::resolve(cwd, self.env) {
-            Ok(paths) => paths,
-            Err(err) => return Ok(Err(err)),
-        };
+        let paths = StorePaths::resolve(cwd, self.env)?;
         let store = Store::from_paths(paths);
         let now = Timestamp::now();
 
         match action {
-            "" | "status" => {
-                let output = match build_dream_status(&store, &self.config, now) {
-                    Ok(output) => output,
-                    Err(err) => return Ok(Err(err)),
-                };
-                Ok(Ok(output))
-            }
+            "" | "status" => Ok(build_dream_status(&store, &self.config, now)?),
             "run" => self.run_dream(&store, now),
-            other => Ok(Ok(PluginCommandOutput {
+            other => Ok(PluginCommandOutput {
                 content: format!("Unknown `/dream` action `{other}`. Supported: `status`, `run`."),
                 description: Some("Unknown dream action".to_owned()),
                 mode: PluginCommandOutputMode::System,
-            })),
+            }),
         }
     }
 
@@ -604,38 +628,36 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         &mut self,
         store: &Store,
         now: Timestamp,
-    ) -> io::Result<Result<PluginCommandOutput>> {
+    ) -> std::result::Result<PluginCommandOutput, ServerError> {
         let _lock = match store.try_lock_consolidate() {
             Ok(lock) => lock,
             Err(Error::LockContended(_)) => {
-                return Ok(Ok(PluginCommandOutput {
+                return Ok(PluginCommandOutput {
                     content: "Memory consolidation is already running in another session."
                         .to_owned(),
                     description: Some("Consolidation lock contended".to_owned()),
                     mode: PluginCommandOutputMode::System,
-                }));
+                });
             }
-            Err(err) => return Ok(Err(err)),
+            Err(err) => return Err(err.into()),
         };
 
-        let mut dream_state = match store.load_dream_state() {
-            Ok(state) => state,
-            Err(err) => return Ok(Err(err)),
-        };
-        let memories = match store.list_all() {
-            Ok(memories) => memories,
-            Err(err) => return Ok(Err(err)),
-        };
-
+        let mut dream_state = store.load_dream_state()?;
+        let memories = store.list_all()?;
         let prompt = build_consolidation_prompt(&memories, &dream_state, now);
+        let (profile, model) = match &self.config.dream_target {
+            DreamModelTarget::Default => (None, None),
+            DreamModelTarget::Profile(profile) => (Some(profile.clone()), None),
+            DreamModelTarget::Model(model) => (None, Some(model.clone())),
+        };
         let request = HostCompleteParams {
             prompt,
             system: Some(
                 "You are a concise memory consolidation assistant. Produce a structured Markdown consolidation plan and summary."
                     .to_owned(),
             ),
-            profile: self.config.dream_profile.clone(),
-            model: self.config.dream_model.clone(),
+            profile,
+            model,
             max_tokens: self.config.dream_max_tokens,
         };
 
@@ -644,26 +666,24 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
                 dream_state.last_consolidated_at = Some(now);
                 dream_state.sessions_since_last = 0;
                 dream_state.consolidated_count += 1;
-                if let Err(err) = store.save_dream_state(&dream_state) {
-                    return Ok(Err(err));
-                }
-                Ok(Ok(PluginCommandOutput {
+                store.save_dream_state(&dream_state)?;
+                Ok(PluginCommandOutput {
                     content: result.content,
                     description: Some("Memory consolidation summary".to_owned()),
                     mode: PluginCommandOutputMode::Markdown,
-                }))
+                })
             }
-            Err(err) if err.code == METHOD_NOT_FOUND => Ok(Ok(PluginCommandOutput {
+            Err(err) if err.code == METHOD_NOT_FOUND => Ok(PluginCommandOutput {
                 content: "Host does not support `host/complete`, so `/dream run` cannot invoke a model completion here."
                     .to_owned(),
                 description: Some("Host completion unsupported".to_owned()),
                 mode: PluginCommandOutputMode::System,
-            })),
-            Err(err) => Ok(Ok(PluginCommandOutput {
+            }),
+            Err(err) => Ok(PluginCommandOutput {
                 content: format!("Memory consolidation failed: {}", err.message),
                 description: Some("Consolidation error".to_owned()),
                 mode: PluginCommandOutputMode::System,
-            })),
+            }),
         }
     }
 
@@ -681,14 +701,17 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         let now = Timestamp::now();
 
         let result = match hook.event.as_str() {
-            "SessionStart" => self.handle_session_start(&cwd, now)?,
-            "SessionEnd" => self.handle_session_end(&cwd, now)?,
+            "SessionStart" => self.handle_session_start(&cwd, now),
+            "SessionEnd" => self.handle_session_end(&cwd, now),
             _ => Ok(PluginHookResult::default()),
         };
 
         match result {
             Ok(payload) => Ok(encode_ok(id, &payload)),
-            Err(err) => Ok(Response::err(id, RpcError::internal_error(err.to_string()))),
+            Err(ServerError::App(err)) => {
+                Ok(Response::err(id, RpcError::internal_error(err.to_string())))
+            }
+            Err(ServerError::Io(err)) => Err(err),
         }
     }
 
@@ -696,24 +719,15 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         &mut self,
         cwd: &Path,
         now: Timestamp,
-    ) -> io::Result<Result<PluginHookResult>> {
-        let paths = match StorePaths::resolve(cwd, self.env) {
-            Ok(paths) => paths,
-            Err(err) => return Ok(Err(err)),
-        };
+    ) -> std::result::Result<PluginHookResult, ServerError> {
+        let paths = StorePaths::resolve(cwd, self.env)?;
         let store = Store::from_paths(paths);
-        let dream_state = match store.load_dream_state() {
-            Ok(state) => state,
-            Err(err) => return Ok(Err(err)),
-        };
-        let counts = match count_all_memories(&store, now) {
-            Ok(counts) => counts,
-            Err(err) => return Ok(Err(err)),
-        };
+        let dream_state = store.load_dream_state()?;
+        let counts = count_all_memories(&store, now)?;
 
         let due_reason = is_dream_due(&dream_state, &self.config, now);
         if due_reason.is_none() && counts.stale == 0 && counts.expired == 0 {
-            return Ok(Ok(PluginHookResult::default()));
+            return Ok(PluginHookResult::default());
         }
 
         let mut notes = Vec::new();
@@ -721,10 +735,10 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
             notes.push(format!("auto-dream is due ({reason})"));
         }
         if counts.stale > 0 {
-            notes.push(format!("{} stale memories", counts.stale));
+            notes.push(format_memory_count(counts.stale, "stale"));
         }
         if counts.expired > 0 {
-            notes.push(format!("{} expired memories", counts.expired));
+            notes.push(format_memory_count(counts.expired, "expired"));
         }
         let summary = notes.join(", ");
 
@@ -734,37 +748,30 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
             priority: 10,
         })?;
 
+        let active = counts.active;
+        let stale = counts.stale;
+        let expired = counts.expired;
         let context = format!(
-            "Memory status: {} active, {} stale, {} expired. {} Consider running `/dream run` or `memory_verify`.",
-            counts.active, counts.stale, counts.expired, summary
+            "Memory status: {active} active, {stale} stale, {expired} expired. {summary}. Consider running `/dream run` or `memory_verify`."
         );
-        Ok(Ok(PluginHookResult {
+        Ok(PluginHookResult {
             hook_specific_output: Some(HookSpecificOutput {
                 additional_context: Some(context),
             }),
-            ..PluginHookResult::default()
-        }))
+        })
     }
 
     fn handle_session_end(
         &mut self,
         cwd: &Path,
         now: Timestamp,
-    ) -> io::Result<Result<PluginHookResult>> {
-        let paths = match StorePaths::resolve(cwd, self.env) {
-            Ok(paths) => paths,
-            Err(err) => return Ok(Err(err)),
-        };
+    ) -> std::result::Result<PluginHookResult, ServerError> {
+        let paths = StorePaths::resolve(cwd, self.env)?;
         let store = Store::from_paths(paths);
-        let mut dream_state = match store.load_dream_state() {
-            Ok(state) => state,
-            Err(err) => return Ok(Err(err)),
-        };
+        let mut dream_state = store.load_dream_state()?;
 
         dream_state.sessions_since_last += 1;
-        if let Err(err) = store.save_dream_state(&dream_state) {
-            return Ok(Err(err));
-        }
+        store.save_dream_state(&dream_state)?;
 
         if let Some(reason) = is_dream_due(&dream_state, &self.config, now) {
             self.emit_hint(&PluginHint {
@@ -774,7 +781,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
             })?;
         }
 
-        Ok(Ok(PluginHookResult::default()))
+        Ok(PluginHookResult::default())
     }
 
     fn emit_hint(&mut self, hint: &PluginHint) -> io::Result<()> {
@@ -952,28 +959,28 @@ fn count_all_memories(store: &Store, now: Timestamp) -> Result<MemoryCounts> {
 }
 
 fn render_memory_status(project: MemoryCounts, user: MemoryCounts, dream: &DreamState) -> String {
+    let project_total = project.total();
+    let project_active = project.active;
+    let project_stale = project.stale;
+    let project_superseded = project.superseded;
+    let project_expired = project.expired;
+    let user_total = user.total();
+    let user_active = user.active;
+    let user_stale = user.stale;
+    let user_superseded = user.superseded;
+    let user_expired = user.expired;
+    let sessions_since_last = dream.sessions_since_last;
+    let consolidated_count = dream.consolidated_count;
     let last_consolidated = dream
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
     formatdoc! {"
         ## Memory Status
 
-        - **Project**: {} total ({} active, {} stale, {} superseded, {} expired)
-        - **User**: {} total ({} active, {} stale, {} superseded, {} expired)
-        - **Dream**: {} sessions since last consolidation, {} completed (last: {last_consolidated})
-        ",
-        project.total(),
-        project.active,
-        project.stale,
-        project.superseded,
-        project.expired,
-        user.total(),
-        user.active,
-        user.stale,
-        user.superseded,
-        user.expired,
-        dream.sessions_since_last,
-        dream.consolidated_count,
+        - **Project**: {project_total} total ({project_active} active, {project_stale} stale, {project_superseded} superseded, {project_expired} expired)
+        - **User**: {user_total} total ({user_active} active, {user_stale} stale, {user_superseded} superseded, {user_expired} expired)
+        - **Dream**: {sessions_since_last} sessions since last consolidation, {consolidated_count} completed (last: {last_consolidated})
+        "
     }
 }
 
@@ -996,7 +1003,7 @@ fn render_memory_list(memories: &[Memory]) -> String {
     out
 }
 
-fn render_search_hits(query: &str, hits: &[crate::index::SearchHit]) -> String {
+fn render_search_hits(query: &str, hits: &[SearchHit]) -> String {
     if hits.is_empty() {
         return format!("No memories matched `{query}`.\n");
     }
@@ -1012,7 +1019,7 @@ fn render_search_hits(query: &str, hits: &[crate::index::SearchHit]) -> String {
     out
 }
 
-fn render_verify_report(report: &crate::verify::VerifyReport) -> String {
+fn render_verify_report(report: &VerifyReport) -> String {
     let mut out = format!(
         "## Memory Verification\n\nChecked {}, clean {}, drifted {}, skipped {}.\n",
         report.checked, report.clean, report.drifted, report.skipped
@@ -1049,6 +1056,13 @@ fn build_dream_status(
     let lock_status = check_lock_status(&store.paths().consolidate_lock_file())?;
     let due_reason = is_dream_due(&dream, config, now);
     let readiness = due_reason.as_deref().unwrap_or("not due");
+    let active = counts.active;
+    let stale = counts.stale;
+    let expired = counts.expired;
+    let superseded = counts.superseded;
+    let sessions_since_last = dream.sessions_since_last;
+    let auto_dream_sessions = config.auto_dream_sessions;
+    let consolidated_count = dream.consolidated_count;
     let last_consolidated = dream
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
@@ -1058,17 +1072,10 @@ fn build_dream_status(
 
         - **Readiness**: {readiness}
         - **Lock**: {lock_status}
-        - **Memories**: {} active, {} stale, {} expired, {} superseded
-        - **Sessions since last**: {} / {}
-        - **Last consolidated**: {last_consolidated} (total runs: {})
-        ",
-        counts.active,
-        counts.stale,
-        counts.expired,
-        counts.superseded,
-        dream.sessions_since_last,
-        config.auto_dream_sessions,
-        dream.consolidated_count,
+        - **Memories**: {active} active, {stale} stale, {expired} expired, {superseded} superseded
+        - **Sessions since last**: {sessions_since_last} / {auto_dream_sessions}
+        - **Last consolidated**: {last_consolidated} (total runs: {consolidated_count})
+        "
     };
 
     Ok(PluginCommandOutput {
@@ -1112,6 +1119,11 @@ fn build_consolidation_prompt(memories: &[Memory], dream: &DreamState, now: Time
         inventory.push_str("- (no memories recorded)\n");
     }
 
+    let active = counts.active;
+    let stale = counts.stale;
+    let expired = counts.expired;
+    let superseded = counts.superseded;
+    let sessions_since_last = dream.sessions_since_last;
     formatdoc! {"
         Consolidate this memory store.
 
@@ -1120,17 +1132,12 @@ fn build_consolidation_prompt(memories: &[Memory], dream: &DreamState, now: Time
         2. Supersede outdated entries and prune stale or expired notes.
         3. Keep `MEMORY.md` well under {MAX_MEMORY_MD_LINES} lines and {MAX_MEMORY_MD_BYTES} bytes.
 
-        Current counts: {} active, {} stale, {} expired, {} superseded (sessions since last dream: {}).
+        Current counts: {active} active, {stale} stale, {expired} expired, {superseded} superseded (sessions since last dream: {sessions_since_last}).
 
         Memory inventory:
         {inventory}
         Respond with a concise Markdown summary of recommended merges, supersessions, and prunes.
-        ",
-        counts.active,
-        counts.stale,
-        counts.expired,
-        counts.superseded,
-        dream.sessions_since_last,
+        "
     }
 }
 
@@ -1165,34 +1172,16 @@ fn is_dream_due(
     None
 }
 
+fn format_memory_count(count: usize, label: &str) -> String {
+    let noun = if count == 1 { "memory" } else { "memories" };
+    format!("{count} {label} {noun}")
+}
+
 fn split_first_word(input: &str) -> (&str, &str) {
     let trimmed = input.trim();
     match trimmed.find(char::is_whitespace) {
         Some(idx) => (&trimmed[..idx], trimmed[idx..].trim_start()),
         None => (trimmed, ""),
-    }
-}
-
-fn parse_required_params<T: DeserializeOwned>(
-    method: &str,
-    params: Option<Value>,
-) -> std::result::Result<T, RpcError> {
-    let Some(raw) = params else {
-        return Err(RpcError::invalid_params(format!(
-            "missing params for `{method}`"
-        )));
-    };
-    serde_json::from_value(raw)
-        .map_err(|err| RpcError::invalid_params(format!("invalid params for `{method}`: {err}")))
-}
-
-fn encode_ok<T: Serialize>(id: Value, payload: &T) -> Response {
-    match serde_json::to_value(payload) {
-        Ok(value) => Response::ok(id, value),
-        Err(err) => Response::err(
-            id,
-            RpcError::internal_error(format!("failed to serialize response: {err}")),
-        ),
     }
 }
 
@@ -1349,16 +1338,17 @@ mod tests {
         let input = indoc! {r#"
             {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":3,"auto_dream_hours":12}}}
             {"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocol_version":2}}
+            {"jsonrpc":"2.0","id":3,"method":"initialize","params":{"protocol_version":1,"config":{"dream_profile":"fast","dream_model":"gpt-5"}}}
             {"jsonrpc":"2.0","method":"notifications/ignored"}
-            {"jsonrpc":"2.0","id":3,"method":"unknown/method"}
-            {"jsonrpc":"2.0","id":4,"method":"shutdown"}
-            {"jsonrpc":"2.0","id":5,"method":"prompt/sections"}
+            {"jsonrpc":"2.0","id":4,"method":"unknown/method"}
+            {"jsonrpc":"2.0","id":5,"method":"shutdown"}
+            {"jsonrpc":"2.0","id":6,"method":"prompt/sections"}
             "#
         };
 
         let responses = run_oneway(&temp, input);
 
-        assert_eq!(responses.len(), 4);
+        assert_eq!(responses.len(), 5);
         let manifest = responses[0].result.as_ref().unwrap();
         assert_eq!(manifest["name"], "agent-memory");
         assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
@@ -1375,9 +1365,13 @@ mod tests {
         );
         assert_eq!(
             responses[2].error.as_ref().unwrap().code,
+            jsonrpc::INVALID_PARAMS
+        );
+        assert_eq!(
+            responses[3].error.as_ref().unwrap().code,
             jsonrpc::METHOD_NOT_FOUND
         );
-        assert_eq!(responses[3].result, Some(json!({})));
+        assert_eq!(responses[4].result, Some(json!({})));
     }
 
     #[test]
@@ -1412,6 +1406,7 @@ mod tests {
             {"jsonrpc":"2.0","id":3,"method":"prompt/sections"}
             "#
         };
+
         let responses = run_oneway(&temp, input);
 
         let untrusted_content = responses[0].result.as_ref().unwrap()["sections"][0]["content"]
@@ -1542,6 +1537,7 @@ mod tests {
             {"jsonrpc":"2.0","id":5,"method":"command/invoke","params":{"name":"memory","args":"bogus"}}
             "#
         };
+
         let responses = run_oneway(&temp, input);
 
         assert_eq!(responses[0].result.as_ref().unwrap()["mode"], "markdown");
@@ -1775,7 +1771,7 @@ mod tests {
         let additional_context = start_reply["result"]["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .unwrap();
-        assert!(additional_context.contains("1 stale"));
+        assert!(additional_context.contains("1 stale memory."));
 
         host.send_json(&json!({
             "jsonrpc": "2.0",
@@ -1799,5 +1795,47 @@ mod tests {
         host.send_json(&json!({ "jsonrpc": "2.0", "id": 4, "method": "shutdown" }));
         assert_eq!(host.recv_json()["result"], json!({}));
         host.finish();
+    }
+
+    #[test]
+    fn session_start_returns_empty_result_without_hint_on_clean_store() {
+        let temp = TempDir::new().unwrap();
+        seed_memory(
+            &temp,
+            MemoryScope::Project,
+            "Fresh Note",
+            "Active and clean",
+        );
+        let input =
+            r#"{"jsonrpc":"2.0","id":1,"method":"hook/invoke","params":{"event":"SessionStart"}}"#;
+
+        let responses = run_oneway(&temp, input);
+
+        assert_eq!(responses.len(), 1);
+        assert_eq!(responses[0].id, json!(1));
+        assert_eq!(responses[0].result, Some(json!({})));
+    }
+
+    #[test]
+    fn is_dream_due_evaluates_hours_threshold_and_disabled_thresholds() {
+        let last: Timestamp = "2026-03-10T00:00:00Z".parse().unwrap();
+        let before_due: Timestamp = "2026-03-10T23:59:59Z".parse().unwrap();
+        let at_due: Timestamp = "2026-03-11T00:00:00Z".parse().unwrap();
+        let state = DreamState {
+            last_consolidated_at: Some(last),
+            sessions_since_last: 2,
+            ..DreamState::default()
+        };
+        let default_cfg = PluginRuntimeConfig::default();
+        let disabled_cfg = PluginRuntimeConfig {
+            auto_dream_sessions: 0,
+            auto_dream_hours: 0,
+            ..PluginRuntimeConfig::default()
+        };
+
+        assert!(is_dream_due(&state, &default_cfg, before_due).is_none());
+        let due_reason = is_dream_due(&state, &default_cfg, at_due).unwrap();
+        assert!(due_reason.contains("24h since last consolidation"));
+        assert!(is_dream_due(&state, &disabled_cfg, at_due).is_none());
     }
 }
