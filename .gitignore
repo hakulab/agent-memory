@@ -1,0 +1,20 @@
+# Build output
+/target/
+
+# Local environment
+.env.local
+.envrc.local
+
+# Nix
+.direnv/
+/.pre-commit-config.yaml
+result
+result-*
+!result/
+!result-*/
+
+# Assistant local state
+**/.agents/plans/
+**/.claude/agent-memory-local/
+**/.claude/plans
+**/.claude/settings.local.json
