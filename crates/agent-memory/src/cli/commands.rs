@@ -408,14 +408,6 @@ fn scan_memories_readonly(paths: &StorePaths, scope: MemoryScope) -> Result<Vec<
     Ok(memories)
 }
 
-fn open_store(paths: &StorePaths, dry_run: bool) -> Result<Store> {
-    if dry_run {
-        Ok(Store::from_paths(paths.clone()))
-    } else {
-        Store::open(paths.clone())
-    }
-}
-
 fn load_body(inline: Option<String>, file: Option<&Path>) -> Result<Option<String>> {
     if let Some(text) = inline {
         return Ok(Some(text));
@@ -429,6 +421,14 @@ fn load_body(inline: Option<String>, file: Option<&Path>) -> Result<Option<Strin
         Ok(Some(buf))
     } else {
         Ok(Some(fs::read_to_string(path)?))
+    }
+}
+
+fn open_store(paths: &StorePaths, dry_run: bool) -> Result<Store> {
+    if dry_run {
+        Ok(Store::from_paths(paths.clone()))
+    } else {
+        Store::open(paths.clone())
     }
 }
 
