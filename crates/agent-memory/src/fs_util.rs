@@ -1,15 +1,13 @@
 use std::fmt::Write as _;
-use std::fs::{self, Metadata, OpenOptions};
+use std::fs::{self, Metadata};
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::UNIX_EPOCH;
 
 use sha2::{Digest as _, Sha256};
+use tempfile::NamedTempFile;
 
 use crate::error::Result;
-
-static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Writes `content` to `path` atomically using a sibling temporary file,
 /// `sync_all`, and rename.
@@ -20,31 +18,10 @@ pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
         .unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
 
-    let file_name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("file");
-    let pid = std::process::id();
-    let seq = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp_path = parent.join(format!(".{file_name}.tmp.{pid}.{seq}"));
-
-    let write_result = (|| -> std::io::Result<()> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&tmp_path)?;
-        file.write_all(content)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp_path, path)?;
-        Ok(())
-    })();
-
-    if let Err(err) = write_result {
-        _ = fs::remove_file(&tmp_path);
-        return Err(err.into());
-    }
-
+    let mut temp = NamedTempFile::new_in(parent)?;
+    temp.write_all(content)?;
+    temp.as_file().sync_all()?;
+    temp.persist(path).map_err(|err| err.error)?;
     Ok(())
 }
 

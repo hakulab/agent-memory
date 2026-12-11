@@ -1,5 +1,3 @@
-use std::fmt::Write as _;
-
 use jiff::Timestamp;
 
 use crate::error::{Error, Result};
@@ -34,7 +32,7 @@ pub fn slugify(input: &str) -> String {
 }
 
 /// Validates that `slug` is non-empty lowercase ASCII `[a-z0-9-]` with no
-/// leading/trailing hyphen, parent traversal, or path separators.
+/// leading or trailing hyphen, parent traversal, or path separators.
 pub fn validate_slug(slug: &str) -> Result<()> {
     let valid = !slug.is_empty()
         && !slug.starts_with('-')
@@ -190,12 +188,7 @@ fn format_index_entry(memory: &Memory) -> String {
     let slug = &memory.slug;
     let kind = memory.frontmatter.kind;
     let description = sanitize_inline(&memory.frontmatter.description);
-    let mut line = String::new();
-    _ = write!(
-        &mut line,
-        "- **[{name}](memories/{slug}.md)** (`{kind}`): {description}"
-    );
-    line
+    format!("- **[{name}](memories/{slug}.md)** (`{kind}`): {description}")
 }
 
 fn sanitize_inline(text: &str) -> String {

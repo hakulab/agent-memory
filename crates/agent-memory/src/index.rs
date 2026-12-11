@@ -3,9 +3,10 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use indoc::indoc;
 use jiff::Timestamp;
 use rusqlite::types::Value;
-use rusqlite::{Connection, ErrorCode, TransactionBehavior, params, params_from_iter};
+use rusqlite::{Connection, ErrorCode, Row, TransactionBehavior, params, params_from_iter};
 
 use crate::error::{Error, Result};
 use crate::fs_util::{mtime_ns, sha256_hex};
@@ -16,58 +17,123 @@ use crate::paths::StorePaths;
 const SCHEMA_VERSION: i32 = 1;
 const DEFAULT_SEARCH_LIMIT: usize = 20;
 
-const SCHEMA_SQL: &str = r"
-CREATE TABLE memories (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    memory_id TEXT NOT NULL,
-    scope TEXT NOT NULL,
-    slug TEXT NOT NULL,
-    name TEXT NOT NULL,
-    description TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    status TEXT NOT NULL,
-    tags TEXT NOT NULL,
-    tags_json TEXT NOT NULL,
-    verify_symbols TEXT NOT NULL,
-    body TEXT NOT NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    expires TEXT,
-    expires_ms INTEGER,
-    file_mtime_ns INTEGER NOT NULL,
-    file_size INTEGER NOT NULL,
-    content_sha256 TEXT NOT NULL,
-    UNIQUE(scope, slug)
-);
+const PRAGMAS_SQL: &str = indoc! {"
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA busy_timeout = 5000;
+"};
 
-CREATE VIRTUAL TABLE memories_fts USING fts5(
-    name,
-    description,
-    tags,
-    verify_symbols,
-    body,
-    content='memories',
-    content_rowid='id',
-    tokenize='unicode61 remove_diacritics 2'
-);
+const DROP_SCHEMA_SQL: &str = indoc! {"
+    DROP TRIGGER IF EXISTS memories_ai;
+    DROP TRIGGER IF EXISTS memories_ad;
+    DROP TRIGGER IF EXISTS memories_au;
+    DROP TABLE IF EXISTS memories_fts;
+    DROP TABLE IF EXISTS memories;
+"};
 
-CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
-    INSERT INTO memories_fts(rowid, name, description, tags, verify_symbols, body)
-    VALUES (new.id, new.name, new.description, new.tags, new.verify_symbols, new.body);
-END;
+const SCHEMA_SQL: &str = indoc! {"
+    CREATE TABLE memories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        memory_id TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        status TEXT NOT NULL,
+        tags TEXT NOT NULL,
+        tags_json TEXT NOT NULL,
+        verify_symbols TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL,
+        expires TEXT,
+        expires_ms INTEGER,
+        file_mtime_ns INTEGER NOT NULL,
+        file_size INTEGER NOT NULL,
+        content_sha256 TEXT NOT NULL,
+        UNIQUE(scope, slug)
+    );
 
-CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
-    INSERT INTO memories_fts(memories_fts, rowid, name, description, tags, verify_symbols, body)
-    VALUES ('delete', old.id, old.name, old.description, old.tags, old.verify_symbols, old.body);
-END;
+    CREATE VIRTUAL TABLE memories_fts USING fts5(
+        name,
+        description,
+        tags,
+        verify_symbols,
+        body,
+        content='memories',
+        content_rowid='id',
+        tokenize='unicode61 remove_diacritics 2'
+    );
 
-CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
-    INSERT INTO memories_fts(memories_fts, rowid, name, description, tags, verify_symbols, body)
-    VALUES ('delete', old.id, old.name, old.description, old.tags, old.verify_symbols, old.body);
-    INSERT INTO memories_fts(rowid, name, description, tags, verify_symbols, body)
-    VALUES (new.id, new.name, new.description, new.tags, new.verify_symbols, new.body);
-END;
-";
+    CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
+        INSERT INTO memories_fts(rowid, name, description, tags, verify_symbols, body)
+        VALUES (new.id, new.name, new.description, new.tags, new.verify_symbols, new.body);
+    END;
+
+    CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
+        INSERT INTO memories_fts(memories_fts, rowid, name, description, tags, verify_symbols, body)
+        VALUES ('delete', old.id, old.name, old.description, old.tags, old.verify_symbols, old.body);
+    END;
+
+    CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
+        INSERT INTO memories_fts(memories_fts, rowid, name, description, tags, verify_symbols, body)
+        VALUES ('delete', old.id, old.name, old.description, old.tags, old.verify_symbols, old.body);
+        INSERT INTO memories_fts(rowid, name, description, tags, verify_symbols, body)
+        VALUES (new.id, new.name, new.description, new.tags, new.verify_symbols, new.body);
+    END;
+"};
+
+const UPSERT_ROW_SQL: &str = indoc! {"
+    INSERT INTO memories (
+        memory_id, scope, slug, name, description, kind, status,
+        tags, tags_json, verify_symbols, body,
+        created_at, updated_at, updated_at_ms, expires, expires_ms,
+        file_mtime_ns, file_size, content_sha256
+    ) VALUES (
+        ?1, ?2, ?3, ?4, ?5, ?6, ?7,
+        ?8, ?9, ?10, ?11,
+        ?12, ?13, ?14, ?15, ?16,
+        ?17, ?18, ?19
+    )
+    ON CONFLICT(scope, slug) DO UPDATE SET
+        memory_id = excluded.memory_id,
+        name = excluded.name,
+        description = excluded.description,
+        kind = excluded.kind,
+        status = excluded.status,
+        tags = excluded.tags,
+        tags_json = excluded.tags_json,
+        verify_symbols = excluded.verify_symbols,
+        body = excluded.body,
+        created_at = excluded.created_at,
+        updated_at = excluded.updated_at,
+        updated_at_ms = excluded.updated_at_ms,
+        expires = excluded.expires,
+        expires_ms = excluded.expires_ms,
+        file_mtime_ns = excluded.file_mtime_ns,
+        file_size = excluded.file_size,
+        content_sha256 = excluded.content_sha256
+"};
+
+const SEARCH_FTS_SELECT_SQL: &str = indoc! {"
+    SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description,
+           m.tags_json, m.updated_at, m.expires,
+           -bm25(memories_fts, 10.0, 8.0, 5.0, 4.0, 1.0) AS score,
+           snippet(memories_fts, 4, '[', ']', '...', 16) AS snippet
+    FROM memories_fts
+    JOIN memories m ON m.id = memories_fts.rowid
+    WHERE memories_fts MATCH ?
+"};
+
+const SEARCH_BROWSE_SELECT_SQL: &str = indoc! {"
+    SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description,
+           m.tags_json, m.updated_at, m.expires,
+           0.0 AS score, NULL AS snippet
+    FROM memories m
+    WHERE 1 = 1
+"};
 
 /// Filter and ranking options for [`MemoryIndex::search`].
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -224,11 +290,10 @@ impl MemoryIndex {
                     }
                 };
 
+                upsert_row(&tx, scope, &memory, file_mtime, file_size, &sha)?;
                 if existing.contains_key(&key) {
-                    update_row(&tx, scope, &memory, file_mtime, file_size, &sha)?;
                     report.updated += 1;
                 } else {
-                    insert_row(&tx, scope, &memory, file_mtime, file_size, &sha)?;
                     report.added += 1;
                 }
             }
@@ -257,9 +322,13 @@ impl MemoryIndex {
     /// Searches the index with BM25 weighting (`name` > `description` > `tags`
     /// > `verify_symbols` > `body`) and read-time expiration filtering.
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<SearchHit>> {
+        let limit = query.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
+        if limit == 0 {
+            return Ok(Vec::new());
+        }
+
         let now = query.now.unwrap_or_else(Timestamp::now);
         let (sql, values) = build_search_sql(query, now.as_millisecond());
-        let limit = query.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
 
         let mut stmt = self.conn.prepare(&sql)?;
         let rows = stmt.query_map(params_from_iter(values), read_raw_hit)?;
@@ -278,6 +347,134 @@ impl MemoryIndex {
 
         Ok(hits)
     }
+}
+
+fn open_and_init_file(path: &Path) -> Result<Connection> {
+    let conn = Connection::open(path)?;
+    apply_pragmas(&conn)?;
+    let check: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
+    if check != "ok" {
+        return Err(Error::Sqlite(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+            Some(check),
+        )));
+    }
+    ensure_schema(&conn)?;
+    Ok(conn)
+}
+
+fn apply_pragmas(conn: &Connection) -> Result<()> {
+    conn.execute_batch(PRAGMAS_SQL)?;
+    Ok(())
+}
+
+fn ensure_schema(conn: &Connection) -> Result<()> {
+    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
+    if version != SCHEMA_VERSION {
+        recreate_schema(conn)?;
+    }
+    Ok(())
+}
+
+fn recreate_schema(conn: &Connection) -> Result<()> {
+    conn.execute_batch(DROP_SCHEMA_SQL)?;
+    conn.execute_batch(SCHEMA_SQL)?;
+    conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+    Ok(())
+}
+
+fn is_corrupt_sqlite_error(err: &Error) -> bool {
+    matches!(
+        err,
+        Error::Sqlite(rusqlite::Error::SqliteFailure(ffi_err, _))
+            if matches!(
+                ffi_err.code,
+                ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase
+            )
+    )
+}
+
+fn remove_sqlite_files(path: &Path) {
+    _ = fs::remove_file(path);
+    for suffix in ["-wal", "-shm"] {
+        let mut sidecar = path.as_os_str().to_os_string();
+        sidecar.push(suffix);
+        _ = fs::remove_file(PathBuf::from(sidecar));
+    }
+}
+
+struct ExistingRow {
+    mtime_ns: i64,
+    file_size: i64,
+    content_sha256: String,
+}
+
+fn load_existing_rows(conn: &Connection) -> Result<HashMap<(String, String), ExistingRow>> {
+    let mut stmt =
+        conn.prepare("SELECT scope, slug, file_mtime_ns, file_size, content_sha256 FROM memories")?;
+    let rows = stmt.query_map([], |row| {
+        Ok((
+            row.get::<_, String>(0)?,
+            row.get::<_, String>(1)?,
+            ExistingRow {
+                mtime_ns: row.get(2)?,
+                file_size: row.get(3)?,
+                content_sha256: row.get(4)?,
+            },
+        ))
+    })?;
+
+    let mut map = HashMap::new();
+    for row in rows {
+        let (scope, slug, info) = row?;
+        map.insert((scope, slug), info);
+    }
+    Ok(map)
+}
+
+fn upsert_row(
+    conn: &Connection,
+    scope: MemoryScope,
+    memory: &Memory,
+    file_mtime_ns: i64,
+    file_size: i64,
+    content_sha256: &str,
+) -> Result<()> {
+    let fm = &memory.frontmatter;
+    let tags_text = fm.tags.join(" ");
+    let tags_json = serde_json::to_string(&fm.tags)?;
+    let verify_symbols = fm.verify_symbols.join(" ");
+    let created_at = fm.created_at.to_string();
+    let updated_at = fm.updated_at.to_string();
+    let updated_at_ms = fm.updated_at.as_millisecond();
+    let expires = fm.expires.map(|ts| ts.to_string());
+    let expires_ms = fm.expires.map(Timestamp::as_millisecond);
+
+    conn.execute(
+        UPSERT_ROW_SQL,
+        params![
+            fm.id,
+            scope.as_str(),
+            memory.slug,
+            fm.name,
+            fm.description,
+            fm.kind.as_str(),
+            fm.status.as_str(),
+            tags_text,
+            tags_json,
+            verify_symbols,
+            memory.body,
+            created_at,
+            updated_at,
+            updated_at_ms,
+            expires,
+            expires_ms,
+            file_mtime_ns,
+            file_size,
+            content_sha256,
+        ],
+    )?;
+    Ok(())
 }
 
 struct RawHit {
@@ -303,24 +500,10 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64) -> (String, Vec<Value>) {
     let mut values: Vec<Value> = Vec::new();
 
     if has_text {
-        sql.push_str(
-            "SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description, \
-             m.tags_json, m.updated_at, m.expires, \
-             -bm25(memories_fts, 10.0, 8.0, 5.0, 4.0, 1.0) AS score, \
-             snippet(memories_fts, 4, '[', ']', '...', 16) AS snippet \
-             FROM memories_fts \
-             JOIN memories m ON m.id = memories_fts.rowid \
-             WHERE memories_fts MATCH ?",
-        );
+        sql.push_str(SEARCH_FTS_SELECT_SQL);
         values.push(Value::Text(fts_query));
     } else {
-        sql.push_str(
-            "SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description, \
-             m.tags_json, m.updated_at, m.expires, \
-             0.0 AS score, NULL AS snippet \
-             FROM memories m \
-             WHERE 1 = 1",
-        );
+        sql.push_str(SEARCH_BROWSE_SELECT_SQL);
     }
 
     let mut statuses = vec![MemoryStatus::Active.as_str()];
@@ -351,15 +534,39 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64) -> (String, Vec<Value>) {
     }
 
     if has_text {
-        sql.push_str(" ORDER BY score DESC, m.updated_at DESC, m.slug ASC");
+        sql.push_str(" ORDER BY score DESC, m.updated_at_ms DESC, m.slug ASC");
     } else {
-        sql.push_str(" ORDER BY m.updated_at DESC, m.slug ASC");
+        sql.push_str(" ORDER BY m.updated_at_ms DESC, m.slug ASC");
     }
 
     (sql, values)
 }
 
-fn read_raw_hit(row: &rusqlite::Row<'_>) -> rusqlite::Result<RawHit> {
+pub(crate) fn sanitize_fts5_query(raw: &str) -> String {
+    raw.split_whitespace()
+        .map(|token| {
+            let escaped = token.replace('"', "\"\"");
+            format!("\"{escaped}\"")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn append_in_clause(sql: &mut String, values: &mut Vec<Value>, column: &str, items: &[&str]) {
+    sql.push_str(" AND ");
+    sql.push_str(column);
+    sql.push_str(" IN (");
+    for (idx, item) in items.iter().enumerate() {
+        if idx > 0 {
+            sql.push_str(", ");
+        }
+        sql.push('?');
+        values.push(Value::Text((*item).to_owned()));
+    }
+    sql.push(')');
+}
+
+fn read_raw_hit(row: &Row<'_>) -> rusqlite::Result<RawHit> {
     Ok(RawHit {
         id: row.get(0)?,
         slug: row.get(1)?,
@@ -389,9 +596,9 @@ fn decode_search_hit(
         return Ok(None);
     }
 
-    let scope = parse_scope(&raw.scope)?;
-    let kind = parse_kind(&raw.kind)?;
-    let mut status = parse_status(&raw.status)?;
+    let scope: MemoryScope = raw.scope.parse()?;
+    let kind: MemoryKind = raw.kind.parse()?;
+    let mut status: MemoryStatus = raw.status.parse()?;
     let updated_at = parse_timestamp(&raw.updated_at)?;
     let expires = raw.expires.as_deref().map(parse_timestamp).transpose()?;
 
@@ -415,268 +622,6 @@ fn decode_search_hit(
     }))
 }
 
-/// Sanitizes free-text user input into a safe FTS5 phrase-token query by
-/// quoting each whitespace-delimited token and escaping embedded quotes.
-pub(crate) fn sanitize_fts5_query(raw: &str) -> String {
-    raw.split_whitespace()
-        .map(|token| {
-            let escaped = token.replace('"', "\"\"");
-            format!("\"{escaped}\"")
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-struct ExistingRow {
-    mtime_ns: i64,
-    file_size: i64,
-    content_sha256: String,
-}
-
-fn open_and_init_file(path: &Path) -> Result<Connection> {
-    let conn = Connection::open(path)?;
-    apply_pragmas(&conn)?;
-    let check: String = conn.query_row("PRAGMA quick_check", [], |row| row.get(0))?;
-    if check != "ok" {
-        return Err(Error::Sqlite(rusqlite::Error::SqliteFailure(
-            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
-            Some(check),
-        )));
-    }
-    ensure_schema(&conn)?;
-    Ok(conn)
-}
-
-fn apply_pragmas(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "PRAGMA journal_mode = WAL;
-         PRAGMA synchronous = NORMAL;
-         PRAGMA busy_timeout = 5000;",
-    )?;
-    Ok(())
-}
-
-fn ensure_schema(conn: &Connection) -> Result<()> {
-    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version != SCHEMA_VERSION {
-        recreate_schema(conn)?;
-    }
-    Ok(())
-}
-
-fn recreate_schema(conn: &Connection) -> Result<()> {
-    conn.execute_batch(
-        "DROP TRIGGER IF EXISTS memories_ai;
-         DROP TRIGGER IF EXISTS memories_ad;
-         DROP TRIGGER IF EXISTS memories_au;
-         DROP TABLE IF EXISTS memories_fts;
-         DROP TABLE IF EXISTS memories;",
-    )?;
-    conn.execute_batch(SCHEMA_SQL)?;
-    conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
-    Ok(())
-}
-
-fn is_corrupt_sqlite_error(err: &Error) -> bool {
-    matches!(
-        err,
-        Error::Sqlite(rusqlite::Error::SqliteFailure(ffi_err, _))
-            if matches!(
-                ffi_err.code,
-                ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase
-            )
-    )
-}
-
-fn remove_sqlite_files(path: &Path) {
-    _ = fs::remove_file(path);
-    for suffix in ["-wal", "-shm"] {
-        let mut sidecar = path.as_os_str().to_os_string();
-        sidecar.push(suffix);
-        _ = fs::remove_file(PathBuf::from(sidecar));
-    }
-}
-
-fn load_existing_rows(conn: &Connection) -> Result<HashMap<(String, String), ExistingRow>> {
-    let mut stmt =
-        conn.prepare("SELECT scope, slug, file_mtime_ns, file_size, content_sha256 FROM memories")?;
-    let rows = stmt.query_map([], |row| {
-        Ok((
-            row.get::<_, String>(0)?,
-            row.get::<_, String>(1)?,
-            ExistingRow {
-                mtime_ns: row.get(2)?,
-                file_size: row.get(3)?,
-                content_sha256: row.get(4)?,
-            },
-        ))
-    })?;
-
-    let mut map = HashMap::new();
-    for row in rows {
-        let (scope, slug, info) = row?;
-        map.insert((scope, slug), info);
-    }
-    Ok(map)
-}
-
-fn insert_row(
-    conn: &Connection,
-    scope: MemoryScope,
-    memory: &Memory,
-    file_mtime_ns: i64,
-    file_size: i64,
-    content_sha256: &str,
-) -> Result<()> {
-    let fm = &memory.frontmatter;
-    let tags_text = fm.tags.join(" ");
-    let tags_json = serde_json::to_string(&fm.tags)?;
-    let verify_symbols = fm.verify_symbols.join(" ");
-    let created_at = fm.created_at.to_string();
-    let updated_at = fm.updated_at.to_string();
-    let expires = fm.expires.map(|ts| ts.to_string());
-    let expires_ms = fm.expires.map(Timestamp::as_millisecond);
-
-    conn.execute(
-        "INSERT INTO memories (
-            memory_id, scope, slug, name, description, kind, status,
-            tags, tags_json, verify_symbols, body,
-            created_at, updated_at, expires, expires_ms,
-            file_mtime_ns, file_size, content_sha256
-         ) VALUES (
-            ?1, ?2, ?3, ?4, ?5, ?6, ?7,
-            ?8, ?9, ?10, ?11,
-            ?12, ?13, ?14, ?15,
-            ?16, ?17, ?18
-         )",
-        params![
-            fm.id,
-            scope.as_str(),
-            memory.slug,
-            fm.name,
-            fm.description,
-            fm.kind.as_str(),
-            fm.status.as_str(),
-            tags_text,
-            tags_json,
-            verify_symbols,
-            memory.body,
-            created_at,
-            updated_at,
-            expires,
-            expires_ms,
-            file_mtime_ns,
-            file_size,
-            content_sha256,
-        ],
-    )?;
-    Ok(())
-}
-
-fn update_row(
-    conn: &Connection,
-    scope: MemoryScope,
-    memory: &Memory,
-    file_mtime_ns: i64,
-    file_size: i64,
-    content_sha256: &str,
-) -> Result<()> {
-    let fm = &memory.frontmatter;
-    let tags_text = fm.tags.join(" ");
-    let tags_json = serde_json::to_string(&fm.tags)?;
-    let verify_symbols = fm.verify_symbols.join(" ");
-    let created_at = fm.created_at.to_string();
-    let updated_at = fm.updated_at.to_string();
-    let expires = fm.expires.map(|ts| ts.to_string());
-    let expires_ms = fm.expires.map(Timestamp::as_millisecond);
-
-    conn.execute(
-        "UPDATE memories SET
-            memory_id = ?1,
-            name = ?2,
-            description = ?3,
-            kind = ?4,
-            status = ?5,
-            tags = ?6,
-            tags_json = ?7,
-            verify_symbols = ?8,
-            body = ?9,
-            created_at = ?10,
-            updated_at = ?11,
-            expires = ?12,
-            expires_ms = ?13,
-            file_mtime_ns = ?14,
-            file_size = ?15,
-            content_sha256 = ?16
-         WHERE scope = ?17 AND slug = ?18",
-        params![
-            fm.id,
-            fm.name,
-            fm.description,
-            fm.kind.as_str(),
-            fm.status.as_str(),
-            tags_text,
-            tags_json,
-            verify_symbols,
-            memory.body,
-            created_at,
-            updated_at,
-            expires,
-            expires_ms,
-            file_mtime_ns,
-            file_size,
-            content_sha256,
-            scope.as_str(),
-            memory.slug,
-        ],
-    )?;
-    Ok(())
-}
-
-fn append_in_clause(sql: &mut String, values: &mut Vec<Value>, column: &str, items: &[&str]) {
-    sql.push_str(" AND ");
-    sql.push_str(column);
-    sql.push_str(" IN (");
-    for (idx, item) in items.iter().enumerate() {
-        if idx > 0 {
-            sql.push_str(", ");
-        }
-        sql.push('?');
-        values.push(Value::Text((*item).to_owned()));
-    }
-    sql.push(')');
-}
-
-fn parse_scope(raw: &str) -> Result<MemoryScope> {
-    match raw {
-        "project" => Ok(MemoryScope::Project),
-        "user" => Ok(MemoryScope::User),
-        other => Err(Error::InvalidFrontmatter(format!("unknown scope: {other}"))),
-    }
-}
-
-fn parse_kind(raw: &str) -> Result<MemoryKind> {
-    match raw {
-        "semantic" => Ok(MemoryKind::Semantic),
-        "episodic" => Ok(MemoryKind::Episodic),
-        "feedback" => Ok(MemoryKind::Feedback),
-        "reference" => Ok(MemoryKind::Reference),
-        other => Err(Error::InvalidFrontmatter(format!("unknown kind: {other}"))),
-    }
-}
-
-fn parse_status(raw: &str) -> Result<MemoryStatus> {
-    match raw {
-        "active" => Ok(MemoryStatus::Active),
-        "stale" => Ok(MemoryStatus::Stale),
-        "superseded" => Ok(MemoryStatus::Superseded),
-        "expired" => Ok(MemoryStatus::Expired),
-        other => Err(Error::InvalidFrontmatter(format!(
-            "unknown status: {other}"
-        ))),
-    }
-}
-
 fn parse_timestamp(raw: &str) -> Result<Timestamp> {
     raw.parse()
         .map_err(|err| Error::InvalidFrontmatter(format!("invalid timestamp `{raw}`: {err}")))
@@ -684,7 +629,6 @@ fn parse_timestamp(raw: &str) -> Result<Timestamp> {
 
 #[cfg(test)]
 mod tests {
-    use indoc::indoc;
     use tempfile::TempDir;
 
     use super::*;
@@ -733,7 +677,38 @@ mod tests {
     }
 
     #[test]
-    fn sync_tracks_add_unchanged_update_delete_and_corrupt_file_warning() {
+    fn open_auto_rebuilds_on_schema_mismatch_and_corrupt_sqlite_file() {
+        let (_temp, store) = test_store();
+        seed_memory(
+            &store,
+            "durable",
+            "Durable Entry",
+            "Survives cache rebuild",
+            "Markdown is the source of truth.\n",
+            None,
+        );
+
+        let db_path = &store.paths().cache_db;
+        fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+        fs::write(db_path, b"not a valid sqlite database").unwrap();
+
+        let mut recovered = MemoryIndex::open(db_path).unwrap();
+        let report = recovered.sync(store.paths()).unwrap();
+        assert_eq!(report.added, 1);
+
+        recovered
+            .conn
+            .execute_batch("PRAGMA user_version = 99;")
+            .unwrap();
+        drop(recovered);
+
+        let mut migrated = MemoryIndex::open(db_path).unwrap();
+        let report = migrated.sync(store.paths()).unwrap();
+        assert_eq!(report.added, 1);
+    }
+
+    #[test]
+    fn sync_tracks_add_unchanged_mtime_refresh_update_delete_and_corrupt_warning() {
         let (_temp, store) = test_store();
         seed_memory(
             &store,
@@ -769,6 +744,17 @@ mod tests {
         assert_eq!(second.added, 0);
         assert_eq!(second.unchanged, 1);
 
+        index
+            .conn
+            .execute(
+                "UPDATE memories SET file_mtime_ns = 0 WHERE scope = 'project' AND slug = 'alpha'",
+                [],
+            )
+            .unwrap();
+        let refreshed = index.sync(store.paths()).unwrap();
+        assert_eq!(refreshed.unchanged, 1);
+        assert_eq!(refreshed.updated, 0);
+
         store
             .update(
                 MemoryScope::Project,
@@ -788,34 +774,31 @@ mod tests {
     }
 
     #[test]
-    fn open_auto_rebuilds_on_schema_mismatch_and_corrupt_sqlite_file() {
+    fn rebuild_repopulates_index_from_markdown_files() {
         let (_temp, store) = test_store();
         seed_memory(
             &store,
-            "durable",
-            "Durable Entry",
-            "Survives cache rebuild",
-            "Markdown is the source of truth.\n",
+            "rebuilt",
+            "Rebuilt Entry",
+            "Restored after drop",
+            "Rebuilt body text.\n",
             None,
         );
 
-        let db_path = &store.paths().cache_db;
-        fs::create_dir_all(db_path.parent().unwrap()).unwrap();
-        fs::write(db_path, b"not a valid sqlite database").unwrap();
+        let mut index = MemoryIndex::open_in_memory().unwrap();
+        index.sync(store.paths()).unwrap();
 
-        let mut recovered = MemoryIndex::open(db_path).unwrap();
-        let report = recovered.sync(store.paths()).unwrap();
-        assert_eq!(report.added, 1);
-
-        recovered
-            .conn
-            .execute_batch("PRAGMA user_version = 99;")
+        let report = index.rebuild(store.paths()).unwrap();
+        let hits = index
+            .search(&SearchQuery {
+                text: "Rebuilt".to_owned(),
+                ..SearchQuery::default()
+            })
             .unwrap();
-        drop(recovered);
 
-        let mut migrated = MemoryIndex::open(db_path).unwrap();
-        let report = migrated.sync(store.paths()).unwrap();
         assert_eq!(report.added, 1);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].slug, "rebuilt");
     }
 
     #[test]
@@ -914,5 +897,64 @@ mod tests {
             .find(|hit| hit.slug == "short-lived")
             .unwrap();
         assert_eq!(expired_hit.status, MemoryStatus::Expired);
+    }
+
+    #[test]
+    fn search_filters_by_scope_kind_tags_browse_mode_and_zero_limit() {
+        let (_temp, store) = test_store();
+        store
+            .create(NewMemory {
+                slug: Some("proj-feedback".to_owned()),
+                name: "Project Feedback".to_owned(),
+                description: "Prefer small PRs".to_owned(),
+                kind: MemoryKind::Feedback,
+                scope: MemoryScope::Project,
+                body: "Keep changes focused.\n".to_owned(),
+                ttl: None,
+                tags: vec!["workflow".to_owned(), "git".to_owned()],
+                sources: Vec::new(),
+                verify_paths: Vec::new(),
+                verify_symbols: Vec::new(),
+                verified_commit: None,
+            })
+            .unwrap();
+        store
+            .create(NewMemory {
+                slug: Some("user-ref".to_owned()),
+                name: "User Reference".to_owned(),
+                description: "CLI docs".to_owned(),
+                kind: MemoryKind::Reference,
+                scope: MemoryScope::User,
+                body: "Reference manual.\n".to_owned(),
+                ttl: None,
+                tags: vec!["docs".to_owned()],
+                sources: Vec::new(),
+                verify_paths: Vec::new(),
+                verify_symbols: Vec::new(),
+                verified_commit: None,
+            })
+            .unwrap();
+
+        let mut index = MemoryIndex::open_in_memory().unwrap();
+        index.sync(store.paths()).unwrap();
+
+        let filtered = index
+            .search(&SearchQuery {
+                scopes: vec![MemoryScope::Project],
+                kinds: vec![MemoryKind::Feedback],
+                tags: vec!["workflow".to_owned(), "git".to_owned()],
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        let zero_limit = index
+            .search(&SearchQuery {
+                limit: Some(0),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].slug, "proj-feedback");
+        assert_eq!(zero_limit, Vec::new());
     }
 }

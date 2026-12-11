@@ -35,7 +35,17 @@ impl Store {
 
     /// Creates a new memory file atomically and refreshes `MEMORY.md`.
     pub fn create(&self, input: NewMemory) -> Result<Memory> {
-        self.create_at(input, Timestamp::now())
+        let scope = input.scope;
+        let memory = build_new_memory(input, Timestamp::now())?;
+        let path = self.paths.memory_file(scope, &memory.slug);
+        if path.exists() {
+            return Err(Error::AlreadyExists(memory.slug));
+        }
+
+        self.write_memory(&memory)?;
+        self.rebuild_memory_md(scope)?;
+
+        Ok(memory)
     }
 
     /// Reads and parses a single memory by `scope` and `slug`.
@@ -132,32 +142,7 @@ impl Store {
 
     /// Lists all memories in `scope`, sorted by `updated_at DESC, slug ASC`.
     pub fn list(&self, scope: MemoryScope) -> Result<Vec<Memory>> {
-        let dir = self.paths.memories_dir(scope);
-        let entries = match fs::read_dir(&dir) {
-            Ok(iter) => iter,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => return Err(err.into()),
-        };
-
-        let mut memories = Vec::new();
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
-                continue;
-            }
-            let Some(slug) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                continue;
-            };
-            let raw = fs::read_to_string(&path)?;
-            memories.push(parse_memory(slug, &raw)?);
-        }
-
-        sort_memories(&mut memories);
-        Ok(memories)
+        self.scan_memories(scope, false)
     }
 
     /// Lists all memories across project and user scopes, sorted by
@@ -207,6 +192,12 @@ impl Store {
         slug: &str,
         status: MemoryStatus,
     ) -> Result<Memory> {
+        if status == MemoryStatus::Active {
+            return Err(Error::InvalidFrontmatter(
+                "cannot invalidate a memory with active status".to_owned(),
+            ));
+        }
+
         let mut memory = self.get(scope, slug)?;
         let now = Timestamp::now();
         memory.frontmatter.status = status;
@@ -221,7 +212,7 @@ impl Store {
 
     /// Rebuilds and atomically writes `MEMORY.md` for `scope`.
     pub fn rebuild_memory_md(&self, scope: MemoryScope) -> Result<PathBuf> {
-        let memories = self.list_valid(scope)?;
+        let memories = self.scan_memories(scope, true)?;
         let rendered = render_memory_md(&memories, Timestamp::now());
         let path = self.paths.memory_md(scope);
         atomic_write(&path, rendered.as_bytes())?;
@@ -243,7 +234,7 @@ impl Store {
         ConsolidateLock::try_acquire(&self.paths.consolidate_lock_file())
     }
 
-    fn list_valid(&self, scope: MemoryScope) -> Result<Vec<Memory>> {
+    fn scan_memories(&self, scope: MemoryScope, skip_invalid: bool) -> Result<Vec<Memory>> {
         let dir = self.paths.memories_dir(scope);
         let entries = match fs::read_dir(&dir) {
             Ok(iter) => iter,
@@ -264,30 +255,20 @@ impl Store {
             let Some(slug) = path.file_stem().and_then(|stem| stem.to_str()) else {
                 continue;
             };
-            let Ok(raw) = fs::read_to_string(&path) else {
-                continue;
+            let raw = match fs::read_to_string(&path) {
+                Ok(text) => text,
+                Err(_) if skip_invalid => continue,
+                Err(err) => return Err(err.into()),
             };
-            if let Ok(memory) = parse_memory(slug, &raw) {
-                memories.push(memory);
+            match parse_memory(slug, &raw) {
+                Ok(memory) => memories.push(memory),
+                Err(_) if skip_invalid => {}
+                Err(err) => return Err(err),
             }
         }
 
         sort_memories(&mut memories);
         Ok(memories)
-    }
-
-    fn create_at(&self, input: NewMemory, now: Timestamp) -> Result<Memory> {
-        let scope = input.scope;
-        let memory = build_new_memory(input, now)?;
-        let path = self.paths.memory_file(scope, &memory.slug);
-        if path.exists() {
-            return Err(Error::AlreadyExists(memory.slug));
-        }
-
-        self.write_memory(&memory)?;
-        self.rebuild_memory_md(scope)?;
-
-        Ok(memory)
     }
 
     fn write_memory(&self, memory: &Memory) -> Result<()> {
@@ -473,7 +454,7 @@ mod tests {
     }
 
     #[test]
-    fn invalidate_and_list_all_span_project_and_user_scopes() {
+    fn invalidate_rejects_active_status_and_updates_stale_across_scopes() {
         let (_temp, store) = test_store();
         store
             .create(new_memory("Project Note", MemoryScope::Project))
@@ -481,6 +462,9 @@ mod tests {
         store
             .create(new_memory("User Preference", MemoryScope::User))
             .unwrap();
+
+        let rejected = store.invalidate(MemoryScope::Project, "project-note", MemoryStatus::Active);
+        assert!(matches!(rejected, Err(Error::InvalidFrontmatter(_))));
 
         let invalidated = store
             .invalidate(MemoryScope::Project, "project-note", MemoryStatus::Stale)

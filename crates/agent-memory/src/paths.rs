@@ -208,7 +208,28 @@ fn resolve_override_dir(cwd: &Path, override_dir: &Path) -> PathBuf {
     } else {
         cwd.join(override_dir)
     };
-    fs::canonicalize(&joined).unwrap_or(joined)
+    canonicalize_with_missing_tail(&joined)
+}
+
+fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
+    let mut existing = path.to_path_buf();
+    let mut tail = Vec::new();
+
+    while !existing.exists() {
+        let Some(name) = existing.file_name().map(OsStr::to_os_string) else {
+            return path.to_path_buf();
+        };
+        tail.push(name);
+        if !existing.pop() {
+            return path.to_path_buf();
+        }
+    }
+
+    let mut resolved = fs::canonicalize(&existing).unwrap_or(existing);
+    for component in tail.into_iter().rev() {
+        resolved.push(component);
+    }
+    resolved
 }
 
 fn resolve_project_key(cwd: &Path) -> Result<ProjectKey> {
@@ -332,6 +353,9 @@ fn split_scp_remote(remote: &str) -> Option<(&str, &str)> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+
     use tempfile::TempDir;
 
     use super::*;
@@ -360,39 +384,22 @@ mod tests {
     }
 
     #[test]
-    fn normalize_git_remote_unifies_ssh_https_and_http_urls() {
-        let expected = "example.com/org/app";
-        let cases = [
-            "git@example.com:Org/App.git",
-            "ssh://git@example.com:22/Org/App.git/",
-            "https://token@example.com/Org/App.git",
-            "https://example.com/org/app/",
-            "http://example.com:8080/ORG/APP",
-        ];
-
-        for remote in cases {
-            let normalized = normalize_git_remote(remote);
-
-            assert_eq!(normalized, expected, "unexpected result for `{remote}`");
-        }
-    }
-
-    #[test]
     fn resolve_prefers_agent_memory_dir_override() {
         let temp = TempDir::new().unwrap();
         let override_dir = temp.path().join("custom-store");
+        let expected_dir = fs::canonicalize(temp.path()).unwrap().join("custom-store");
         let env = PathEnv {
             home: Some(temp.path().join("home")),
             xdg_data_home: None,
             xdg_cache_home: None,
-            agent_memory_dir: Some(override_dir.clone()),
+            agent_memory_dir: Some(override_dir),
             agent_memory_cache_dir: None,
         };
 
         let paths = StorePaths::resolve(temp.path(), &env).unwrap();
 
         assert_eq!(paths.project_key.source, ProjectKeySource::EnvOverride);
-        assert_eq!(paths.project_dir, override_dir);
+        assert_eq!(paths.project_dir, expected_dir);
         assert!(paths.project_key.raw.starts_with("custom-store-"));
         assert_eq!(
             paths.cache_db,
@@ -401,6 +408,32 @@ mod tests {
                 .join(&paths.project_key.raw)
                 .join("index.sqlite")
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_override_dir_is_stable_before_and_after_creation_through_symlink() {
+        let temp = TempDir::new().unwrap();
+        let real_root = temp.path().join("real-root");
+        fs::create_dir_all(&real_root).unwrap();
+        let link_root = temp.path().join("link-root");
+        symlink(&real_root, &link_root).unwrap();
+
+        let override_dir = link_root.join("nested").join("custom-store");
+        let env = PathEnv {
+            home: Some(temp.path().join("home")),
+            xdg_data_home: None,
+            xdg_cache_home: None,
+            agent_memory_dir: Some(override_dir.clone()),
+            agent_memory_cache_dir: None,
+        };
+
+        let before = StorePaths::resolve(temp.path(), &env).unwrap();
+        fs::create_dir_all(&override_dir).unwrap();
+        let after = StorePaths::resolve(temp.path(), &env).unwrap();
+
+        assert_eq!(before.project_key, after.project_key);
+        assert_eq!(before.project_dir, after.project_dir);
     }
 
     #[test]
@@ -498,5 +531,23 @@ mod tests {
                 .join(&plain_paths.project_key.raw)
                 .join("index.sqlite")
         );
+    }
+
+    #[test]
+    fn normalize_git_remote_unifies_ssh_https_and_http_urls() {
+        let expected = "example.com/org/app";
+        let cases = [
+            "git@example.com:Org/App.git",
+            "ssh://git@example.com:22/Org/App.git/",
+            "https://token@example.com/Org/App.git",
+            "https://example.com/org/app/",
+            "http://example.com:8080/ORG/APP",
+        ];
+
+        for remote in cases {
+            let normalized = normalize_git_remote(remote);
+
+            assert_eq!(normalized, expected, "unexpected result for `{remote}`");
+        }
     }
 }

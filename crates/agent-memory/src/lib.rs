@@ -1,3 +1,5 @@
+use indoc::indoc;
+
 pub mod error;
 mod fs_util;
 pub mod index;
@@ -23,12 +25,12 @@ pub use store::Store;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub const USAGE: &str = "\
-Usage: agent-memory [OPTIONS]
+pub const USAGE: &str = indoc! {"
+    Usage: agent-memory [OPTIONS]
 
-Options:
-  -h, --help     Print help
-  -V, --version  Print version";
+    Options:
+      -h, --help     Print help
+      -V, --version  Print version"};
 
 pub fn render_cli(args: &[String]) -> std::result::Result<String, String> {
     match args

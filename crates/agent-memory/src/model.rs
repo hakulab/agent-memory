@@ -1,4 +1,5 @@
 use std::fmt;
+use std::str::FromStr;
 
 use jiff::{SignedDuration, Timestamp};
 use serde::{Deserialize, Serialize};
@@ -34,6 +35,20 @@ impl fmt::Display for MemoryKind {
     }
 }
 
+impl FromStr for MemoryKind {
+    type Err = Error;
+
+    fn from_str(raw: &str) -> Result<Self> {
+        match raw {
+            "semantic" => Ok(Self::Semantic),
+            "episodic" => Ok(Self::Episodic),
+            "feedback" => Ok(Self::Feedback),
+            "reference" => Ok(Self::Reference),
+            other => Err(Error::InvalidFrontmatter(format!("unknown kind: {other}"))),
+        }
+    }
+}
+
 /// Storage scope of a memory entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -55,6 +70,18 @@ impl MemoryScope {
 impl fmt::Display for MemoryScope {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for MemoryScope {
+    type Err = Error;
+
+    fn from_str(raw: &str) -> Result<Self> {
+        match raw {
+            "project" => Ok(Self::Project),
+            "user" => Ok(Self::User),
+            other => Err(Error::InvalidFrontmatter(format!("unknown scope: {other}"))),
+        }
     }
 }
 
@@ -83,6 +110,22 @@ impl MemoryStatus {
 impl fmt::Display for MemoryStatus {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for MemoryStatus {
+    type Err = Error;
+
+    fn from_str(raw: &str) -> Result<Self> {
+        match raw {
+            "active" => Ok(Self::Active),
+            "stale" => Ok(Self::Stale),
+            "superseded" => Ok(Self::Superseded),
+            "expired" => Ok(Self::Expired),
+            other => Err(Error::InvalidFrontmatter(format!(
+                "unknown status: {other}"
+            ))),
+        }
     }
 }
 
@@ -214,12 +257,17 @@ pub struct MemoryPatch {
 /// Parses a positive duration string in `<n>h`, `<n>d`, or `<n>w` format.
 pub fn parse_ttl(input: &str) -> Result<SignedDuration> {
     let trimmed = input.trim();
-    if trimmed.len() < 2 {
+    let (digits, multiplier): (&str, u64) = if let Some(digits) = trimmed.strip_suffix('h') {
+        (digits, 3_600)
+    } else if let Some(digits) = trimmed.strip_suffix('d') {
+        (digits, 86_400)
+    } else if let Some(digits) = trimmed.strip_suffix('w') {
+        (digits, 604_800)
+    } else {
         return Err(Error::InvalidTtl(input.to_owned()));
-    }
+    };
 
-    let (digits, unit) = trimmed.split_at(trimmed.len() - 1);
-    if !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+    if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
         return Err(Error::InvalidTtl(input.to_owned()));
     }
 
@@ -229,13 +277,6 @@ pub fn parse_ttl(input: &str) -> Result<SignedDuration> {
     if value == 0 {
         return Err(Error::InvalidTtl(input.to_owned()));
     }
-
-    let multiplier: u64 = match unit {
-        "h" => 3_600,
-        "d" => 86_400,
-        "w" => 604_800,
-        _ => return Err(Error::InvalidTtl(input.to_owned())),
-    };
 
     let secs = value
         .checked_mul(multiplier)
@@ -256,57 +297,6 @@ pub fn generate_memory_id(created_at: Timestamp, slug: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parse_ttl_supports_hours_days_and_weeks() {
-        let cases = [
-            ("1h", 3_600),
-            ("12h", 43_200),
-            ("7d", 604_800),
-            ("2w", 1_209_600),
-            (" 3d ", 259_200),
-        ];
-
-        for (input, expected_secs) in cases {
-            let duration = parse_ttl(input).unwrap_or_else(|err| {
-                panic!("expected `{input}` to parse, got error: {err}");
-            });
-
-            assert_eq!(
-                duration,
-                SignedDuration::from_secs(expected_secs),
-                "unexpected duration for `{input}`"
-            );
-        }
-    }
-
-    #[test]
-    fn parse_ttl_rejects_zero_and_invalid_formats() {
-        let cases = ["", "0h", "0d", "0w", "-1d", "+2h", "5m", "10s", "abc", "d"];
-
-        for input in cases {
-            let result = parse_ttl(input);
-
-            assert!(
-                matches!(result, Err(Error::InvalidTtl(_))),
-                "expected InvalidTtl for `{input}`, got {result:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn generate_memory_id_is_deterministic_and_prefixed() {
-        let ts: Timestamp = "2026-01-15T12:00:00Z".parse().unwrap();
-
-        let first = generate_memory_id(ts, "cache-invalidation");
-        let second = generate_memory_id(ts, "cache-invalidation");
-        let different = generate_memory_id(ts, "other-slug");
-
-        assert_eq!(first, second);
-        assert_ne!(first, different);
-        assert!(first.starts_with("mem_"));
-        assert_eq!(first.len(), 16);
-    }
 
     #[test]
     fn effective_status_transitions_active_to_expired_at_boundary() {
@@ -345,5 +335,70 @@ mod tests {
         assert_eq!(memory.effective_status(before), MemoryStatus::Active);
         assert!(memory.is_expired(expires));
         assert_eq!(memory.effective_status(expires), MemoryStatus::Expired);
+    }
+
+    #[test]
+    fn parse_ttl_supports_hours_days_and_weeks() {
+        let cases = [
+            ("1h", 3_600),
+            ("12h", 43_200),
+            ("7d", 604_800),
+            ("2w", 1_209_600),
+            (" 3d ", 259_200),
+        ];
+
+        for (input, expected_secs) in cases {
+            let duration = parse_ttl(input).unwrap_or_else(|err| {
+                panic!("expected `{input}` to parse, got error: {err}");
+            });
+
+            assert_eq!(
+                duration,
+                SignedDuration::from_secs(expected_secs),
+                "unexpected duration for `{input}`"
+            );
+        }
+    }
+
+    #[test]
+    fn parse_ttl_rejects_zero_non_ascii_and_invalid_formats() {
+        let cases = [
+            "",
+            "0h",
+            "0d",
+            "0w",
+            "-1d",
+            "+2h",
+            "5m",
+            "10s",
+            "abc",
+            "d",
+            "🔥",
+            "1日",
+            "日本語",
+        ];
+
+        for input in cases {
+            let result = parse_ttl(input);
+
+            assert!(
+                matches!(result, Err(Error::InvalidTtl(_))),
+                "expected InvalidTtl for `{input}`, got {result:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn generate_memory_id_is_deterministic_and_prefixed() {
+        let ts: Timestamp = "2026-01-15T12:00:00Z".parse().unwrap();
+
+        let first = generate_memory_id(ts, "cache-invalidation");
+        let second = generate_memory_id(ts, "cache-invalidation");
+        let different = generate_memory_id(ts, "other-slug");
+
+        assert_eq!(first, second);
+        assert_ne!(first, different);
+        assert!(first.starts_with("mem_"));
+        assert_eq!(first.len(), 16);
     }
 }
