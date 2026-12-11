@@ -5,12 +5,15 @@ pub mod error;
 mod fs_util;
 pub mod gc;
 pub mod index;
+pub mod jsonrpc;
 pub mod markdown;
+pub mod mcp;
 pub mod migrate;
 pub mod model;
 pub mod paths;
 pub mod state;
 pub mod store;
+pub mod tools;
 pub mod verify;
 
 pub use cli::Cli;
