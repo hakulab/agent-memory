@@ -1,5 +1,6 @@
 [package]
 name = "agent-memory"
+description = "Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding agents"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,7 +9,13 @@ license.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[lints]
+workspace = true
+
 [dependencies]
+clap.workspace = true
+etcetera.workspace = true
+gix-url.workspace = true
 indoc.workspace = true
 jiff.workspace = true
 rusqlite.workspace = true
@@ -18,6 +25,3 @@ serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
-
-[lints]
-workspace = true

@@ -1,4 +1,4 @@
-use indoc::indoc;
+//! Local-first Markdown memory store and SQLite FTS5 search cache.
 
 pub mod error;
 mod fs_util;
@@ -23,72 +23,24 @@ pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
 pub use store::Store;
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-
-pub const USAGE: &str = indoc! {"
-    Usage: agent-memory [OPTIONS]
-
-    Options:
-      -h, --help     Print help
-      -V, --version  Print version"};
-
-pub fn render_cli(args: &[String]) -> std::result::Result<String, String> {
-    match args
-        .iter()
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .as_slice()
-    {
-        [] | ["-h" | "--help"] => Ok(USAGE.to_owned()),
-        ["-V" | "--version"] => Ok(format!("agent-memory {VERSION}")),
-        [first] => Err(format!("unknown argument: {first}\n\n{USAGE}")),
-        [_, trailing, ..] => Err(format!("unexpected argument: {trailing}\n\n{USAGE}")),
-    }
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) mod test_support {
+    use tempfile::TempDir;
 
-    #[test]
-    fn renders_usage_for_help_and_empty_args() {
-        let empty = render_cli(&[]);
-        let short = render_cli(&["-h".to_owned()]);
-        let long = render_cli(&["--help".to_owned()]);
+    use crate::paths::{PathEnv, StorePaths};
+    use crate::store::Store;
 
-        assert_eq!(empty, Ok(USAGE.to_owned()));
-        assert_eq!(short, Ok(USAGE.to_owned()));
-        assert_eq!(long, Ok(USAGE.to_owned()));
-    }
-
-    #[test]
-    fn renders_version_for_short_and_long_flags() {
-        let expected = format!("agent-memory {VERSION}");
-
-        let short = render_cli(&["-V".to_owned()]);
-        let long = render_cli(&["--version".to_owned()]);
-
-        assert_eq!(short, Ok(expected.clone()));
-        assert_eq!(long, Ok(expected));
-    }
-
-    #[test]
-    fn rejects_unknown_argument() {
-        let args = vec!["--bogus".to_owned()];
-
-        let err = render_cli(&args).unwrap_err();
-
-        assert!(err.starts_with("unknown argument: --bogus"));
-        assert!(err.contains(USAGE));
-    }
-
-    #[test]
-    fn rejects_trailing_arguments() {
-        let args = vec!["--version".to_owned(), "--bogus".to_owned()];
-
-        let err = render_cli(&args).unwrap_err();
-
-        assert!(err.starts_with("unexpected argument: --bogus"));
-        assert!(err.contains(USAGE));
+    pub(crate) fn test_store() -> (TempDir, Store) {
+        let temp = TempDir::new().unwrap();
+        let env = PathEnv {
+            home: Some(temp.path().join("home")),
+            xdg_data_home: Some(temp.path().join("data")),
+            xdg_cache_home: Some(temp.path().join("cache")),
+            agent_memory_dir: Some(temp.path().join("project")),
+            agent_memory_cache_dir: None,
+        };
+        let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+        let store = Store::open(paths).unwrap();
+        (temp, store)
     }
 }

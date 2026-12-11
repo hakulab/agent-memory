@@ -1,3 +1,5 @@
+//! Markdown single-source-of-truth memory store operations.
+
 use std::fs;
 use std::io;
 use std::path::PathBuf;
@@ -5,7 +7,7 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 
 use crate::error::{Error, Result};
-use crate::fs_util::atomic_write;
+use crate::fs_util::{atomic_create_new, atomic_write, list_markdown_files};
 use crate::markdown::{parse_memory, render_memory, render_memory_md, slugify, validate_slug};
 use crate::model::{
     Frontmatter, Memory, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, generate_memory_id,
@@ -37,12 +39,8 @@ impl Store {
     pub fn create(&self, input: NewMemory) -> Result<Memory> {
         let scope = input.scope;
         let memory = build_new_memory(input, Timestamp::now())?;
-        let path = self.paths.memory_file(scope, &memory.slug);
-        if path.exists() {
-            return Err(Error::AlreadyExists(memory.slug));
-        }
 
-        self.write_memory(&memory)?;
+        self.create_memory(&memory)?;
         self.rebuild_memory_md(scope)?;
 
         Ok(memory)
@@ -62,8 +60,7 @@ impl Store {
         parse_memory(slug, &raw)
     }
 
-    /// Applies `patch` to an existing memory, writes it atomically, and
-    /// refreshes `MEMORY.md`.
+    /// Applies `patch` to an existing memory, writes it atomically, and refreshes `MEMORY.md`.
     pub fn update(&self, scope: MemoryScope, slug: &str, patch: MemoryPatch) -> Result<Memory> {
         let mut memory = self.get(scope, slug)?;
         let now = Timestamp::now();
@@ -145,31 +142,32 @@ impl Store {
         self.scan_memories(scope, false)
     }
 
-    /// Lists all memories across project and user scopes, sorted by
-    /// `updated_at DESC, slug ASC`.
+    /// Lists all memories across project and user scopes, sorted by `updated_at DESC, slug ASC`.
     pub fn list_all(&self) -> Result<Vec<Memory>> {
         let mut memories = self.list(MemoryScope::Project)?;
         memories.extend(self.list(MemoryScope::User)?);
-        sort_memories(&mut memories);
+        memories.sort_by(Memory::cmp_by_recency);
         Ok(memories)
     }
 
-    /// Marks `old_slug` as [`MemoryStatus::Superseded`] and creates its
-    /// replacement with bidirectional links, returning `(old, new)`.
+    /// Marks `old_slug` as [`MemoryStatus::Superseded`] and creates its replacement with
+    /// bidirectional links, returning `(old, new)`.
     pub fn supersede(
         &self,
         scope: MemoryScope,
         old_slug: &str,
-        mut replacement: NewMemory,
+        replacement: NewMemory,
     ) -> Result<(Memory, Memory)> {
+        if replacement.scope != scope {
+            return Err(Error::InvalidFrontmatter(format!(
+                "replacement scope `{}` does not match target scope `{scope}`",
+                replacement.scope
+            )));
+        }
+
         let mut old = self.get(scope, old_slug)?;
         let now = Timestamp::now();
-        replacement.scope = scope;
-
         let mut new_memory = build_new_memory(replacement, now)?;
-        if self.paths.memory_file(scope, &new_memory.slug).exists() {
-            return Err(Error::AlreadyExists(new_memory.slug));
-        }
 
         new_memory.frontmatter.supersedes = Some(old.frontmatter.id.clone());
         old.frontmatter.status = MemoryStatus::Superseded;
@@ -177,15 +175,14 @@ impl Store {
         old.frontmatter.invalidated_at = Some(now);
         old.frontmatter.updated_at = now;
 
-        self.write_memory(&new_memory)?;
+        self.create_memory(&new_memory)?;
         self.write_memory(&old)?;
         self.rebuild_memory_md(scope)?;
 
         Ok((old, new_memory))
     }
 
-    /// Marks an existing memory with a non-active `status`, records
-    /// `invalidated_at`, and refreshes `MEMORY.md`.
+    /// Sets a non-active `status` and `invalidated_at` on a memory, then refreshes `MEMORY.md`.
     pub fn invalidate(
         &self,
         scope: MemoryScope,
@@ -234,41 +231,12 @@ impl Store {
         ConsolidateLock::try_acquire(&self.paths.consolidate_lock_file())
     }
 
-    fn scan_memories(&self, scope: MemoryScope, skip_invalid: bool) -> Result<Vec<Memory>> {
-        let dir = self.paths.memories_dir(scope);
-        let entries = match fs::read_dir(&dir) {
-            Ok(iter) => iter,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(err) => return Err(err.into()),
-        };
-
-        let mut memories = Vec::new();
-        for entry in entries {
-            let entry = entry?;
-            let path = entry.path();
-            if !entry.file_type()?.is_file() {
-                continue;
-            }
-            if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
-                continue;
-            }
-            let Some(slug) = path.file_stem().and_then(|stem| stem.to_str()) else {
-                continue;
-            };
-            let raw = match fs::read_to_string(&path) {
-                Ok(text) => text,
-                Err(_) if skip_invalid => continue,
-                Err(err) => return Err(err.into()),
-            };
-            match parse_memory(slug, &raw) {
-                Ok(memory) => memories.push(memory),
-                Err(_) if skip_invalid => {}
-                Err(err) => return Err(err),
-            }
-        }
-
-        sort_memories(&mut memories);
-        Ok(memories)
+    fn create_memory(&self, memory: &Memory) -> Result<()> {
+        let path = self
+            .paths
+            .memory_file(memory.frontmatter.scope, &memory.slug);
+        let rendered = render_memory(memory)?;
+        atomic_create_new(&path, rendered.as_bytes(), &memory.slug)
     }
 
     fn write_memory(&self, memory: &Memory) -> Result<()> {
@@ -277,6 +245,26 @@ impl Store {
             .memory_file(memory.frontmatter.scope, &memory.slug);
         let rendered = render_memory(memory)?;
         atomic_write(&path, rendered.as_bytes())
+    }
+
+    fn scan_memories(&self, scope: MemoryScope, skip_invalid: bool) -> Result<Vec<Memory>> {
+        let dir = self.paths.memories_dir(scope);
+        let mut memories = Vec::new();
+        for entry in list_markdown_files(&dir)? {
+            let raw = match fs::read_to_string(&entry.path) {
+                Ok(text) => text,
+                Err(_) if skip_invalid => continue,
+                Err(err) => return Err(err.into()),
+            };
+            match parse_memory(&entry.slug, &raw) {
+                Ok(memory) => memories.push(memory),
+                Err(_) if skip_invalid => {}
+                Err(err) => return Err(err),
+            }
+        }
+
+        memories.sort_by(Memory::cmp_by_recency);
+        Ok(memories)
     }
 }
 
@@ -326,37 +314,11 @@ fn compute_expires(now: Timestamp, ttl: &str) -> Result<Timestamp> {
         .map_err(|_| Error::InvalidTtl(ttl.to_owned()))
 }
 
-fn sort_memories(memories: &mut [Memory]) {
-    memories.sort_by(|left, right| {
-        right
-            .frontmatter
-            .updated_at
-            .cmp(&left.frontmatter.updated_at)
-            .then_with(|| left.slug.cmp(&right.slug))
-    });
-}
-
 #[cfg(test)]
 mod tests {
-    use tempfile::TempDir;
-
     use super::*;
     use crate::model::MemoryKind;
-    use crate::paths::PathEnv;
-
-    fn test_store() -> (TempDir, Store) {
-        let temp = TempDir::new().unwrap();
-        let env = PathEnv {
-            home: Some(temp.path().join("home")),
-            xdg_data_home: Some(temp.path().join("data")),
-            xdg_cache_home: Some(temp.path().join("cache")),
-            agent_memory_dir: Some(temp.path().join("project")),
-            agent_memory_cache_dir: None,
-        };
-        let paths = StorePaths::resolve(temp.path(), &env).unwrap();
-        let store = Store::open(paths).unwrap();
-        (temp, store)
-    }
+    use crate::test_support::test_store;
 
     fn new_memory(name: &str, scope: MemoryScope) -> NewMemory {
         NewMemory {
@@ -407,10 +369,27 @@ mod tests {
         assert_eq!(updated.frontmatter.ttl.as_deref(), Some("7d"));
         assert!(updated.frontmatter.expires.is_some());
 
+        let cleared_ttl = store
+            .update(
+                MemoryScope::Project,
+                "cache-policy",
+                MemoryPatch {
+                    ttl: Some(None),
+                    ..MemoryPatch::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(cleared_ttl.frontmatter.ttl, None);
+        assert_eq!(cleared_ttl.frontmatter.expires, None);
+
         let fetched = store.get(MemoryScope::Project, "cache-policy").unwrap();
-        assert_eq!(fetched, updated);
+        assert_eq!(fetched, cleared_ttl);
 
         store.delete(MemoryScope::Project, "cache-policy").unwrap();
+        assert!(matches!(
+            store.delete(MemoryScope::Project, "cache-policy"),
+            Err(Error::NotFound(_))
+        ));
         assert!(matches!(
             store.get(MemoryScope::Project, "cache-policy"),
             Err(Error::NotFound(_))
@@ -454,7 +433,23 @@ mod tests {
     }
 
     #[test]
-    fn invalidate_rejects_active_status_and_updates_stale_across_scopes() {
+    fn supersede_rejects_mismatched_replacement_scope() {
+        let (_temp, store) = test_store();
+        let original = store
+            .create(new_memory("Scoped Rule", MemoryScope::Project))
+            .unwrap();
+
+        let result = store.supersede(
+            MemoryScope::Project,
+            &original.slug,
+            new_memory("Cross Scope Rule", MemoryScope::User),
+        );
+
+        assert!(matches!(result, Err(Error::InvalidFrontmatter(_))));
+    }
+
+    #[test]
+    fn invalidate_updates_stale_across_scopes_and_rejects_active_status() {
         let (_temp, store) = test_store();
         store
             .create(new_memory("Project Note", MemoryScope::Project))
@@ -462,9 +457,6 @@ mod tests {
         store
             .create(new_memory("User Preference", MemoryScope::User))
             .unwrap();
-
-        let rejected = store.invalidate(MemoryScope::Project, "project-note", MemoryStatus::Active);
-        assert!(matches!(rejected, Err(Error::InvalidFrontmatter(_))));
 
         let invalidated = store
             .invalidate(MemoryScope::Project, "project-note", MemoryStatus::Stale)
@@ -474,5 +466,8 @@ mod tests {
         assert_eq!(invalidated.frontmatter.status, MemoryStatus::Stale);
         assert!(invalidated.frontmatter.invalidated_at.is_some());
         assert_eq!(all.len(), 2);
+
+        let rejected = store.invalidate(MemoryScope::Project, "project-note", MemoryStatus::Active);
+        assert!(matches!(rejected, Err(Error::InvalidFrontmatter(_))));
     }
 }

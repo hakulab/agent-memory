@@ -1,3 +1,5 @@
+//! Error types for memory store and search index operations.
+
 use std::path::PathBuf;
 
 use thiserror::Error;
@@ -5,36 +7,51 @@ use thiserror::Error;
 /// Error type for core memory store and index operations.
 #[derive(Debug, Error)]
 pub enum Error {
+    /// Requested memory file does not exist.
     #[error("memory not found: {0}")]
     NotFound(String),
 
+    /// Memory file already exists at the target slug.
     #[error("memory already exists: {0}")]
     AlreadyExists(String),
 
+    /// Memory slug failed validation.
     #[error("invalid memory slug: {0}")]
     InvalidSlug(String),
 
+    /// Frontmatter delimiters, metadata, or field values are invalid.
     #[error("invalid frontmatter: {0}")]
     InvalidFrontmatter(String),
 
+    /// TTL string is malformed or overflows.
     #[error("invalid ttl: {0}")]
     InvalidTtl(String),
 
+    /// Dream state file has an unsupported schema version.
+    #[error("unsupported dream state schema version: {0}")]
+    UnsupportedSchemaVersion(u32),
+
+    /// Consolidation lock is already held by another process.
     #[error("consolidation lock is already held: {0}")]
     LockContended(PathBuf),
 
+    /// Store or cache directory could not be resolved.
     #[error("failed to resolve store path: {0}")]
     PathResolution(String),
 
+    /// YAML serialization or deserialization failed.
     #[error("yaml error: {0}")]
     Yaml(String),
 
+    /// JSON serialization or deserialization failed.
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),
 
+    /// SQLite operation failed.
     #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 
+    /// Filesystem I/O failed.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }

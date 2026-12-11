@@ -1,3 +1,5 @@
+//! Store path resolution, XDG environment handling, and Git project-key derivation.
+
 use std::env;
 use std::ffi::OsStr;
 use std::fmt;
@@ -5,6 +7,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use etcetera::BaseStrategy as _;
+use etcetera::base_strategy::Xdg;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
@@ -55,10 +59,13 @@ pub struct PathEnv {
 impl PathEnv {
     /// Captures path-related environment variables from the current process.
     pub fn from_process() -> Self {
+        let xdg = Xdg::new().ok();
         Self {
             home: non_empty_env("HOME"),
-            xdg_data_home: non_empty_env("XDG_DATA_HOME"),
-            xdg_cache_home: non_empty_env("XDG_CACHE_HOME"),
+            xdg_data_home: non_empty_env("XDG_DATA_HOME")
+                .or_else(|| xdg.as_ref().map(Xdg::data_dir)),
+            xdg_cache_home: non_empty_env("XDG_CACHE_HOME")
+                .or_else(|| xdg.as_ref().map(Xdg::cache_dir)),
             agent_memory_dir: non_empty_env("AGENT_MEMORY_DIR"),
             agent_memory_cache_dir: non_empty_env("AGENT_MEMORY_CACHE_DIR"),
         }
@@ -140,27 +147,23 @@ impl StorePaths {
     }
 }
 
-/// Normalizes SSH, HTTPS, HTTP, and SCP-style Git remote URLs into canonical
-/// lowercase `host/org/repo` form.
+/// Normalizes SSH, HTTPS, HTTP, and SCP Git remote URLs to lowercase `host/org/repo` form.
 pub fn normalize_git_remote(remote: &str) -> String {
     let trimmed = remote.trim();
-    let raw = if let Some((_, rest)) = trimmed.split_once("://") {
-        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
-        let host_port = authority
-            .rsplit_once('@')
-            .map_or(authority, |(_, host)| host);
-        let host = strip_port(host_port);
-        if path.is_empty() {
-            host.to_owned()
-        } else {
-            format!("{host}/{path}")
-        }
-    } else if let Some((left, path)) = split_scp_remote(trimmed) {
-        let host = left.rsplit_once('@').map_or(left, |(_, host)| host);
-        let clean_path = path.trim_start_matches('/');
-        format!("{host}/{clean_path}")
-    } else {
-        trimmed.to_owned()
+    let raw = match gix_url::parse(trimmed.as_bytes()) {
+        Ok(url) => match url.host() {
+            Some(host) => {
+                let path = String::from_utf8_lossy(url.path.as_ref());
+                let clean_path = path.trim_start_matches('/');
+                if clean_path.is_empty() {
+                    host.to_owned()
+                } else {
+                    format!("{host}/{clean_path}")
+                }
+            }
+            None => trimmed.to_owned(),
+        },
+        Err(_) => trimmed.to_owned(),
     };
 
     let lowered = raw.to_ascii_lowercase();
@@ -230,6 +233,27 @@ fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
         resolved.push(component);
     }
     resolved
+}
+
+fn dir_label(path: &Path) -> String {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or("project")
+        .to_owned()
+}
+
+fn build_project_key(label: &str, identity: &str, source: ProjectKeySource) -> ProjectKey {
+    let prefix = slugify(label);
+    let prefix = if prefix.is_empty() {
+        "project".to_owned()
+    } else {
+        prefix
+    };
+    let hash = sha256_prefix(identity.as_bytes(), 12);
+    ProjectKey {
+        raw: format!("{prefix}-{hash}"),
+        source,
+    }
 }
 
 fn resolve_project_key(cwd: &Path) -> Result<ProjectKey> {
@@ -309,48 +333,6 @@ fn git_stdout(cwd: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
-fn build_project_key(label: &str, identity: &str, source: ProjectKeySource) -> ProjectKey {
-    let prefix = slugify(label);
-    let prefix = if prefix.is_empty() {
-        "project".to_owned()
-    } else {
-        prefix
-    };
-    let hash = sha256_prefix(identity.as_bytes(), 12);
-    ProjectKey {
-        raw: format!("{prefix}-{hash}"),
-        source,
-    }
-}
-
-fn dir_label(path: &Path) -> String {
-    path.file_name()
-        .and_then(OsStr::to_str)
-        .unwrap_or("project")
-        .to_owned()
-}
-
-fn strip_port(host_port: &str) -> &str {
-    if host_port.starts_with('[') {
-        host_port
-            .find(']')
-            .map_or(host_port, |end| &host_port[..=end])
-    } else {
-        host_port
-            .split_once(':')
-            .map_or(host_port, |(host, _)| host)
-    }
-}
-
-fn split_scp_remote(remote: &str) -> Option<(&str, &str)> {
-    let colon = remote.find(':')?;
-    let slash = remote.find('/');
-    if slash.is_some_and(|pos| pos < colon) {
-        return None;
-    }
-    Some((&remote[..colon], &remote[colon + 1..]))
-}
-
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
@@ -381,6 +363,15 @@ mod tests {
         fs::write(dir.join("README.md"), "hello\n").unwrap();
         run_git(dir, &["add", "README.md"]);
         run_git(dir, &["commit", "-m", "init"]);
+    }
+
+    #[test]
+    fn from_process_resolves_xdg_dirs_when_home_is_set() {
+        if env::var_os("HOME").is_some() {
+            let env = PathEnv::from_process();
+            assert!(env.xdg_data_home.is_some());
+            assert!(env.xdg_cache_home.is_some());
+        }
     }
 
     #[test]
@@ -531,6 +522,23 @@ mod tests {
                 .join(&plain_paths.project_key.raw)
                 .join("index.sqlite")
         );
+    }
+
+    #[test]
+    fn resolve_returns_path_resolution_error_when_xdg_and_home_are_missing() {
+        let temp = TempDir::new().unwrap();
+
+        let missing_data = StorePaths::resolve(temp.path(), &PathEnv::default());
+        assert!(matches!(missing_data, Err(Error::PathResolution(_))));
+
+        let missing_cache = StorePaths::resolve(
+            temp.path(),
+            &PathEnv {
+                xdg_data_home: Some(temp.path().join("data")),
+                ..PathEnv::default()
+            },
+        );
+        assert!(matches!(missing_cache, Err(Error::PathResolution(_))));
     }
 
     #[test]

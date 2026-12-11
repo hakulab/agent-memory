@@ -1,3 +1,6 @@
+//! Core memory domain types, TTL parsing, and deterministic ID generation.
+
+use std::cmp::Ordering;
 use std::fmt;
 use std::str::FromStr;
 
@@ -207,14 +210,22 @@ impl Memory {
             .is_some_and(|expires| now >= expires)
     }
 
-    /// Returns [`MemoryStatus::Expired`] for an active memory past its expiration,
-    /// otherwise returns the stored status.
+    /// Returns [`MemoryStatus::Expired`] when active and past expiration, or the stored status.
     pub fn effective_status(&self, now: Timestamp) -> MemoryStatus {
         if self.frontmatter.status == MemoryStatus::Active && self.is_expired(now) {
             MemoryStatus::Expired
         } else {
             self.frontmatter.status
         }
+    }
+
+    /// Orders memories by `updated_at DESC`, breaking ties by `slug ASC`.
+    pub fn cmp_by_recency(&self, other: &Self) -> Ordering {
+        other
+            .frontmatter
+            .updated_at
+            .cmp(&self.frontmatter.updated_at)
+            .then_with(|| self.slug.cmp(&other.slug))
     }
 }
 
@@ -335,6 +346,13 @@ mod tests {
         assert_eq!(memory.effective_status(before), MemoryStatus::Active);
         assert!(memory.is_expired(expires));
         assert_eq!(memory.effective_status(expires), MemoryStatus::Expired);
+
+        for status in [MemoryStatus::Stale, MemoryStatus::Superseded] {
+            let mut non_active = memory.clone();
+            non_active.frontmatter.status = status;
+
+            assert_eq!(non_active.effective_status(expires), status);
+        }
     }
 
     #[test]
@@ -376,6 +394,8 @@ mod tests {
             "🔥",
             "1日",
             "日本語",
+            "18446744073709551615h",
+            "999999999999999999999w",
         ];
 
         for input in cases {

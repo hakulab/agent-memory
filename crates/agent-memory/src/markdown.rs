@@ -1,3 +1,5 @@
+//! Markdown frontmatter parsing, rendering, slug normalization, and `MEMORY.md` generation.
+
 use jiff::Timestamp;
 
 use crate::error::{Error, Result};
@@ -31,8 +33,8 @@ pub fn slugify(input: &str) -> String {
     slug
 }
 
-/// Validates that `slug` is non-empty lowercase ASCII `[a-z0-9-]` with no
-/// leading or trailing hyphen, parent traversal, or path separators.
+/// Validates that `slug` is non-empty lowercase ASCII `[a-z0-9-]` with no leading or trailing
+/// hyphen, parent traversal, or path separators.
 pub fn validate_slug(slug: &str) -> Result<()> {
     let valid = !slug.is_empty()
         && !slug.starts_with('-')
@@ -50,40 +52,23 @@ pub fn validate_slug(slug: &str) -> Result<()> {
 
 /// Parses a memory Markdown document with YAML frontmatter.
 ///
-/// Handles both LF and CRLF line endings and stops frontmatter scanning at the
-/// first closing `---` line so horizontal rules inside the body stay intact.
+/// Handles LF and CRLF endings without rewriting body line endings, and stops frontmatter scanning
+/// at the first closing `---` or `...` line so horizontal rules inside the body stay intact.
 pub fn parse_memory(slug: &str, raw: &str) -> Result<Memory> {
     validate_slug(slug)?;
 
-    let normalized = raw.replace("\r\n", "\n");
-    let Some(rest) = normalized.strip_prefix("---\n") else {
+    let Some(rest) = raw
+        .strip_prefix("---\r\n")
+        .or_else(|| raw.strip_prefix("---\n"))
+    else {
         return Err(Error::InvalidFrontmatter(
             "missing opening `---` frontmatter delimiter".to_owned(),
         ));
     };
 
-    let mut offset = 0;
-    let mut closing = None;
-    for line in rest.split_inclusive('\n') {
-        let trimmed = line.strip_suffix('\n').unwrap_or(line);
-        if trimmed == "---" {
-            closing = Some((offset, offset + line.len()));
-            break;
-        }
-        offset += line.len();
-    }
-
-    let Some((yaml_end, body_start)) = closing else {
-        return Err(Error::InvalidFrontmatter(
-            "missing closing `---` frontmatter delimiter".to_owned(),
-        ));
-    };
-
-    let yaml = &rest[..yaml_end];
+    let (yaml, raw_body) = split_frontmatter(rest)?;
     let frontmatter: Frontmatter = serde_saphyr::from_str(yaml)?;
-
-    let raw_body = &rest[body_start..];
-    let body = raw_body.strip_prefix('\n').unwrap_or(raw_body).to_owned();
+    let body = strip_single_leading_newline(raw_body).to_owned();
 
     Ok(Memory {
         slug: slug.to_owned(),
@@ -113,8 +98,8 @@ pub fn render_memory(memory: &Memory) -> Result<String> {
     Ok(out)
 }
 
-/// Renders the compact `MEMORY.md` index for active memories, enforcing
-/// [`MAX_MEMORY_MD_LINES`] and [`MAX_MEMORY_MD_BYTES`] (including any marker).
+/// Renders the compact `MEMORY.md` index for active memories, enforcing [`MAX_MEMORY_MD_LINES`]
+/// and [`MAX_MEMORY_MD_BYTES`] (including any marker).
 pub fn render_memory_md(memories: &[Memory], now: Timestamp) -> String {
     const HEADER: &str = "# Memory Index\n\n";
     const HEADER_LINES: usize = 2;
@@ -123,13 +108,7 @@ pub fn render_memory_md(memories: &[Memory], now: Timestamp) -> String {
         .iter()
         .filter(|memory| memory.effective_status(now) == MemoryStatus::Active)
         .collect();
-    active.sort_by(|left, right| {
-        right
-            .frontmatter
-            .updated_at
-            .cmp(&left.frontmatter.updated_at)
-            .then_with(|| left.slug.cmp(&right.slug))
-    });
+    active.sort_by(|left, right| left.cmp_by_recency(right));
 
     if active.is_empty() {
         return format!("{HEADER}No active memories.\n");
@@ -183,12 +162,57 @@ pub fn render_memory_md(memories: &[Memory], now: Timestamp) -> String {
     out
 }
 
+fn split_frontmatter(rest: &str) -> Result<(&str, &str)> {
+    let mut cursor = 0;
+    while let Some((line, next_cursor)) = peek_line(rest, cursor) {
+        if matches!(line.trim_end(), "---" | "...") {
+            return Ok((&rest[..cursor], &rest[next_cursor..]));
+        }
+        cursor = next_cursor;
+    }
+
+    Err(Error::InvalidFrontmatter(
+        "missing closing `---` frontmatter delimiter".to_owned(),
+    ))
+}
+
+fn peek_line(text: &str, cursor: usize) -> Option<(&str, usize)> {
+    if cursor >= text.len() {
+        return None;
+    }
+    let slice = &text[cursor..];
+    if let Some(idx) = slice.find('\n') {
+        let line = slice[..idx].strip_suffix('\r').unwrap_or(&slice[..idx]);
+        Some((line, cursor + idx + 1))
+    } else {
+        let line = slice.strip_suffix('\r').unwrap_or(slice);
+        Some((line, text.len()))
+    }
+}
+
+fn strip_single_leading_newline(text: &str) -> &str {
+    text.strip_prefix("\r\n")
+        .or_else(|| text.strip_prefix('\n'))
+        .unwrap_or(text)
+}
+
 fn format_index_entry(memory: &Memory) -> String {
-    let name = sanitize_inline(&memory.frontmatter.name);
+    let name = escape_markdown_link_text(&sanitize_inline(&memory.frontmatter.name));
     let slug = &memory.slug;
     let kind = memory.frontmatter.kind;
     let description = sanitize_inline(&memory.frontmatter.description);
     format!("- **[{name}](memories/{slug}.md)** (`{kind}`): {description}")
+}
+
+fn escape_markdown_link_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if matches!(ch, '[' | ']') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn sanitize_inline(text: &str) -> String {
@@ -257,7 +281,8 @@ mod tests {
                 ---
 
                 Second paragraph after a horizontal rule.
-            "}
+                "
+            }
             .to_owned(),
         }
     }
@@ -314,8 +339,45 @@ mod tests {
         let parsed_crlf = parse_memory(&original.slug, &crlf).unwrap();
 
         assert_eq!(parsed, original);
-        assert_eq!(parsed_crlf, original);
+        assert_eq!(parsed_crlf.frontmatter, original.frontmatter);
+        assert_eq!(parsed_crlf.body, original.body.replace('\n', "\r\n"));
         assert!(parsed.body.contains("\n---\n"));
+
+        let ellipsis = rendered.replacen("\n---\n", "\n...\n", 1);
+        let parsed_ellipsis = parse_memory(&original.slug, &ellipsis).unwrap();
+        assert_eq!(parsed_ellipsis, original);
+    }
+
+    #[test]
+    fn parse_memory_rejects_missing_delimiters_invalid_yaml_and_bad_slug() {
+        assert!(matches!(
+            parse_memory("Bad/Slug", "---\n---\n"),
+            Err(Error::InvalidSlug(_))
+        ));
+        assert!(matches!(
+            parse_memory("valid", "no opening delimiter\n"),
+            Err(Error::InvalidFrontmatter(_))
+        ));
+        assert!(matches!(
+            parse_memory("valid", "---\nname: unclosed\n"),
+            Err(Error::InvalidFrontmatter(_))
+        ));
+        assert!(matches!(
+            parse_memory("valid", "---\nnot: valid: yaml\n---\n"),
+            Err(Error::Yaml(_))
+        ));
+    }
+
+    #[test]
+    fn render_memory_md_handles_empty_active_list_and_escapes_brackets() {
+        let ts: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
+
+        let empty = render_memory_md(&[], ts);
+        assert_eq!(empty, "# Memory Index\n\nNo active memories.\n");
+
+        let memory = sample_memory("brackets", "Use [Result] & [Error]", "Escape link text", ts);
+        let rendered = render_memory_md(&[memory], ts);
+        assert!(rendered.contains(r"- **[Use \[Result\] & \[Error\]](memories/brackets.md)**"));
     }
 
     #[test]
