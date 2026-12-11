@@ -9,6 +9,7 @@ use std::path::PathBuf;
 use clap::{ArgGroup, Args, CommandFactory as _, Parser, Subcommand, ValueEnum};
 
 use crate::error::Result;
+use crate::hooks::{HookEvent, HookHarness};
 use crate::model::{MemoryKind, MemoryScope, MemoryStatus};
 use crate::paths::{PathEnv, StorePaths};
 
@@ -80,6 +81,12 @@ pub enum Command {
 
     /// Mark expired memories and optionally prune inactive entries.
     Gc(GcArgs),
+
+    /// Run zero-token consolidation preflight and render the dream prompt.
+    Dream(DreamArgs),
+
+    /// Handle a coding-agent lifecycle hook and evaluate auto-dream gates.
+    Hook(HookArgs),
 
     /// Show store health, counts, index size, and dream state without mutating disk.
     Status,
@@ -350,6 +357,74 @@ pub struct GcArgs {
     pub dry_run: bool,
 }
 
+/// Arguments for `agent-memory dream`.
+#[derive(Debug, Args)]
+pub struct DreamArgs {
+    /// Run the deterministic zero-token preflight and output the consolidation prompt.
+    #[arg(long, required = true)]
+    pub preflight: bool,
+
+    /// Skip locking, backups, and on-disk mutations.
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// Limit verification and GC checks to a single memory scope.
+    #[arg(long, value_enum)]
+    pub scope: Option<ScopeArg>,
+}
+
+/// CLI harness argument mapping to [`HookHarness`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum HookHarnessArg {
+    Claude,
+    Codex,
+    Omp,
+    Ox,
+    Generic,
+}
+
+impl From<HookHarnessArg> for HookHarness {
+    fn from(value: HookHarnessArg) -> Self {
+        match value {
+            HookHarnessArg::Claude => Self::Claude,
+            HookHarnessArg::Codex => Self::Codex,
+            HookHarnessArg::Omp => Self::Omp,
+            HookHarnessArg::Ox => Self::Ox,
+            HookHarnessArg::Generic => Self::Generic,
+        }
+    }
+}
+
+/// CLI hook event argument mapping to [`HookEvent`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum HookEventArg {
+    SessionStart,
+    SessionEnd,
+    Stop,
+}
+
+impl From<HookEventArg> for HookEvent {
+    fn from(value: HookEventArg) -> Self {
+        match value {
+            HookEventArg::SessionStart => Self::SessionStart,
+            HookEventArg::SessionEnd => Self::SessionEnd,
+            HookEventArg::Stop => Self::Stop,
+        }
+    }
+}
+
+/// Arguments for `agent-memory hook`.
+#[derive(Debug, Args)]
+pub struct HookArgs {
+    /// Harness invoking the hook.
+    #[arg(value_enum)]
+    pub harness: HookHarnessArg,
+
+    /// Lifecycle event (read from stdin JSON when omitted).
+    #[arg(long, value_enum)]
+    pub event: Option<HookEventArg>,
+}
+
 /// Arguments for `agent-memory migrate-claude`.
 #[derive(Debug, Args)]
 pub struct MigrateClaudeArgs {
@@ -413,6 +488,8 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Verify(args) => commands::verify(&ctx, args),
         Command::Index(args) => commands::index(&ctx, &args),
         Command::Gc(args) => commands::gc(&ctx, &args),
+        Command::Dream(args) => commands::dream(&ctx, &args),
+        Command::Hook(args) => commands::hook(&ctx, &args),
         Command::Status => commands::status(&ctx),
         Command::MigrateClaude(args) => commands::migrate_claude(&ctx, args),
         Command::Serve(args) => commands::serve(&ctx, &args),

@@ -24,5 +24,6 @@ saphyr
 serde
 shfmt
 stdenv
+strftime
 substituters
 taplo

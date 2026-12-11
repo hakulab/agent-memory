@@ -1,0 +1,421 @@
+//! Layered TOML configuration for dream consolidation and graduation tiers.
+
+use std::collections::HashSet;
+use std::fmt;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::fs_util::resolve_repo_root;
+use crate::paths::{PathEnv, StorePaths};
+
+/// Default minimum hours elapsed between automatic dream nudges.
+pub const DEFAULT_MIN_INTERVAL_HOURS: u64 = 24;
+
+/// Default minimum completed sessions before an automatic dream nudge.
+pub const DEFAULT_MIN_SESSIONS: u64 = 5;
+
+/// Default maximum recent transcripts included in a dream preflight report.
+pub const DEFAULT_MAX_TRANSCRIPTS: usize = 20;
+
+/// Default number of pre-consolidation backup snapshots retained on disk.
+pub const DEFAULT_BACKUP_KEEP: usize = 5;
+
+/// Delivery mechanism used when graduating a durable memory into its destination.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeliveryPolicy {
+    #[default]
+    Proposal,
+    Pr,
+    Direct,
+}
+
+impl DeliveryPolicy {
+    /// Returns the canonical snake-case string representation.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Proposal => "proposal",
+            Self::Pr => "pr",
+            Self::Direct => "direct",
+        }
+    }
+}
+
+impl fmt::Display for DeliveryPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// User-defined graduation destination for promoting mature memories.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraduationTarget {
+    pub name: String,
+    pub when: String,
+    pub destination: String,
+    #[serde(default)]
+    pub delivery: DeliveryPolicy,
+}
+
+/// Graduation policy listing the ordered targets consulted during consolidation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GraduationConfig {
+    pub targets: Vec<GraduationTarget>,
+}
+
+impl Default for GraduationConfig {
+    fn default() -> Self {
+        Self {
+            targets: vec![
+                GraduationTarget {
+                    name: "repo".to_owned(),
+                    when: "Project-specific conventions, build workflows, or architectural \
+                           decisions that apply to every contributor in this repository."
+                        .to_owned(),
+                    destination: "AGENTS.md or project documentation in the current repository"
+                        .to_owned(),
+                    delivery: DeliveryPolicy::Proposal,
+                },
+                GraduationTarget {
+                    name: "global".to_owned(),
+                    when: "Cross-project habits, tool preferences, or workflow rules that apply \
+                           across multiple repositories."
+                        .to_owned(),
+                    destination: "User-level agent instructions or shared configuration".to_owned(),
+                    delivery: DeliveryPolicy::Proposal,
+                },
+            ],
+        }
+    }
+}
+
+/// Gate thresholds, backup retention, and transcript limits for dream consolidation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DreamConfig {
+    pub min_interval_hours: u64,
+    pub min_sessions: u64,
+    pub max_transcripts: usize,
+    pub backup_keep: usize,
+}
+
+impl Default for DreamConfig {
+    fn default() -> Self {
+        Self {
+            min_interval_hours: DEFAULT_MIN_INTERVAL_HOURS,
+            min_sessions: DEFAULT_MIN_SESSIONS,
+            max_transcripts: DEFAULT_MAX_TRANSCRIPTS,
+            backup_keep: DEFAULT_BACKUP_KEEP,
+        }
+    }
+}
+
+/// Resolved configuration for `agent-memory`.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Config {
+    pub dream: DreamConfig,
+    pub graduation: GraduationConfig,
+}
+
+impl Config {
+    /// Validates graduation target fields and checks for duplicate target names.
+    pub fn validate(&self) -> Result<()> {
+        let mut seen = HashSet::new();
+        for (idx, target) in self.graduation.targets.iter().enumerate() {
+            let name = target.name.trim();
+            if name.is_empty() {
+                return Err(Error::InvalidConfig(format!(
+                    "graduation.targets[{idx}].name must not be empty"
+                )));
+            }
+            if target.when.trim().is_empty() {
+                return Err(Error::InvalidConfig(format!(
+                    "graduation.targets[{idx}].when for `{name}` must not be empty"
+                )));
+            }
+            if target.destination.trim().is_empty() {
+                return Err(Error::InvalidConfig(format!(
+                    "graduation.targets[{idx}].destination for `{name}` must not be empty"
+                )));
+            }
+            let key = name.to_ascii_lowercase();
+            if !seen.insert(key) {
+                return Err(Error::InvalidConfig(format!(
+                    "duplicate graduation target name `{name}`"
+                )));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PartialConfig {
+    dream: Option<PartialDreamConfig>,
+    graduation: Option<PartialGraduationConfig>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PartialDreamConfig {
+    min_interval_hours: Option<u64>,
+    min_sessions: Option<u64>,
+    max_transcripts: Option<usize>,
+    backup_keep: Option<usize>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PartialGraduationConfig {
+    targets: Option<Vec<GraduationTarget>>,
+}
+
+/// Loads layered configuration from defaults, user config, project store config, and repository
+/// `.agent-memory.toml`.
+pub fn load_config(cwd: &Path, paths: &StorePaths, env: &PathEnv) -> Result<Config> {
+    let global = env.config_file();
+    let project = paths.project_config_file();
+    let repo = resolve_repo_root(cwd).join(".agent-memory.toml");
+    load_config_from_paths(global.as_deref(), &[&project, &repo])
+}
+
+/// Loads configuration by overlaying `global` and each path in `overrides` onto defaults.
+pub fn load_config_from_paths(global: Option<&Path>, overrides: &[&Path]) -> Result<Config> {
+    let mut config = Config::default();
+
+    if let Some(path) = global {
+        apply_overlay_file(&mut config, path)?;
+    }
+    for path in overrides {
+        apply_overlay_file(&mut config, path)?;
+    }
+
+    config.validate()?;
+    Ok(config)
+}
+
+fn apply_overlay_file(config: &mut Config, path: &Path) -> Result<()> {
+    let raw = match fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(err) => return Err(err.into()),
+    };
+
+    let overlay: PartialConfig = toml::from_str(&raw)?;
+    merge_overlay(config, overlay);
+    Ok(())
+}
+
+fn merge_overlay(config: &mut Config, overlay: PartialConfig) {
+    if let Some(dream) = overlay.dream {
+        if let Some(min_interval_hours) = dream.min_interval_hours {
+            config.dream.min_interval_hours = min_interval_hours;
+        }
+        if let Some(min_sessions) = dream.min_sessions {
+            config.dream.min_sessions = min_sessions;
+        }
+        if let Some(max_transcripts) = dream.max_transcripts {
+            config.dream.max_transcripts = max_transcripts;
+        }
+        if let Some(backup_keep) = dream.backup_keep {
+            config.dream.backup_keep = backup_keep;
+        }
+    }
+
+    if let Some(graduation) = overlay.graduation
+        && let Some(targets) = graduation.targets
+    {
+        config.graduation.targets = targets;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use indoc::indoc;
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::test_support::test_env;
+
+    #[test]
+    fn default_config_uses_generic_two_tier_graduation_and_validates() {
+        let config = Config::default();
+
+        assert!(config.validate().is_ok());
+        assert_eq!(config.dream.min_interval_hours, 24);
+        assert_eq!(config.dream.min_sessions, 5);
+        assert_eq!(config.dream.max_transcripts, 20);
+        assert_eq!(config.dream.backup_keep, 5);
+        assert_eq!(config.graduation.targets.len(), 2);
+        assert_eq!(config.graduation.targets[0].name, "repo");
+        assert_eq!(
+            config.graduation.targets[0].delivery,
+            DeliveryPolicy::Proposal
+        );
+        assert_eq!(config.graduation.targets[1].name, "global");
+        assert_eq!(
+            config.graduation.targets[1].delivery,
+            DeliveryPolicy::Proposal
+        );
+    }
+
+    #[test]
+    fn load_config_merges_partial_overlays_in_precedence_order() {
+        let temp = TempDir::new().unwrap();
+        let env = test_env(&temp);
+        let work = temp.path().join("workspace");
+        fs::create_dir_all(&work).unwrap();
+        let paths = StorePaths::resolve(&work, &env).unwrap();
+
+        let global_path = env.config_file().unwrap();
+        fs::create_dir_all(global_path.parent().unwrap()).unwrap();
+        fs::write(
+            &global_path,
+            indoc! {"
+                [dream]
+                min_interval_hours = 12
+                min_sessions = 3
+                backup_keep = 8
+                "
+            },
+        )
+        .unwrap();
+
+        let project_path = paths.project_config_file();
+        fs::create_dir_all(project_path.parent().unwrap()).unwrap();
+        fs::write(
+            &project_path,
+            indoc! {"
+                [dream]
+                min_sessions = 7
+                "
+            },
+        )
+        .unwrap();
+
+        let repo_path = work.join(".agent-memory.toml");
+        fs::write(
+            &repo_path,
+            indoc! {r#"
+                [dream]
+                max_transcripts = 10
+
+                [[graduation.targets]]
+                name = "docs"
+                when = "Stable API contracts."
+                destination = "docs/architecture.md"
+                delivery = "pr"
+
+                [[graduation.targets]]
+                name = "team"
+                when = "Shared engineering conventions."
+                destination = "team-handbook/rules.md"
+                delivery = "direct"
+                "#
+            },
+        )
+        .unwrap();
+
+        let config = load_config(&work, &paths, &env).unwrap();
+
+        assert_eq!(config.dream.min_interval_hours, 12);
+        assert_eq!(config.dream.min_sessions, 7);
+        assert_eq!(config.dream.max_transcripts, 10);
+        assert_eq!(config.dream.backup_keep, 8);
+        assert_eq!(config.graduation.targets.len(), 2);
+        assert_eq!(config.graduation.targets[0].name, "docs");
+        assert_eq!(config.graduation.targets[0].delivery, DeliveryPolicy::Pr);
+        assert_eq!(config.graduation.targets[1].name, "team");
+        assert_eq!(
+            config.graduation.targets[1].delivery,
+            DeliveryPolicy::Direct
+        );
+    }
+
+    #[test]
+    fn load_config_from_paths_ignores_missing_files() {
+        let temp = TempDir::new().unwrap();
+        let missing_a = temp.path().join("missing-a.toml");
+        let missing_b = temp.path().join("missing-b.toml");
+
+        let config = load_config_from_paths(Some(&missing_a), &[&missing_b]).unwrap();
+
+        assert_eq!(config, Config::default());
+    }
+
+    #[test]
+    fn validate_rejects_empty_fields_and_case_insensitive_duplicate_names() {
+        let cases = [
+            (
+                "empty name",
+                vec![GraduationTarget {
+                    name: "   ".to_owned(),
+                    when: "When stable".to_owned(),
+                    destination: "AGENTS.md".to_owned(),
+                    delivery: DeliveryPolicy::Proposal,
+                }],
+            ),
+            (
+                "empty when",
+                vec![GraduationTarget {
+                    name: "repo".to_owned(),
+                    when: String::new(),
+                    destination: "AGENTS.md".to_owned(),
+                    delivery: DeliveryPolicy::Proposal,
+                }],
+            ),
+            (
+                "empty destination",
+                vec![GraduationTarget {
+                    name: "repo".to_owned(),
+                    when: "When stable".to_owned(),
+                    destination: "\t".to_owned(),
+                    delivery: DeliveryPolicy::Proposal,
+                }],
+            ),
+            (
+                "duplicate name",
+                vec![
+                    GraduationTarget {
+                        name: "Repo".to_owned(),
+                        when: "Rule one".to_owned(),
+                        destination: "AGENTS.md".to_owned(),
+                        delivery: DeliveryPolicy::Proposal,
+                    },
+                    GraduationTarget {
+                        name: "repo".to_owned(),
+                        when: "Rule two".to_owned(),
+                        destination: "docs/rules.md".to_owned(),
+                        delivery: DeliveryPolicy::Pr,
+                    },
+                ],
+            ),
+        ];
+
+        for (label, targets) in cases {
+            let config = Config {
+                graduation: GraduationConfig { targets },
+                ..Config::default()
+            };
+
+            let err = config.validate();
+
+            assert!(
+                matches!(err, Err(Error::InvalidConfig(_))),
+                "expected InvalidConfig for case `{label}`, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn load_config_from_paths_returns_toml_error_on_malformed_file() {
+        let temp = TempDir::new().unwrap();
+        let bad_path = temp.path().join("bad.toml");
+        fs::write(&bad_path, "[dream\nmin_sessions = 'not-a-number'\n").unwrap();
+
+        let err = load_config_from_paths(Some(&bad_path), &[]);
+
+        assert!(matches!(err, Err(Error::Toml(_))));
+    }
+}

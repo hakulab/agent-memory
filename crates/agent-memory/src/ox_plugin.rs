@@ -1433,6 +1433,7 @@ mod tests {
             home: Some(default_temp.path().join("home")),
             xdg_data_home: Some(default_temp.path().join("data")),
             xdg_cache_home: Some(default_temp.path().join("cache")),
+            xdg_config_home: Some(default_temp.path().join("config")),
             agent_memory_dir: None,
             agent_memory_cache_dir: None,
         };

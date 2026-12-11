@@ -47,8 +47,10 @@ impl TestEnv {
             .env("HOME", self.temp.path().join("home"))
             .env("XDG_DATA_HOME", self.temp.path().join("data"))
             .env("XDG_CACHE_HOME", self.temp.path().join("xdg-cache"))
+            .env("XDG_CONFIG_HOME", self.temp.path().join("config"))
             .env("AGENT_MEMORY_DIR", self.project_store())
-            .env("AGENT_MEMORY_CACHE_DIR", self.cache_dir());
+            .env("AGENT_MEMORY_CACHE_DIR", self.cache_dir())
+            .env_remove("OX_STATE_DB");
 
         if stdin_data.is_some() {
             command.stdin(Stdio::piped());
@@ -443,4 +445,123 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
     assert_eq!(replies[3]["result"]["mode"], "markdown");
     assert_eq!(replies[4]["result"], serde_json::json!({}));
     assert_eq!(replies[5]["result"], serde_json::json!({}));
+}
+
+#[test]
+fn dream_preflight_runs_backup_verify_transcripts_and_renders_graduation_targets() {
+    let env = TestEnv::new();
+    let repo = env.work_dir();
+
+    fs::write(
+        repo.join(".agent-memory.toml"),
+        indoc! {r#"
+            [dream]
+            min_sessions = 2
+            backup_keep = 3
+
+            [[graduation.targets]]
+            name = "docs"
+            when = "Stable repository conventions."
+            destination = "AGENTS.md"
+            delivery = "pr"
+            "#
+        },
+    )
+    .unwrap();
+
+    let codex_dir = env.temp.path().join("home/.codex/sessions/2026");
+    fs::create_dir_all(&codex_dir).unwrap();
+    fs::write(
+        codex_dir.join("session-1.jsonl"),
+        r#"{"content":"Investigated dream preflight backup flow"}"#,
+    )
+    .unwrap();
+
+    parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--name",
+        "Missing Path Note",
+        "--description",
+        "Points at a missing file",
+        "--verify-path",
+        "src/absent.rs",
+        "--body",
+        "Check src/absent.rs.\n",
+    ]));
+
+    let dry = parse_json(&env.cmd(&["--json", "dream", "--preflight", "--dry-run"]));
+    assert_eq!(dry["dry_run"], true);
+    assert_eq!(dry["lock_acquired"], false);
+    assert!(dry.get("backup").is_none());
+    assert_eq!(dry["verify"]["drifted"], 1);
+    assert_eq!(
+        dry["transcripts"]["transcripts"].as_array().unwrap().len(),
+        1
+    );
+    assert_eq!(dry["graduation_targets"][0]["name"], "docs");
+
+    let applied = parse_json(&env.cmd(&["--json", "dream", "--preflight"]));
+    assert_eq!(applied["dry_run"], false);
+    assert_eq!(applied["lock_acquired"], true);
+    assert!(applied["backup"]["files_copied"].as_u64().unwrap() >= 2);
+    assert!(
+        applied["prompt"]
+            .as_str()
+            .unwrap()
+            .contains("periodic self-cleaning and refactoring")
+    );
+    assert!(applied["prompt"].as_str().unwrap().contains("**docs**"));
+
+    let human = env.cmd(&["dream", "--preflight", "--dry-run"]);
+    assert!(human.status.success());
+    let stdout = String::from_utf8_lossy(&human.stdout);
+    assert!(stdout.contains("dream-preflight:"));
+    assert!(stdout.contains("# Memory Consolidation (Dream)"));
+}
+
+#[test]
+fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
+    let env = TestEnv::new();
+    let repo = env.work_dir();
+    fs::write(
+        repo.join(".agent-memory.toml"),
+        indoc! {"
+            [dream]
+            min_interval_hours = 0
+            min_sessions = 2
+            "
+        },
+    )
+    .unwrap();
+
+    let first = parse_json(&env.cmd_with_stdin(
+        &["--json", "hook", "claude"],
+        Some(r#"{"hook_event_name":"SessionEnd"}"#),
+    ));
+    assert_eq!(first["gates"]["sessions_since_last"], 1);
+    assert_eq!(first["gates"]["should_dream"], false);
+    assert!(first.get("nudge").is_none());
+
+    let stop = parse_json(&env.cmd(&["--json", "hook", "codex", "--event", "stop"]));
+    assert_eq!(stop["gates"]["sessions_since_last"], 1);
+    assert_eq!(stop["gates"]["should_dream"], false);
+
+    let second = env.cmd_with_stdin(
+        &["hook", "claude"],
+        Some(r#"{"hook_event_name":"SessionEnd"}"#),
+    );
+    assert!(second.status.success());
+    let claude_msg: Value = serde_json::from_slice(&second.stdout).unwrap();
+    assert!(
+        claude_msg["systemMessage"]
+            .as_str()
+            .unwrap()
+            .contains("agent-memory dream --preflight")
+    );
+
+    let start = env.cmd(&["hook", "generic", "--event", "session-start"]);
+    assert!(start.status.success());
+    let plain = String::from_utf8_lossy(&start.stdout);
+    assert!(plain.contains("agent-memory dream --preflight"));
 }
