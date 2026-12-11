@@ -27,6 +27,10 @@ pub enum Error {
     #[error("invalid ttl: {0}")]
     InvalidTtl(String),
 
+    /// CLI or API argument is invalid or ambiguous.
+    #[error("invalid argument: {0}")]
+    InvalidArgument(String),
+
     /// Dream state file has an unsupported schema version.
     #[error("unsupported dream state schema version: {0}")]
     UnsupportedSchemaVersion(u32),

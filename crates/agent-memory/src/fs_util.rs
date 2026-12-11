@@ -4,6 +4,7 @@ use std::fmt::Write as _;
 use std::fs::{self, Metadata};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::UNIX_EPOCH;
 
 use sha2::{Digest as _, Sha256};
@@ -94,6 +95,26 @@ pub(crate) fn mtime_ns(meta: &Metadata) -> Result<i64> {
             let neg = i64::try_from(err.duration().as_nanos()).unwrap_or(i64::MAX);
             Ok(neg.saturating_neg())
         }
+    }
+}
+
+/// Runs `git -C <cwd> <args...>` and returns trimmed non-empty UTF-8 stdout on success.
+pub(crate) fn git_stdout(cwd: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
     }
 }
 

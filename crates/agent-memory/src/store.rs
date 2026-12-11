@@ -30,9 +30,29 @@ impl Store {
         Ok(Self { paths })
     }
 
+    /// Creates a store handle for `paths` without creating directories on disk.
+    pub fn from_paths(paths: StorePaths) -> Self {
+        Self { paths }
+    }
+
     /// Returns the resolved filesystem paths for this store.
     pub fn paths(&self) -> &StorePaths {
         &self.paths
+    }
+
+    /// Resolves which scope holds `slug`, rejecting slugs present in both scopes.
+    pub fn resolve_slug_scope(&self, slug: &str) -> Result<MemoryScope> {
+        validate_slug(slug)?;
+        let in_project = self.paths.memory_file(MemoryScope::Project, slug).exists();
+        let in_user = self.paths.memory_file(MemoryScope::User, slug).exists();
+        match (in_project, in_user) {
+            (true, true) => Err(Error::InvalidArgument(format!(
+                "memory `{slug}` exists in both project and user scopes, so pass --scope"
+            ))),
+            (true, false) => Ok(MemoryScope::Project),
+            (false, true) => Ok(MemoryScope::User),
+            (false, false) => Err(Error::NotFound(slug.to_owned())),
+        }
     }
 
     /// Creates a new memory file atomically and refreshes `MEMORY.md`.
@@ -189,6 +209,17 @@ impl Store {
         slug: &str,
         status: MemoryStatus,
     ) -> Result<Memory> {
+        self.invalidate_at(scope, slug, status, Timestamp::now())
+    }
+
+    /// Sets a non-active `status` with a specific `now` timestamp, then refreshes `MEMORY.md`.
+    pub(crate) fn invalidate_at(
+        &self,
+        scope: MemoryScope,
+        slug: &str,
+        status: MemoryStatus,
+        now: Timestamp,
+    ) -> Result<Memory> {
         if status == MemoryStatus::Active {
             return Err(Error::InvalidFrontmatter(
                 "cannot invalidate a memory with active status".to_owned(),
@@ -196,7 +227,6 @@ impl Store {
         }
 
         let mut memory = self.get(scope, slug)?;
-        let now = Timestamp::now();
         memory.frontmatter.status = status;
         memory.frontmatter.invalidated_at = Some(now);
         memory.frontmatter.updated_at = now;

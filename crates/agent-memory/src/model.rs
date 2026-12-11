@@ -195,7 +195,7 @@ pub struct Frontmatter {
 }
 
 /// Full memory document pairing its slug, parsed frontmatter, and Markdown body.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Memory {
     pub slug: String,
     pub frontmatter: Frontmatter,
