@@ -59,6 +59,11 @@
           src = pkgs.lib.cleanSource ./.;
           cargoLock.lockFile = ./Cargo.lock;
 
+          # Required because nixpkgs's cargoSetupHook sets LIBSQLITE3_SYS_USE_PKG_CONFIG=1.
+          nativeBuildInputs = [ pkgs.pkg-config ];
+          buildInputs = [ pkgs.sqlite ];
+          nativeCheckInputs = [ pkgs.git ];
+
           meta = {
             description = "Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding agents";
             homepage = "https://github.com/hakulab/agent-memory";

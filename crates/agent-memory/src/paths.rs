@@ -1,0 +1,553 @@
+use std::env;
+use std::ffi::OsStr;
+use std::fmt;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::fs_util::sha256_prefix;
+use crate::markdown::slugify;
+use crate::model::MemoryScope;
+
+/// Strategy that produced a [`ProjectKey`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectKeySource {
+    EnvOverride,
+    GitOrigin,
+    GitWorktree,
+    Directory,
+}
+
+/// Stable identifier isolating a project's memory store and SQLite cache.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct ProjectKey {
+    pub raw: String,
+    pub source: ProjectKeySource,
+}
+
+impl ProjectKey {
+    /// Returns the project key string.
+    pub fn as_str(&self) -> &str {
+        &self.raw
+    }
+}
+
+impl fmt::Display for ProjectKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.raw)
+    }
+}
+
+/// Environment variables consulted when resolving store and cache paths.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct PathEnv {
+    pub home: Option<PathBuf>,
+    pub xdg_data_home: Option<PathBuf>,
+    pub xdg_cache_home: Option<PathBuf>,
+    pub agent_memory_dir: Option<PathBuf>,
+    pub agent_memory_cache_dir: Option<PathBuf>,
+}
+
+impl PathEnv {
+    /// Captures path-related environment variables from the current process.
+    pub fn from_process() -> Self {
+        Self {
+            home: non_empty_env("HOME"),
+            xdg_data_home: non_empty_env("XDG_DATA_HOME"),
+            xdg_cache_home: non_empty_env("XDG_CACHE_HOME"),
+            agent_memory_dir: non_empty_env("AGENT_MEMORY_DIR"),
+            agent_memory_cache_dir: non_empty_env("AGENT_MEMORY_CACHE_DIR"),
+        }
+    }
+}
+
+/// Resolved filesystem locations for a project's memory store and cache.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StorePaths {
+    pub project_key: ProjectKey,
+    pub global_dir: PathBuf,
+    pub project_dir: PathBuf,
+    pub cache_db: PathBuf,
+}
+
+impl StorePaths {
+    /// Resolves store and cache paths for `cwd` using `env`.
+    pub fn resolve(cwd: &Path, env: &PathEnv) -> Result<Self> {
+        let data_root = resolve_data_root(env)?;
+        let cache_root = resolve_cache_root(env)?;
+        let global_dir = data_root.join("global");
+
+        let (project_key, project_dir) = if let Some(override_dir) = &env.agent_memory_dir {
+            let resolved = resolve_override_dir(cwd, override_dir);
+            let label = dir_label(&resolved);
+            let key = build_project_key(
+                &label,
+                &resolved.to_string_lossy(),
+                ProjectKeySource::EnvOverride,
+            );
+            (key, resolved)
+        } else {
+            let key = resolve_project_key(cwd)?;
+            let dir = data_root.join("projects").join(&key.raw);
+            (key, dir)
+        };
+
+        let cache_db = cache_root.join(&project_key.raw).join("index.sqlite");
+
+        Ok(Self {
+            project_key,
+            global_dir,
+            project_dir,
+            cache_db,
+        })
+    }
+
+    /// Returns the root directory for `scope`.
+    pub fn scope_dir(&self, scope: MemoryScope) -> &Path {
+        match scope {
+            MemoryScope::Project => &self.project_dir,
+            MemoryScope::User => &self.global_dir,
+        }
+    }
+
+    /// Returns the `memories/` directory for `scope`.
+    pub fn memories_dir(&self, scope: MemoryScope) -> PathBuf {
+        self.scope_dir(scope).join("memories")
+    }
+
+    /// Returns the Markdown file path for `slug` in `scope`.
+    pub fn memory_file(&self, scope: MemoryScope, slug: &str) -> PathBuf {
+        self.memories_dir(scope).join(format!("{slug}.md"))
+    }
+
+    /// Returns the `MEMORY.md` index file path for `scope`.
+    pub fn memory_md(&self, scope: MemoryScope) -> PathBuf {
+        self.scope_dir(scope).join("MEMORY.md")
+    }
+
+    /// Returns the project's `dream-state.json` path.
+    pub fn dream_state_file(&self) -> PathBuf {
+        self.project_dir.join("dream-state.json")
+    }
+
+    /// Returns the project's `consolidate.lock` path.
+    pub fn consolidate_lock_file(&self) -> PathBuf {
+        self.project_dir.join("consolidate.lock")
+    }
+}
+
+/// Normalizes SSH, HTTPS, HTTP, and SCP-style Git remote URLs into canonical
+/// lowercase `host/org/repo` form.
+pub fn normalize_git_remote(remote: &str) -> String {
+    let trimmed = remote.trim();
+    let raw = if let Some((_, rest)) = trimmed.split_once("://") {
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let host_port = authority
+            .rsplit_once('@')
+            .map_or(authority, |(_, host)| host);
+        let host = strip_port(host_port);
+        if path.is_empty() {
+            host.to_owned()
+        } else {
+            format!("{host}/{path}")
+        }
+    } else if let Some((left, path)) = split_scp_remote(trimmed) {
+        let host = left.rsplit_once('@').map_or(left, |(_, host)| host);
+        let clean_path = path.trim_start_matches('/');
+        format!("{host}/{clean_path}")
+    } else {
+        trimmed.to_owned()
+    };
+
+    let lowered = raw.to_ascii_lowercase();
+    let without_slash = lowered.trim_end_matches('/');
+    let without_git = without_slash.strip_suffix(".git").unwrap_or(without_slash);
+    without_git.trim_end_matches('/').to_owned()
+}
+
+fn non_empty_env(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+}
+
+fn resolve_data_root(env: &PathEnv) -> Result<PathBuf> {
+    if let Some(xdg) = &env.xdg_data_home {
+        return Ok(xdg.join("agent-memory"));
+    }
+    if let Some(home) = &env.home {
+        return Ok(home.join(".local").join("share").join("agent-memory"));
+    }
+    Err(Error::PathResolution(
+        "neither XDG_DATA_HOME nor HOME is set".to_owned(),
+    ))
+}
+
+fn resolve_cache_root(env: &PathEnv) -> Result<PathBuf> {
+    if let Some(override_dir) = &env.agent_memory_cache_dir {
+        return Ok(override_dir.clone());
+    }
+    if let Some(xdg) = &env.xdg_cache_home {
+        return Ok(xdg.join("agent-memory"));
+    }
+    if let Some(home) = &env.home {
+        return Ok(home.join(".cache").join("agent-memory"));
+    }
+    Err(Error::PathResolution(
+        "neither AGENT_MEMORY_CACHE_DIR, XDG_CACHE_HOME, nor HOME is set".to_owned(),
+    ))
+}
+
+fn resolve_override_dir(cwd: &Path, override_dir: &Path) -> PathBuf {
+    let joined = if override_dir.is_absolute() {
+        override_dir.to_path_buf()
+    } else {
+        cwd.join(override_dir)
+    };
+    canonicalize_with_missing_tail(&joined)
+}
+
+fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
+    let mut existing = path.to_path_buf();
+    let mut tail = Vec::new();
+
+    while !existing.exists() {
+        let Some(name) = existing.file_name().map(OsStr::to_os_string) else {
+            return path.to_path_buf();
+        };
+        tail.push(name);
+        if !existing.pop() {
+            return path.to_path_buf();
+        }
+    }
+
+    let mut resolved = fs::canonicalize(&existing).unwrap_or(existing);
+    for component in tail.into_iter().rev() {
+        resolved.push(component);
+    }
+    resolved
+}
+
+fn resolve_project_key(cwd: &Path) -> Result<ProjectKey> {
+    if let Some(common_dir) = git_common_dir(cwd) {
+        if let Some(origin) = git_origin_url(cwd) {
+            let normalized = normalize_git_remote(&origin);
+            let label = normalized
+                .rsplit('/')
+                .next()
+                .filter(|segment| !segment.is_empty())
+                .unwrap_or("project");
+            return Ok(build_project_key(
+                label,
+                &normalized,
+                ProjectKeySource::GitOrigin,
+            ));
+        }
+
+        let resolved_common = if common_dir.is_absolute() {
+            common_dir
+        } else {
+            cwd.join(common_dir)
+        };
+        let canonical_common = fs::canonicalize(&resolved_common).unwrap_or(resolved_common);
+        let main_path = if canonical_common.file_name() == Some(OsStr::new(".git")) {
+            canonical_common
+                .parent()
+                .unwrap_or(&canonical_common)
+                .to_path_buf()
+        } else {
+            canonical_common
+        };
+
+        let label = dir_label(&main_path);
+        return Ok(build_project_key(
+            &label,
+            &main_path.to_string_lossy(),
+            ProjectKeySource::GitWorktree,
+        ));
+    }
+
+    let canonical = fs::canonicalize(cwd).map_err(|err| {
+        Error::PathResolution(format!("failed to canonicalize {}: {err}", cwd.display()))
+    })?;
+    let label = dir_label(&canonical);
+    Ok(build_project_key(
+        &label,
+        &canonical.to_string_lossy(),
+        ProjectKeySource::Directory,
+    ))
+}
+
+fn git_common_dir(cwd: &Path) -> Option<PathBuf> {
+    git_stdout(cwd, &["rev-parse", "--git-common-dir"]).map(PathBuf::from)
+}
+
+fn git_origin_url(cwd: &Path) -> Option<String> {
+    git_stdout(cwd, &["remote", "get-url", "origin"])
+}
+
+fn git_stdout(cwd: &Path, args: &[&str]) -> Option<String> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(cwd)
+        .args(args)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_owned())
+    }
+}
+
+fn build_project_key(label: &str, identity: &str, source: ProjectKeySource) -> ProjectKey {
+    let prefix = slugify(label);
+    let prefix = if prefix.is_empty() {
+        "project".to_owned()
+    } else {
+        prefix
+    };
+    let hash = sha256_prefix(identity.as_bytes(), 12);
+    ProjectKey {
+        raw: format!("{prefix}-{hash}"),
+        source,
+    }
+}
+
+fn dir_label(path: &Path) -> String {
+    path.file_name()
+        .and_then(OsStr::to_str)
+        .unwrap_or("project")
+        .to_owned()
+}
+
+fn strip_port(host_port: &str) -> &str {
+    if host_port.starts_with('[') {
+        host_port
+            .find(']')
+            .map_or(host_port, |end| &host_port[..=end])
+    } else {
+        host_port
+            .split_once(':')
+            .map_or(host_port, |(host, _)| host)
+    }
+}
+
+fn split_scp_remote(remote: &str) -> Option<(&str, &str)> {
+    let colon = remote.find(':')?;
+    let slash = remote.find('/');
+    if slash.is_some_and(|pos| pos < colon) {
+        return None;
+    }
+    Some((&remote[..colon], &remote[colon + 1..]))
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+
+    use tempfile::TempDir;
+
+    use super::*;
+
+    fn run_git(dir: &Path, args: &[&str]) {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("git command should spawn");
+        assert!(
+            output.status.success(),
+            "git {args:?} failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    fn init_git_repo(dir: &Path) {
+        run_git(dir, &["init", "-b", "main"]);
+        run_git(dir, &["config", "user.name", "Test User"]);
+        run_git(dir, &["config", "user.email", "test@example.com"]);
+        fs::write(dir.join("README.md"), "hello\n").unwrap();
+        run_git(dir, &["add", "README.md"]);
+        run_git(dir, &["commit", "-m", "init"]);
+    }
+
+    #[test]
+    fn resolve_prefers_agent_memory_dir_override() {
+        let temp = TempDir::new().unwrap();
+        let override_dir = temp.path().join("custom-store");
+        let expected_dir = fs::canonicalize(temp.path()).unwrap().join("custom-store");
+        let env = PathEnv {
+            home: Some(temp.path().join("home")),
+            xdg_data_home: None,
+            xdg_cache_home: None,
+            agent_memory_dir: Some(override_dir),
+            agent_memory_cache_dir: None,
+        };
+
+        let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+
+        assert_eq!(paths.project_key.source, ProjectKeySource::EnvOverride);
+        assert_eq!(paths.project_dir, expected_dir);
+        assert!(paths.project_key.raw.starts_with("custom-store-"));
+        assert_eq!(
+            paths.cache_db,
+            temp.path()
+                .join("home/.cache/agent-memory")
+                .join(&paths.project_key.raw)
+                .join("index.sqlite")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn resolve_override_dir_is_stable_before_and_after_creation_through_symlink() {
+        let temp = TempDir::new().unwrap();
+        let real_root = temp.path().join("real-root");
+        fs::create_dir_all(&real_root).unwrap();
+        let link_root = temp.path().join("link-root");
+        symlink(&real_root, &link_root).unwrap();
+
+        let override_dir = link_root.join("nested").join("custom-store");
+        let env = PathEnv {
+            home: Some(temp.path().join("home")),
+            xdg_data_home: None,
+            xdg_cache_home: None,
+            agent_memory_dir: Some(override_dir.clone()),
+            agent_memory_cache_dir: None,
+        };
+
+        let before = StorePaths::resolve(temp.path(), &env).unwrap();
+        fs::create_dir_all(&override_dir).unwrap();
+        let after = StorePaths::resolve(temp.path(), &env).unwrap();
+
+        assert_eq!(before.project_key, after.project_key);
+        assert_eq!(before.project_dir, after.project_dir);
+    }
+
+    #[test]
+    fn resolve_shares_project_key_across_git_worktree_and_repo_move() {
+        let temp = TempDir::new().unwrap();
+        let repo = temp.path().join("repo-a");
+        fs::create_dir_all(&repo).unwrap();
+        init_git_repo(&repo);
+        run_git(
+            &repo,
+            &["remote", "add", "origin", "git@example.com:Org/App.git"],
+        );
+
+        let worktree = temp.path().join("repo-wt");
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "feat-test",
+                worktree.to_str().unwrap(),
+            ],
+        );
+
+        let env = PathEnv {
+            home: Some(temp.path().join("home")),
+            xdg_data_home: Some(temp.path().join("data")),
+            xdg_cache_home: Some(temp.path().join("cache")),
+            agent_memory_dir: None,
+            agent_memory_cache_dir: None,
+        };
+
+        let main_paths = StorePaths::resolve(&repo, &env).unwrap();
+        let wt_paths = StorePaths::resolve(&worktree, &env).unwrap();
+
+        assert_eq!(main_paths.project_key.source, ProjectKeySource::GitOrigin);
+        assert_eq!(main_paths.project_key, wt_paths.project_key);
+        assert!(main_paths.project_key.raw.starts_with("app-"));
+
+        let moved = temp.path().join("repo-moved");
+        fs::create_dir_all(&moved).unwrap();
+        init_git_repo(&moved);
+        run_git(
+            &moved,
+            &["remote", "add", "origin", "https://example.com/org/app"],
+        );
+
+        let moved_paths = StorePaths::resolve(&moved, &env).unwrap();
+
+        assert_eq!(moved_paths.project_key, main_paths.project_key);
+    }
+
+    #[test]
+    fn resolve_uses_git_worktree_without_origin_and_directory_outside_git() {
+        let temp = TempDir::new().unwrap();
+        let repo = temp.path().join("local-repo");
+        fs::create_dir_all(&repo).unwrap();
+        init_git_repo(&repo);
+
+        let worktree = temp.path().join("local-wt");
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "wt-branch",
+                worktree.to_str().unwrap(),
+            ],
+        );
+
+        let plain_dir = temp.path().join("plain-dir");
+        fs::create_dir_all(&plain_dir).unwrap();
+
+        let env = PathEnv {
+            home: Some(temp.path().join("home")),
+            xdg_data_home: None,
+            xdg_cache_home: None,
+            agent_memory_dir: None,
+            agent_memory_cache_dir: Some(temp.path().join("custom-cache")),
+        };
+
+        let repo_paths = StorePaths::resolve(&repo, &env).unwrap();
+        let wt_paths = StorePaths::resolve(&worktree, &env).unwrap();
+        let plain_paths = StorePaths::resolve(&plain_dir, &env).unwrap();
+
+        assert_eq!(repo_paths.project_key.source, ProjectKeySource::GitWorktree);
+        assert_eq!(repo_paths.project_key, wt_paths.project_key);
+        assert_eq!(plain_paths.project_key.source, ProjectKeySource::Directory);
+        assert_eq!(
+            plain_paths.cache_db,
+            temp.path()
+                .join("custom-cache")
+                .join(&plain_paths.project_key.raw)
+                .join("index.sqlite")
+        );
+    }
+
+    #[test]
+    fn normalize_git_remote_unifies_ssh_https_and_http_urls() {
+        let expected = "example.com/org/app";
+        let cases = [
+            "git@example.com:Org/App.git",
+            "ssh://git@example.com:22/Org/App.git/",
+            "https://token@example.com/Org/App.git",
+            "https://example.com/org/app/",
+            "http://example.com:8080/ORG/APP",
+        ];
+
+        for remote in cases {
+            let normalized = normalize_git_remote(remote);
+
+            assert_eq!(normalized, expected, "unexpected result for `{remote}`");
+        }
+    }
+}
