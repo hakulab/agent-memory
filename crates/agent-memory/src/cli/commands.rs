@@ -3,7 +3,6 @@
 use std::fs;
 use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use jiff::Timestamp;
 use serde::Serialize;
@@ -14,7 +13,7 @@ use crate::cli::{
     SupersedeArgs, VerifyArgs, WriteArgs,
 };
 use crate::error::{Error, Result};
-use crate::fs_util::list_markdown_files;
+use crate::fs_util::{git_stdout, list_markdown_files};
 use crate::gc::{GcOptions, run_gc};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{
@@ -153,7 +152,7 @@ pub(crate) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
 
     let scope = match args.scope {
         Some(scope) => scope.into(),
-        None => resolve_read_scope(&ctx.paths, &args.slug)?,
+        None => Store::from_paths(ctx.paths.clone()).resolve_slug_scope(&args.slug)?,
     };
 
     let path = ctx.paths.memory_file(scope, &args.slug);
@@ -305,7 +304,7 @@ pub(crate) fn search(ctx: &CliContext, args: SearchArgs) -> Result<()> {
 }
 
 pub(crate) fn verify(ctx: &CliContext, args: VerifyArgs) -> Result<()> {
-    let store = Store::open(ctx.paths.clone())?;
+    let store = open_store(&ctx.paths, args.dry_run)?;
     let repo_root = resolve_repo_root(&ctx.cwd);
     let report = verify_store(
         &store,
@@ -348,7 +347,7 @@ pub(crate) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
 
 pub(crate) fn gc(ctx: &CliContext, args: &GcArgs) -> Result<()> {
     let older_than = args.older_than.as_deref().map(parse_ttl).transpose()?;
-    let store = Store::open(ctx.paths.clone())?;
+    let store = open_store(&ctx.paths, args.dry_run)?;
     let report = run_gc(
         &store,
         &GcOptions {
@@ -383,7 +382,7 @@ pub(crate) fn status(ctx: &CliContext) -> Result<()> {
 }
 
 pub(crate) fn migrate_claude(ctx: &CliContext, args: MigrateClaudeArgs) -> Result<()> {
-    let store = Store::open(ctx.paths.clone())?;
+    let store = open_store(&ctx.paths, args.dry_run)?;
     let report = run_migrate_claude(
         &store,
         &MigrateClaudeOptions {
@@ -409,16 +408,11 @@ fn scan_memories_readonly(paths: &StorePaths, scope: MemoryScope) -> Result<Vec<
     Ok(memories)
 }
 
-fn resolve_read_scope(paths: &StorePaths, slug: &str) -> Result<MemoryScope> {
-    let in_project = paths.memory_file(MemoryScope::Project, slug).exists();
-    let in_user = paths.memory_file(MemoryScope::User, slug).exists();
-    match (in_project, in_user) {
-        (true, true) => Err(Error::InvalidArgument(format!(
-            "memory `{slug}` exists in both project and user scopes, so pass --scope"
-        ))),
-        (true, false) => Ok(MemoryScope::Project),
-        (false, true) => Ok(MemoryScope::User),
-        (false, false) => Err(Error::NotFound(slug.to_owned())),
+fn open_store(paths: &StorePaths, dry_run: bool) -> Result<Store> {
+    if dry_run {
+        Ok(Store::from_paths(paths.clone()))
+    } else {
+        Store::open(paths.clone())
     }
 }
 
@@ -439,21 +433,8 @@ fn load_body(inline: Option<String>, file: Option<&Path>) -> Result<Option<Strin
 }
 
 fn resolve_repo_root(cwd: &Path) -> PathBuf {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(["rev-parse", "--show-toplevel"])
-        .output();
-    if let Ok(out) = output
-        && out.status.success()
-        && let Ok(text) = String::from_utf8(out.stdout)
-    {
-        let trimmed = text.trim();
-        if !trimmed.is_empty() {
-            return PathBuf::from(trimmed);
-        }
-    }
-    cwd.to_path_buf()
+    git_stdout(cwd, &["rev-parse", "--show-toplevel"])
+        .map_or_else(|| cwd.to_path_buf(), PathBuf::from)
 }
 
 fn inspect_scope_readonly(

@@ -7,7 +7,8 @@ use std::process::Command;
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::error::{Error, Result};
+use crate::error::Result;
+use crate::fs_util::git_stdout;
 use crate::model::{Memory, MemoryPatch, MemoryScope, MemoryStatus};
 use crate::store::Store;
 
@@ -83,8 +84,8 @@ pub struct VerifyReport {
     pub entries: Vec<VerifyEntry>,
 }
 
-/// Verifies selected memories against `options.repo_root`, optionally marking
-/// drifted entries stale and updating verification timestamps on clean entries.
+/// Verifies selected memories against `options.repo_root`, optionally marking drifted entries stale
+/// and updating verification timestamps on clean entries.
 pub fn verify_store(store: &Store, options: &VerifyOptions) -> Result<VerifyReport> {
     let targets = load_verify_targets(store, options.scope, options.slug.as_deref())?;
     let head_commit = git_head_commit(&options.repo_root);
@@ -131,13 +132,11 @@ pub fn verify_store(store: &Store, options: &VerifyOptions) -> Result<VerifyRepo
                 report.checked += 1;
                 report.drifted += 1;
                 if options.apply {
-                    store.update(
+                    store.invalidate_at(
                         memory.frontmatter.scope,
                         &memory.slug,
-                        MemoryPatch {
-                            status: Some(MemoryStatus::Stale),
-                            ..MemoryPatch::default()
-                        },
+                        MemoryStatus::Stale,
+                        options.now,
                     )?;
                 }
             }
@@ -235,23 +234,8 @@ fn load_verify_targets(
     match (scope, slug) {
         (Some(scope), Some(slug)) => Ok(vec![store.get(scope, slug)?]),
         (None, Some(slug)) => {
-            let project = match store.get(MemoryScope::Project, slug) {
-                Ok(mem) => Some(mem),
-                Err(Error::NotFound(_)) => None,
-                Err(err) => return Err(err),
-            };
-            let user = match store.get(MemoryScope::User, slug) {
-                Ok(mem) => Some(mem),
-                Err(Error::NotFound(_)) => None,
-                Err(err) => return Err(err),
-            };
-            match (project, user) {
-                (Some(_), Some(_)) => Err(Error::InvalidArgument(format!(
-                    "memory `{slug}` exists in both project and user scopes, so pass --scope"
-                ))),
-                (Some(mem), None) | (None, Some(mem)) => Ok(vec![mem]),
-                (None, None) => Err(Error::NotFound(slug.to_owned())),
-            }
+            let resolved_scope = store.resolve_slug_scope(slug)?;
+            Ok(vec![store.get(resolved_scope, slug)?])
         }
         (Some(scope), None) => store.list(scope),
         (None, None) => store.list_all(),
@@ -460,22 +444,7 @@ fn file_contains_symbol(path: &Path, symbol: &str) -> bool {
 }
 
 fn git_head_commit(repo_root: &Path) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["rev-parse", "HEAD"])
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(output.stdout).ok()?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_owned())
-    }
+    git_stdout(repo_root, &["rev-parse", "HEAD"])
 }
 
 fn git_commit_exists(repo_root: &Path, commit: &str) -> bool {
@@ -490,25 +459,16 @@ fn git_commit_exists(repo_root: &Path, commit: &str) -> bool {
 
 fn git_commits_touching_paths(repo_root: &Path, commit: &str, paths: &[String]) -> Option<u64> {
     let range = format!("{commit}..HEAD");
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(repo_root)
-        .args(["rev-list", "--count", &range, "--"])
-        .args(paths)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(output.stdout).ok()?;
-    text.trim().parse().ok()
+    let mut args = vec!["rev-list", "--count", &range, "--"];
+    args.extend(paths.iter().map(String::as_str));
+    git_stdout(repo_root, &args)?.parse().ok()
 }
 
 fn git_grep_fixed(repo_root: &Path, symbol: &str) -> bool {
     Command::new("git")
         .arg("-C")
         .arg(repo_root)
-        .args(["grep", "-F", "-q", "--", symbol])
+        .args(["grep", "-F", "-q", "-e", symbol, "--"])
         .output()
         .is_ok_and(|output| output.status.success())
 }
@@ -668,6 +628,35 @@ mod tests {
 
         let after = store.get(MemoryScope::Project, "drifted-entry").unwrap();
         assert_eq!(after.frontmatter.status, MemoryStatus::Stale);
+        assert!(after.frontmatter.invalidated_at.is_some());
+    }
+
+    #[test]
+    fn verify_searches_symbols_in_git_repo_including_leading_dash_patterns() {
+        let (temp, store) = test_store();
+        let repo = temp.path().join("repo");
+        fs::create_dir_all(&repo).unwrap();
+        let _head = init_repo(&repo);
+        fs::write(repo.join("src/flags.txt"), "flag=--strict-mode\n").unwrap();
+        run_git(&repo, &["add", "src/flags.txt"]);
+        run_git(&repo, &["commit", "-m", "add flag"]);
+        let head = run_git(&repo, &["rev-parse", "HEAD"]);
+
+        let found_mem = seed_memory(&store, "git-found", vec![], vec!["stable_symbol"], None);
+        let dash_mem = seed_memory(&store, "git-dash", vec![], vec!["--strict-mode"], None);
+        let missing_mem = seed_memory(&store, "git-missing", vec![], vec!["--no-such-flag"], None);
+
+        let found_entry = verify_memory(&found_mem, &repo, Some(&head), Timestamp::now());
+        let dash_entry = verify_memory(&dash_mem, &repo, Some(&head), Timestamp::now());
+        let missing_entry = verify_memory(&missing_mem, &repo, Some(&head), Timestamp::now());
+
+        assert_eq!(found_entry.outcome, VerifyOutcome::Clean);
+        assert_eq!(dash_entry.outcome, VerifyOutcome::Clean);
+        assert_eq!(missing_entry.outcome, VerifyOutcome::Drifted);
+        assert!(matches!(
+            missing_entry.reasons.as_slice(),
+            [DriftReason::MissingSymbol { symbol }] if symbol == "--no-such-flag"
+        ));
     }
 
     #[cfg(unix)]

@@ -5,14 +5,13 @@ use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use etcetera::BaseStrategy as _;
 use etcetera::base_strategy::Xdg;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::fs_util::sha256_prefix;
+use crate::fs_util::{git_stdout, sha256_prefix};
 use crate::markdown::slugify;
 use crate::model::MemoryScope;
 
@@ -314,29 +313,11 @@ fn git_origin_url(cwd: &Path) -> Option<String> {
     git_stdout(cwd, &["remote", "get-url", "origin"])
 }
 
-fn git_stdout(cwd: &Path, args: &[&str]) -> Option<String> {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(cwd)
-        .args(args)
-        .output()
-        .ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let text = String::from_utf8(output.stdout).ok()?;
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_owned())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
+    use std::process::Command;
 
     use tempfile::TempDir;
 

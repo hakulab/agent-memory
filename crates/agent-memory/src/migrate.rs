@@ -71,54 +71,6 @@ struct ClaudeFrontmatter {
     memory_type: Option<String>,
 }
 
-/// Encodes `path` into Claude Code's project directory segment format.
-pub fn encode_claude_project_path(path: &Path) -> String {
-    path.to_string_lossy()
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || ch == '-' {
-                ch
-            } else {
-                '-'
-            }
-        })
-        .collect()
-}
-
-/// Resolves `~/.claude/projects/<encoded-cwd>/memory` for `cwd`.
-pub fn discover_claude_memory_dir(cwd: &Path, home: Option<&Path>) -> Result<PathBuf> {
-    let home_dir = match home {
-        Some(dir) => dir.to_path_buf(),
-        None => env::var_os("HOME")
-            .filter(|val| !val.is_empty())
-            .map(PathBuf::from)
-            .ok_or_else(|| Error::PathResolution("HOME is not set".to_owned()))?,
-    };
-
-    let canonical = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    let encoded = encode_claude_project_path(&canonical);
-
-    Ok(home_dir
-        .join(".claude")
-        .join("projects")
-        .join(encoded)
-        .join("memory"))
-}
-
-/// Maps a Claude Code frontmatter `type` value to a `(MemoryKind, MemoryScope)` pair.
-pub fn map_claude_type(claude_type: Option<&str>) -> (MemoryKind, MemoryScope) {
-    match claude_type
-        .map(str::trim)
-        .map(str::to_ascii_lowercase)
-        .as_deref()
-    {
-        Some("user") => (MemoryKind::Semantic, MemoryScope::User),
-        Some("feedback") => (MemoryKind::Feedback, MemoryScope::Project),
-        Some("reference") => (MemoryKind::Reference, MemoryScope::Project),
-        _ => (MemoryKind::Semantic, MemoryScope::Project),
-    }
-}
-
 /// Imports Markdown memories from a Claude Code memory directory into `store`.
 pub fn migrate_claude(store: &Store, options: &MigrateClaudeOptions) -> Result<MigrateReport> {
     let source_dir = resolve_source_dir(options)?;
@@ -148,6 +100,54 @@ pub fn migrate_claude(store: &Store, options: &MigrateClaudeOptions) -> Result<M
     }
 
     Ok(report)
+}
+
+/// Resolves `~/.claude/projects/<encoded-cwd>/memory` for `cwd`.
+pub fn discover_claude_memory_dir(cwd: &Path, home: Option<&Path>) -> Result<PathBuf> {
+    let home_dir = match home {
+        Some(dir) => dir.to_path_buf(),
+        None => env::var_os("HOME")
+            .filter(|val| !val.is_empty())
+            .map(PathBuf::from)
+            .ok_or_else(|| Error::PathResolution("HOME is not set".to_owned()))?,
+    };
+
+    let canonical = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let encoded = encode_claude_project_path(&canonical);
+
+    Ok(home_dir
+        .join(".claude")
+        .join("projects")
+        .join(encoded)
+        .join("memory"))
+}
+
+/// Encodes `path` into Claude Code's project directory segment format.
+pub fn encode_claude_project_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect()
+}
+
+/// Maps a Claude Code frontmatter `type` value to a `(MemoryKind, MemoryScope)` pair.
+pub fn map_claude_type(claude_type: Option<&str>) -> (MemoryKind, MemoryScope) {
+    match claude_type
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("user") => (MemoryKind::Semantic, MemoryScope::User),
+        Some("feedback") => (MemoryKind::Feedback, MemoryScope::Project),
+        Some("reference") => (MemoryKind::Reference, MemoryScope::Project),
+        _ => (MemoryKind::Semantic, MemoryScope::Project),
+    }
 }
 
 fn resolve_source_dir(options: &MigrateClaudeOptions) -> Result<PathBuf> {
@@ -380,47 +380,6 @@ mod tests {
     use crate::test_support::test_store;
 
     #[test]
-    fn encode_and_discover_claude_memory_dir_matches_expected_layout() {
-        let temp = TempDir::new().unwrap();
-        let home = temp.path().join("home");
-        let workdir = temp.path().join("src/my_app");
-        fs::create_dir_all(&workdir).unwrap();
-
-        let encoded = encode_claude_project_path(Path::new("/home/u/src/my_app"));
-        let discovered = discover_claude_memory_dir(&workdir, Some(&home)).unwrap();
-
-        assert_eq!(encoded, "-home-u-src-my-app");
-        assert!(discovered.starts_with(home.join(".claude/projects")));
-        assert!(discovered.ends_with("memory"));
-    }
-
-    #[test]
-    fn map_claude_type_covers_all_known_and_fallback_types() {
-        let cases = [
-            (Some("user"), MemoryKind::Semantic, MemoryScope::User),
-            (Some("feedback"), MemoryKind::Feedback, MemoryScope::Project),
-            (Some("project"), MemoryKind::Semantic, MemoryScope::Project),
-            (
-                Some("reference"),
-                MemoryKind::Reference,
-                MemoryScope::Project,
-            ),
-            (Some("unknown"), MemoryKind::Semantic, MemoryScope::Project),
-            (None, MemoryKind::Semantic, MemoryScope::Project),
-        ];
-
-        for (raw, expected_kind, expected_scope) in cases {
-            let (kind, scope) = map_claude_type(raw);
-
-            assert_eq!(
-                (kind, scope),
-                (expected_kind, expected_scope),
-                "unexpected mapping for `{raw:?}`"
-            );
-        }
-    }
-
-    #[test]
     fn migrate_claude_imports_with_and_without_frontmatter_and_is_idempotent() {
         let (temp, store) = test_store();
         let claude_dir = temp.path().join("claude-memory");
@@ -499,5 +458,46 @@ mod tests {
         assert_eq!(second.imported, 0);
         assert_eq!(second.skipped_existing, 2);
         assert_eq!(second.skipped_index, 1);
+    }
+
+    #[test]
+    fn discover_and_encode_claude_memory_dir_matches_expected_layout() {
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let workdir = temp.path().join("src/my_app");
+        fs::create_dir_all(&workdir).unwrap();
+
+        let encoded = encode_claude_project_path(Path::new("/home/u/src/my_app"));
+        let discovered = discover_claude_memory_dir(&workdir, Some(&home)).unwrap();
+
+        assert_eq!(encoded, "-home-u-src-my-app");
+        assert!(discovered.starts_with(home.join(".claude/projects")));
+        assert!(discovered.ends_with("memory"));
+    }
+
+    #[test]
+    fn map_claude_type_covers_all_known_and_fallback_types() {
+        let cases = [
+            (Some("user"), MemoryKind::Semantic, MemoryScope::User),
+            (Some("feedback"), MemoryKind::Feedback, MemoryScope::Project),
+            (Some("project"), MemoryKind::Semantic, MemoryScope::Project),
+            (
+                Some("reference"),
+                MemoryKind::Reference,
+                MemoryScope::Project,
+            ),
+            (Some("unknown"), MemoryKind::Semantic, MemoryScope::Project),
+            (None, MemoryKind::Semantic, MemoryScope::Project),
+        ];
+
+        for (raw, expected_kind, expected_scope) in cases {
+            let (kind, scope) = map_claude_type(raw);
+
+            assert_eq!(
+                (kind, scope),
+                (expected_kind, expected_scope),
+                "unexpected mapping for `{raw:?}`"
+            );
+        }
     }
 }

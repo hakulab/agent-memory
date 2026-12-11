@@ -61,10 +61,11 @@ pub fn run_gc(store: &Store, options: &GcOptions) -> Result<GcReport> {
                 memory.frontmatter.status = MemoryStatus::Expired;
                 memory.frontmatter.invalidated_at = Some(options.now);
             } else {
-                *memory = store.invalidate(
+                *memory = store.invalidate_at(
                     memory.frontmatter.scope,
                     &memory.slug,
                     MemoryStatus::Expired,
+                    options.now,
                 )?;
             }
             report.marked_expired += 1;
@@ -263,5 +264,38 @@ mod tests {
         let remaining = store.list_all().unwrap();
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].slug, "active-entry");
+    }
+
+    #[test]
+    fn run_gc_dry_run_matches_applied_when_marking_and_pruning_with_older_than() {
+        let (_temp, store) = test_store();
+        seed(&store, "short-lived", Some("1h"));
+        let now = Timestamp::now()
+            .checked_add(SignedDuration::from_secs(7_200))
+            .unwrap();
+        let options = GcOptions {
+            scope: None,
+            prune: true,
+            older_than: Some(SignedDuration::from_secs(3_600)),
+            include_stale: false,
+            dry_run: true,
+            now,
+        };
+
+        let dry = run_gc(&store, &options).unwrap();
+        let applied = run_gc(
+            &store,
+            &GcOptions {
+                dry_run: false,
+                ..options
+            },
+        )
+        .unwrap();
+
+        assert_eq!(dry.marked_expired, 1);
+        assert_eq!(dry.deleted, 0);
+        assert_eq!(applied.marked_expired, dry.marked_expired);
+        assert_eq!(applied.deleted, dry.deleted);
+        assert_eq!(applied.entries, dry.entries);
     }
 }

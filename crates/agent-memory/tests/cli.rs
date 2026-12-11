@@ -102,11 +102,15 @@ fn resolve_and_status_are_readonly_and_do_not_create_dirs_or_cache() {
 
     let resolved = parse_json(&env.cmd(&["--json", "resolve"]));
     let status = parse_json(&env.cmd(&["--json", "status"]));
+    let verify_dry = parse_json(&env.cmd(&["--json", "verify", "--dry-run"]));
+    let gc_dry = parse_json(&env.cmd(&["--json", "gc", "--dry-run"]));
 
     assert!(resolved["project_key"]["raw"].is_string());
     assert_eq!(status["project"]["total"], 0);
     assert_eq!(status["user"]["total"], 0);
     assert_eq!(status["cache_db"]["exists"], false);
+    assert_eq!(verify_dry["checked"], 0);
+    assert_eq!(gc_dry["marked_expired"], 0);
     assert!(!env.project_store().exists());
     assert!(!env.cache_dir().exists());
 }
