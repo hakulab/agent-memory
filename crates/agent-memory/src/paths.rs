@@ -4,7 +4,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use etcetera::BaseStrategy as _;
 use etcetera::base_strategy::Xdg;
@@ -160,6 +160,11 @@ impl StorePaths {
         self.scope_dir(scope).join("MEMORY.md")
     }
 
+    /// Returns the scope's advisory `.store.lock` path.
+    pub fn store_lock_file(&self, scope: MemoryScope) -> PathBuf {
+        self.scope_dir(scope).join(".store.lock")
+    }
+
     /// Returns the project's `dream-state.json` path.
     pub fn dream_state_file(&self) -> PathBuf {
         self.project_dir.join("dream-state.json")
@@ -213,15 +218,9 @@ fn non_empty_env(name: &str) -> Option<PathBuf> {
 }
 
 fn resolve_data_root(env: &PathEnv) -> Result<PathBuf> {
-    if let Some(xdg) = &env.xdg_data_home {
-        return Ok(xdg.join("agent-memory"));
-    }
-    if let Some(home) = &env.home {
-        return Ok(home.join(".local").join("share").join("agent-memory"));
-    }
-    Err(Error::PathResolution(
-        "neither XDG_DATA_HOME nor HOME is set".to_owned(),
-    ))
+    env.data_home()
+        .map(|dir| dir.join("agent-memory"))
+        .ok_or_else(|| Error::PathResolution("neither XDG_DATA_HOME nor HOME is set".to_owned()))
 }
 
 fn resolve_cache_root(env: &PathEnv) -> Result<PathBuf> {
@@ -249,24 +248,41 @@ fn resolve_override_dir(cwd: &Path, override_dir: &Path) -> PathBuf {
 }
 
 fn canonicalize_with_missing_tail(path: &Path) -> PathBuf {
-    let mut existing = path.to_path_buf();
+    let mut prefix_components: Vec<Component<'_>> = path.components().collect();
     let mut tail = Vec::new();
 
-    while !existing.exists() {
-        let Some(name) = existing.file_name().map(OsStr::to_os_string) else {
-            return path.to_path_buf();
-        };
-        tail.push(name);
-        if !existing.pop() {
-            return path.to_path_buf();
+    while !prefix_components.is_empty() {
+        let candidate: PathBuf = prefix_components.iter().collect();
+        if candidate.exists() {
+            let mut resolved = fs::canonicalize(&candidate).unwrap_or(candidate);
+            apply_lexical_tail(&mut resolved, tail.into_iter().rev());
+            return resolved;
+        }
+        if let Some(component) = prefix_components.pop() {
+            tail.push(component);
         }
     }
 
-    let mut resolved = fs::canonicalize(&existing).unwrap_or(existing);
-    for component in tail.into_iter().rev() {
-        resolved.push(component);
-    }
+    let mut resolved = PathBuf::new();
+    apply_lexical_tail(&mut resolved, tail.into_iter().rev());
     resolved
+}
+
+fn apply_lexical_tail<'a>(resolved: &mut PathBuf, tail: impl IntoIterator<Item = Component<'a>>) {
+    for component in tail {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => match resolved.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    _ = resolved.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => resolved.push(".."),
+            },
+            Component::Normal(segment) => resolved.push(segment),
+            Component::RootDir | Component::Prefix(_) => resolved.push(component.as_os_str()),
+        }
+    }
 }
 
 fn dir_label(path: &Path) -> String {
@@ -330,7 +346,8 @@ fn resolve_project_key(cwd: &Path) -> Result<ProjectKey> {
     }
 
     let canonical = fs::canonicalize(cwd).map_err(|err| {
-        Error::PathResolution(format!("failed to canonicalize {}: {err}", cwd.display()))
+        let cwd_display = cwd.display();
+        Error::PathResolution(format!("failed to canonicalize {cwd_display}: {err}"))
     })?;
     let label = dir_label(&canonical);
     Ok(build_project_key(
@@ -482,6 +499,36 @@ mod tests {
 
         assert_eq!(before.project_key, after.project_key);
         assert_eq!(before.project_dir, after.project_dir);
+    }
+
+    #[test]
+    fn canonicalize_with_missing_tail_resolves_dot_and_parent_segments() {
+        let temp = TempDir::new().unwrap();
+        let canonical_root = fs::canonicalize(temp.path()).unwrap();
+
+        let with_dot_and_parent = temp
+            .path()
+            .join("missing")
+            .join(".")
+            .join("nested")
+            .join("..")
+            .join("target");
+        assert_eq!(
+            canonicalize_with_missing_tail(&with_dot_and_parent),
+            canonical_root.join("missing").join("target")
+        );
+
+        let cancels_missing = temp.path().join("missing").join("..");
+        assert_eq!(
+            canonicalize_with_missing_tail(&cancels_missing),
+            canonical_root
+        );
+
+        let escapes_root = Path::new("/nonexistent-agent-memory-root/../../..").join("kept");
+        assert_eq!(
+            canonicalize_with_missing_tail(&escapes_root),
+            PathBuf::from("/kept")
+        );
     }
 
     #[test]

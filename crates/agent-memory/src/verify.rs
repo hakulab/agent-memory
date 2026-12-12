@@ -1,5 +1,6 @@
 //! Deterministic verification of memory paths, commits, and symbols.
 
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -9,7 +10,7 @@ use serde::Serialize;
 
 use crate::error::Result;
 use crate::fs_util::git_stdout;
-use crate::model::{Memory, MemoryPatch, MemoryScope, MemoryStatus};
+use crate::model::{Memory, MemoryScope, MemoryStatus};
 use crate::store::Store;
 
 const MAX_SCAN_FILE_BYTES: u64 = 4 * 1024 * 1024;
@@ -95,6 +96,7 @@ pub fn verify_store(store: &Store, options: &VerifyOptions) -> Result<VerifyRepo
         head_commit: head_commit.clone(),
         ..VerifyReport::default()
     };
+    let mut dirty_scopes = HashSet::new();
 
     for memory in &targets {
         let entry = verify_memory(
@@ -113,17 +115,14 @@ pub fn verify_store(store: &Store, options: &VerifyOptions) -> Result<VerifyRepo
                         && head_commit.is_some()
                         && (memory.frontmatter.verified_commit.is_some()
                             || !memory.frontmatter.verify_paths.is_empty());
-                    store.update(
+                    store.record_verification(
                         memory.frontmatter.scope,
                         &memory.slug,
-                        MemoryPatch {
-                            last_verified: Some(Some(options.now)),
-                            verified_commit: if should_refresh {
-                                Some(head_commit.clone())
-                            } else {
-                                None
-                            },
-                            ..MemoryPatch::default()
+                        options.now,
+                        if should_refresh {
+                            head_commit.clone()
+                        } else {
+                            None
                         },
                     )?;
                 }
@@ -132,12 +131,13 @@ pub fn verify_store(store: &Store, options: &VerifyOptions) -> Result<VerifyRepo
                 report.checked += 1;
                 report.drifted += 1;
                 if options.apply {
-                    store.invalidate_at(
+                    store.invalidate_at_without_rebuild(
                         memory.frontmatter.scope,
                         &memory.slug,
                         MemoryStatus::Stale,
                         options.now,
                     )?;
+                    dirty_scopes.insert(memory.frontmatter.scope);
                 }
             }
             VerifyOutcome::Skipped => {
@@ -146,6 +146,10 @@ pub fn verify_store(store: &Store, options: &VerifyOptions) -> Result<VerifyRepo
         }
 
         report.entries.push(entry);
+    }
+
+    for scope in dirty_scopes {
+        store.rebuild_memory_md(scope)?;
     }
 
     Ok(report)
@@ -371,16 +375,30 @@ fn verify_symbols(
     in_git_repo: bool,
     reasons: &mut Vec<DriftReason>,
 ) {
-    for symbol in symbols {
-        let found = if !raw_paths.is_empty() {
-            search_symbol_in_paths(valid_paths, symbol)
-        } else if in_git_repo {
-            git_grep_fixed(canonical_root, symbol)
-        } else {
-            search_symbol_in_dir(canonical_root, symbol, WALK_SKIP_DIRS)
-        };
+    let mut found = vec![false; symbols.len()];
+    let mut remaining: Vec<(usize, &str)> = symbols
+        .iter()
+        .enumerate()
+        .filter(|(_, symbol)| !symbol.trim().is_empty())
+        .map(|(idx, symbol)| (idx, symbol.as_str()))
+        .collect();
 
-        if !found {
+    if !remaining.is_empty() {
+        if !raw_paths.is_empty() {
+            search_symbols_in_paths(valid_paths, &mut remaining, &mut found);
+        } else if in_git_repo {
+            for (idx, symbol) in remaining {
+                if git_grep_fixed(canonical_root, symbol) {
+                    found[idx] = true;
+                }
+            }
+        } else {
+            search_symbols_in_dir(canonical_root, WALK_SKIP_DIRS, &mut remaining, &mut found);
+        }
+    }
+
+    for (idx, symbol) in symbols.iter().enumerate() {
+        if !found[idx] {
             reasons.push(DriftReason::MissingSymbol {
                 symbol: symbol.clone(),
             });
@@ -388,25 +406,40 @@ fn verify_symbols(
     }
 }
 
-fn search_symbol_in_paths(valid_paths: &[(String, PathBuf)], symbol: &str) -> bool {
+fn search_symbols_in_paths(
+    valid_paths: &[(String, PathBuf)],
+    remaining: &mut Vec<(usize, &str)>,
+    found: &mut [bool],
+) {
     for (_, path) in valid_paths {
+        if remaining.is_empty() {
+            return;
+        }
         if path.is_file() {
-            if file_contains_symbol(path, symbol) {
-                return true;
-            }
-        } else if path.is_dir() && search_symbol_in_dir(path, symbol, &[".git"]) {
-            return true;
+            search_symbols_in_file(path, remaining, found);
+        } else if path.is_dir() {
+            search_symbols_in_dir(path, &[".git"], remaining, found);
         }
     }
-    false
 }
 
-fn search_symbol_in_dir(dir: &Path, symbol: &str, skip_dirs: &[&str]) -> bool {
+fn search_symbols_in_dir(
+    dir: &Path,
+    skip_dirs: &[&str],
+    remaining: &mut Vec<(usize, &str)>,
+    found: &mut [bool],
+) {
+    if remaining.is_empty() {
+        return;
+    }
     let Ok(entries) = fs::read_dir(dir) else {
-        return false;
+        return;
     };
 
     for entry in entries.flatten() {
+        if remaining.is_empty() {
+            return;
+        }
         let Ok(file_type) = entry.file_type() else {
             continue;
         };
@@ -419,28 +452,35 @@ fn search_symbol_in_dir(dir: &Path, symbol: &str, skip_dirs: &[&str]) -> bool {
             {
                 continue;
             }
-            if search_symbol_in_dir(&path, symbol, skip_dirs) {
-                return true;
-            }
-        } else if file_type.is_file() && file_contains_symbol(&path, symbol) {
-            return true;
+            search_symbols_in_dir(&path, skip_dirs, remaining, found);
+        } else if file_type.is_file() {
+            search_symbols_in_file(&path, remaining, found);
         }
     }
-
-    false
 }
 
-fn file_contains_symbol(path: &Path, symbol: &str) -> bool {
+fn search_symbols_in_file(path: &Path, remaining: &mut Vec<(usize, &str)>, found: &mut [bool]) {
     let Ok(meta) = fs::metadata(path) else {
-        return false;
+        return;
     };
     if meta.len() > MAX_SCAN_FILE_BYTES {
-        return false;
+        return;
     }
     let Ok(bytes) = fs::read(path) else {
-        return false;
+        return;
     };
-    std::str::from_utf8(&bytes).is_ok_and(|content| content.contains(symbol))
+    let Ok(content) = std::str::from_utf8(&bytes) else {
+        return;
+    };
+
+    remaining.retain(|&(idx, symbol)| {
+        if content.contains(symbol) {
+            found[idx] = true;
+            false
+        } else {
+            true
+        }
+    });
 }
 
 fn git_head_commit(repo_root: &Path) -> Option<String> {
@@ -540,7 +580,7 @@ mod tests {
         fs::create_dir_all(&repo).unwrap();
         let head = init_repo(&repo);
 
-        seed_memory(
+        let seeded = seed_memory(
             &store,
             "clean-entry",
             vec!["src/lib.rs"],
@@ -569,6 +609,10 @@ mod tests {
         assert_eq!(report.skipped, 1);
 
         let updated = store.get(MemoryScope::Project, "clean-entry").unwrap();
+        assert_eq!(
+            updated.frontmatter.updated_at,
+            seeded.frontmatter.updated_at
+        );
         assert_eq!(updated.frontmatter.last_verified, Some(now));
         assert_eq!(
             updated.frontmatter.verified_commit.as_deref(),
@@ -712,5 +756,36 @@ mod tests {
             missing_entry.reasons.as_slice(),
             [DriftReason::MissingSymbol { symbol }] if symbol == "absent_token"
         ));
+    }
+
+    #[test]
+    fn verify_rejects_empty_and_whitespace_only_verify_symbols() {
+        let (temp, store) = test_store();
+        let dir = temp.path().join("plain");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("file.txt"), "contains spaces and target_token\n").unwrap();
+
+        let mem = seed_memory(
+            &store,
+            "blank-symbols",
+            vec!["file.txt"],
+            vec!["", "   ", "target_token"],
+            None,
+        );
+
+        let entry = verify_memory(&mem, &dir, None, Timestamp::now());
+
+        assert_eq!(entry.outcome, VerifyOutcome::Drifted);
+        assert_eq!(
+            entry.reasons,
+            vec![
+                DriftReason::MissingSymbol {
+                    symbol: String::new(),
+                },
+                DriftReason::MissingSymbol {
+                    symbol: "   ".to_owned(),
+                },
+            ]
+        );
     }
 }

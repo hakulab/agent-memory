@@ -37,15 +37,21 @@ impl Default for DreamState {
     }
 }
 
+#[derive(Deserialize)]
+struct SchemaVersionHeader {
+    schema_version: u32,
+}
+
 impl DreamState {
     /// Loads dream state from `path`, returning [`DreamState::default`] if the file is missing.
     pub fn load(path: &Path) -> Result<Self> {
         match fs::read(path) {
             Ok(bytes) => {
-                let state: Self = serde_json::from_slice(&bytes)?;
-                if state.schema_version != DREAM_STATE_SCHEMA_VERSION {
-                    return Err(Error::UnsupportedSchemaVersion(state.schema_version));
+                let header: SchemaVersionHeader = serde_json::from_slice(&bytes)?;
+                if header.schema_version != DREAM_STATE_SCHEMA_VERSION {
+                    return Err(Error::UnsupportedSchemaVersion(header.schema_version));
                 }
+                let state: Self = serde_json::from_slice(&bytes)?;
                 Ok(state)
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
@@ -139,14 +145,10 @@ mod tests {
     fn dream_state_load_rejects_unsupported_schema_version() {
         let temp = TempDir::new().unwrap();
         let path = temp.path().join("dream-state.json");
-        let invalid = DreamState {
-            schema_version: DREAM_STATE_SCHEMA_VERSION + 1,
-            ..DreamState::default()
-        };
-        invalid.save(&path).unwrap();
+        fs::write(&path, r#"{"schema_version": 99, "future_field": true}"#).unwrap();
 
         let err = DreamState::load(&path);
-        assert!(matches!(err, Err(Error::UnsupportedSchemaVersion(2))));
+        assert!(matches!(err, Err(Error::UnsupportedSchemaVersion(99))));
     }
 
     #[test]

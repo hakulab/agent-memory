@@ -51,7 +51,12 @@ pub(crate) fn list_markdown_files(dir: &Path) -> Result<Vec<MarkdownEntry>> {
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
-        if !entry.file_type()?.is_file() {
+        let file_type = match entry.file_type() {
+            Ok(ft) => ft,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err.into()),
+        };
+        if !file_type.is_file() {
             continue;
         }
         if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
@@ -60,10 +65,15 @@ pub(crate) fn list_markdown_files(dir: &Path) -> Result<Vec<MarkdownEntry>> {
         let Some(slug) = path.file_stem().and_then(|stem| stem.to_str()) else {
             continue;
         };
+        let metadata = match entry.metadata() {
+            Ok(meta) => meta,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => return Err(err.into()),
+        };
         files.push(MarkdownEntry {
             slug: slug.to_owned(),
             path,
-            metadata: entry.metadata()?,
+            metadata,
         });
     }
 

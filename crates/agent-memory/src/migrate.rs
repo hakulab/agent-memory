@@ -1,5 +1,6 @@
 //! Importer for Claude Code Markdown memory directories.
 
+use std::collections::HashSet;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -87,16 +88,28 @@ pub fn migrate_claude(store: &Store, options: &MigrateClaudeOptions) -> Result<M
         entries: Vec::new(),
     };
 
+    let mut claimed = HashSet::new();
+    let mut dirty_scopes = HashSet::new();
+
     for path in files {
-        let entry = import_single_file(store, &path, options);
+        let entry = import_single_file(store, &path, options, &mut claimed);
         match entry.action {
-            MigrateAction::Imported => report.imported += 1,
+            MigrateAction::Imported => {
+                report.imported += 1;
+                if let Some(scope) = entry.scope {
+                    dirty_scopes.insert(scope);
+                }
+            }
             MigrateAction::WouldImport => report.would_import += 1,
             MigrateAction::SkippedExisting => report.skipped_existing += 1,
             MigrateAction::SkippedIndex => report.skipped_index += 1,
             MigrateAction::Failed => report.failed += 1,
         }
         report.entries.push(entry);
+    }
+
+    for scope in dirty_scopes {
+        store.rebuild_memory_md(scope)?;
     }
 
     Ok(report)
@@ -163,9 +176,9 @@ fn resolve_source_dir(options: &MigrateClaudeOptions) -> Result<PathBuf> {
 
 fn collect_markdown_files(source_dir: &Path) -> Result<Vec<PathBuf>> {
     if !source_dir.exists() {
+        let dir_display = source_dir.display();
         return Err(Error::NotFound(format!(
-            "claude memory directory not found: {}",
-            source_dir.display()
+            "claude memory directory not found: {dir_display}"
         )));
     }
 
@@ -177,7 +190,12 @@ fn collect_markdown_files(source_dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(files)
 }
 
-fn import_single_file(store: &Store, path: &Path, options: &MigrateClaudeOptions) -> MigrateEntry {
+fn import_single_file(
+    store: &Store,
+    path: &Path,
+    options: &MigrateClaudeOptions,
+    claimed: &mut HashSet<(MemoryScope, String)>,
+) -> MigrateEntry {
     if path
         .file_name()
         .and_then(|name| name.to_str())
@@ -223,28 +241,17 @@ fn import_single_file(store: &Store, path: &Path, options: &MigrateClaudeOptions
     let (kind, default_scope) = map_claude_type(frontmatter.memory_type.as_deref());
     let scope = options.scope_override.unwrap_or(default_scope);
 
-    if store.paths().memory_file(scope, &slug).exists() {
-        return MigrateEntry {
-            source_path: path.to_path_buf(),
-            slug: Some(slug),
-            scope: Some(scope),
-            kind: Some(kind),
-            action: MigrateAction::SkippedExisting,
-            detail: None,
-        };
+    let key = (scope, slug.clone());
+    if claimed.contains(&key) || store.paths().memory_file(scope, &slug).exists() {
+        return migrate_entry(path, slug, scope, kind, MigrateAction::SkippedExisting);
     }
 
     if options.dry_run {
-        return MigrateEntry {
-            source_path: path.to_path_buf(),
-            slug: Some(slug),
-            scope: Some(scope),
-            kind: Some(kind),
-            action: MigrateAction::WouldImport,
-            detail: None,
-        };
+        claimed.insert(key);
+        return migrate_entry(path, slug, scope, kind, MigrateAction::WouldImport);
     }
 
+    let source_display = path.display();
     let input = NewMemory {
         slug: Some(slug.clone()),
         name,
@@ -254,21 +261,21 @@ fn import_single_file(store: &Store, path: &Path, options: &MigrateClaudeOptions
         body,
         ttl: None,
         tags: vec!["migrated-from-claude".to_owned()],
-        sources: vec![format!("claude-code:{}", path.display())],
+        sources: vec![format!("claude-code:{source_display}")],
         verify_paths: Vec::new(),
         verify_symbols: Vec::new(),
         verified_commit: None,
     };
 
-    match store.create(input) {
-        Ok(_) => MigrateEntry {
-            source_path: path.to_path_buf(),
-            slug: Some(slug),
-            scope: Some(scope),
-            kind: Some(kind),
-            action: MigrateAction::Imported,
-            detail: None,
-        },
+    match store.create_without_rebuild(input) {
+        Ok(_) => {
+            claimed.insert(key);
+            migrate_entry(path, slug, scope, kind, MigrateAction::Imported)
+        }
+        Err(Error::AlreadyExists(_)) => {
+            claimed.insert(key);
+            migrate_entry(path, slug, scope, kind, MigrateAction::SkippedExisting)
+        }
         Err(err) => failed_entry(path, Some(slug), Some(scope), Some(kind), err.to_string()),
     }
 }
@@ -352,6 +359,23 @@ fn derive_description(frontmatter_desc: Option<&str>, body: &str, name: &str) ->
             .collect();
     }
     name.to_owned()
+}
+
+fn migrate_entry(
+    path: &Path,
+    slug: String,
+    scope: MemoryScope,
+    kind: MemoryKind,
+    action: MigrateAction,
+) -> MigrateEntry {
+    MigrateEntry {
+        source_path: path.to_path_buf(),
+        slug: Some(slug),
+        scope: Some(scope),
+        kind: Some(kind),
+        action,
+        detail: None,
+    }
 }
 
 fn failed_entry(
@@ -458,6 +482,67 @@ mod tests {
         assert_eq!(second.imported, 0);
         assert_eq!(second.skipped_existing, 2);
         assert_eq!(second.skipped_index, 1);
+    }
+
+    #[test]
+    fn migrate_claude_dry_run_and_apply_match_on_normalized_slug_collision() {
+        let (temp, store) = test_store();
+        let claude_dir = temp.path().join("claude-collision");
+        fs::create_dir_all(&claude_dir).unwrap();
+
+        fs::write(claude_dir.join("foo-bar.md"), "# Foo Bar\n\nFirst body.\n").unwrap();
+        fs::write(claude_dir.join("foo_bar.md"), "# Foo Bar\n\nSecond body.\n").unwrap();
+
+        let dry = migrate_claude(
+            &store,
+            &MigrateClaudeOptions {
+                from_dir: Some(claude_dir.clone()),
+                dry_run: true,
+                ..MigrateClaudeOptions::default()
+            },
+        )
+        .unwrap();
+
+        let applied = migrate_claude(
+            &store,
+            &MigrateClaudeOptions {
+                from_dir: Some(claude_dir),
+                dry_run: false,
+                ..MigrateClaudeOptions::default()
+            },
+        )
+        .unwrap();
+
+        assert_eq!(dry.would_import, 1);
+        assert_eq!(dry.skipped_existing, 1);
+        assert_eq!(applied.imported, 1);
+        assert_eq!(applied.skipped_existing, 1);
+
+        let dry_actions: Vec<(Option<&str>, MigrateAction)> = dry
+            .entries
+            .iter()
+            .map(|entry| (entry.slug.as_deref(), entry.action))
+            .collect();
+        let applied_actions: Vec<(Option<&str>, MigrateAction)> = applied
+            .entries
+            .iter()
+            .map(|entry| (entry.slug.as_deref(), entry.action))
+            .collect();
+
+        assert_eq!(
+            dry_actions,
+            vec![
+                (Some("foo-bar"), MigrateAction::WouldImport),
+                (Some("foo-bar"), MigrateAction::SkippedExisting),
+            ]
+        );
+        assert_eq!(
+            applied_actions,
+            vec![
+                (Some("foo-bar"), MigrateAction::Imported),
+                (Some("foo-bar"), MigrateAction::SkippedExisting),
+            ]
+        );
     }
 
     #[test]

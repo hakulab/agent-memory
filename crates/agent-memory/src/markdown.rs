@@ -207,7 +207,7 @@ fn format_index_entry(memory: &Memory) -> String {
 fn escape_markdown_link_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
-        if matches!(ch, '[' | ']') {
+        if matches!(ch, '\\' | '[' | ']') {
             out.push('\\');
         }
         out.push(ch);
@@ -375,9 +375,14 @@ mod tests {
         let empty = render_memory_md(&[], ts);
         assert_eq!(empty, "# Memory Index\n\nNo active memories.\n");
 
-        let memory = sample_memory("brackets", "Use [Result] & [Error]", "Escape link text", ts);
+        let memory = sample_memory(
+            "brackets",
+            r"Use \[Result] & C:\path",
+            "Escape link text",
+            ts,
+        );
         let rendered = render_memory_md(&[memory], ts);
-        assert!(rendered.contains(r"- **[Use \[Result\] & \[Error\]](memories/brackets.md)**"));
+        assert!(rendered.contains(r"- **[Use \\\[Result\] & C:\\path](memories/brackets.md)**"));
     }
 
     #[test]
