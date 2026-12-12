@@ -238,19 +238,8 @@ impl Store {
         slug: &str,
         status: MemoryStatus,
     ) -> Result<Memory> {
-        self.invalidate_at(scope, slug, status, Timestamp::now())
-    }
-
-    /// Sets a non-active `status` with a specific `now` timestamp, then refreshes `MEMORY.md`.
-    pub(crate) fn invalidate_at(
-        &self,
-        scope: MemoryScope,
-        slug: &str,
-        status: MemoryStatus,
-        now: Timestamp,
-    ) -> Result<Memory> {
         let _lock = self.lock_scope(scope)?;
-        let memory = self.invalidate_at_unlocked(scope, slug, status, now)?;
+        let memory = self.invalidate_at_unlocked(scope, slug, status, Timestamp::now())?;
         self.rebuild_memory_md_unlocked(scope)?;
         Ok(memory)
     }
@@ -664,5 +653,37 @@ mod tests {
             updated.frontmatter.verified_commit.as_deref(),
             Some("deadbeef")
         );
+    }
+
+    #[test]
+    fn concurrent_creates_serialize_writes_and_preserve_all_memory_md_entries() {
+        let (_temp, store) = test_store();
+        let workers = 8usize;
+
+        std::thread::scope(|scope| {
+            for idx in 0..workers {
+                let store = &store;
+                scope.spawn(move || {
+                    store
+                        .create(new_memory(
+                            &format!("Concurrent Note {idx}"),
+                            MemoryScope::Project,
+                        ))
+                        .unwrap();
+                });
+            }
+        });
+
+        let memories = store.list(MemoryScope::Project).unwrap();
+        let index = fs::read_to_string(store.paths().memory_md(MemoryScope::Project)).unwrap();
+
+        assert_eq!(memories.len(), workers);
+        for idx in 0..workers {
+            let file_link = format!("concurrent-note-{idx}.md");
+            assert!(
+                index.contains(&file_link),
+                "expected MEMORY.md to contain `{file_link}`"
+            );
+        }
     }
 }
