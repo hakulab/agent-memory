@@ -2,12 +2,15 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use indoc::indoc;
 use jiff::Timestamp;
 use rusqlite::types::Value;
-use rusqlite::{Connection, ErrorCode, Row, TransactionBehavior, params, params_from_iter};
+use rusqlite::{
+    Connection, ErrorCode, Row, Transaction, TransactionBehavior, params, params_from_iter,
+};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
@@ -138,7 +141,7 @@ const SEARCH_FTS_SELECT_SQL: &str = indoc! {"
     SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires,
            -bm25(memories_fts, 10.0, 8.0, 5.0, 4.0, 1.0) AS score,
-           snippet(memories_fts, 4, '[', ']', '...', 16) AS snippet
+           snippet(memories_fts, -1, '[', ']', '...', 16) AS snippet
     FROM memories_fts
     JOIN memories m ON m.id = memories_fts.rowid
     WHERE memories_fts MATCH ?"
@@ -235,89 +238,20 @@ impl MemoryIndex {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let existing = load_existing_rows(&tx)?;
-        let mut seen: HashSet<(String, String)> = HashSet::new();
-        let mut report = SyncReport::default();
-
-        for scope in [MemoryScope::Project, MemoryScope::User] {
-            let dir = paths.memories_dir(scope);
-            for entry in list_markdown_files(&dir)? {
-                let key = (scope.as_str().to_owned(), entry.slug.clone());
-                let file_mtime = mtime_ns(&entry.metadata)?;
-                let file_size = i64::try_from(entry.metadata.len()).unwrap_or(i64::MAX);
-
-                if let Some(prev) = existing.get(&key)
-                    && prev.mtime_ns == file_mtime
-                    && prev.file_size == file_size
-                {
-                    seen.insert(key);
-                    report.unchanged += 1;
-                    continue;
-                }
-
-                let bytes = fs::read(&entry.path)?;
-                let sha = sha256_hex(&bytes);
-
-                if let Some(prev) = existing.get(&key)
-                    && prev.content_sha256 == sha
-                {
-                    tx.execute(
-                        UPDATE_FILE_META_SQL,
-                        params![file_mtime, file_size, &key.0, &key.1],
-                    )?;
-                    seen.insert(key);
-                    report.unchanged += 1;
-                    continue;
-                }
-
-                let raw = match String::from_utf8(bytes) {
-                    Ok(text) => text,
-                    Err(err) => {
-                        report
-                            .warnings
-                            .push(format!("{}: invalid UTF-8: {err}", entry.path.display()));
-                        continue;
-                    }
-                };
-
-                let memory = match parse_memory(&entry.slug, &raw) {
-                    Ok(parsed) => parsed,
-                    Err(err) => {
-                        report
-                            .warnings
-                            .push(format!("{}: {err}", entry.path.display()));
-                        continue;
-                    }
-                };
-
-                upsert_row(&tx, scope, &memory, file_mtime, file_size, &sha)?;
-                seen.insert(key.clone());
-                if existing.contains_key(&key) {
-                    report.updated += 1;
-                } else {
-                    report.added += 1;
-                }
-            }
-        }
-
-        for (scope_str, slug) in existing.keys() {
-            if !seen.contains(&(scope_str.clone(), slug.clone())) {
-                tx.execute(
-                    "DELETE FROM memories WHERE scope = ?1 AND slug = ?2",
-                    params![scope_str, slug],
-                )?;
-                report.removed += 1;
-            }
-        }
-
+        let report = sync_in_tx(&tx, paths)?;
         tx.commit()?;
         Ok(report)
     }
 
-    /// Drops and recreates the SQLite schema, then repopulates it from `paths`.
+    /// Drops and recreates the SQLite schema, then repopulates it from `paths` atomically.
     pub fn rebuild(&mut self, paths: &StorePaths) -> Result<SyncReport> {
-        recreate_schema(&mut self.conn)?;
-        self.sync(paths)
+        let tx = self
+            .conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        recreate_schema_in_tx(&tx)?;
+        let report = sync_in_tx(&tx, paths)?;
+        tx.commit()?;
+        Ok(report)
     }
 
     /// Searches the index with BM25 weighting (`name` > `description` > `tags` > `verify_symbols`
@@ -379,11 +313,99 @@ fn ensure_schema(conn: &mut Connection) -> Result<()> {
 
 fn recreate_schema(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    recreate_schema_in_tx(&tx)?;
+    tx.commit()?;
+    Ok(())
+}
+
+fn recreate_schema_in_tx(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(DROP_SCHEMA_SQL)?;
     tx.execute_batch(SCHEMA_SQL)?;
     tx.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
-    tx.commit()?;
     Ok(())
+}
+
+fn sync_in_tx(tx: &Transaction<'_>, paths: &StorePaths) -> Result<SyncReport> {
+    let existing = load_existing_rows(tx)?;
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut report = SyncReport::default();
+
+    for scope in [MemoryScope::Project, MemoryScope::User] {
+        let dir = paths.memories_dir(scope);
+        for entry in list_markdown_files(&dir)? {
+            let key = (scope.as_str().to_owned(), entry.slug.clone());
+            let file_mtime = mtime_ns(&entry.metadata)?;
+            let file_size = i64::try_from(entry.metadata.len()).unwrap_or(i64::MAX);
+
+            if let Some(prev) = existing.get(&key)
+                && prev.mtime_ns == file_mtime
+                && prev.file_size == file_size
+            {
+                seen.insert(key);
+                report.unchanged += 1;
+                continue;
+            }
+
+            let bytes = match fs::read(&entry.path) {
+                Ok(bytes) => bytes,
+                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+                Err(err) => return Err(err.into()),
+            };
+            let sha = sha256_hex(&bytes);
+
+            if let Some(prev) = existing.get(&key)
+                && prev.content_sha256 == sha
+            {
+                tx.execute(
+                    UPDATE_FILE_META_SQL,
+                    params![file_mtime, file_size, &key.0, &key.1],
+                )?;
+                seen.insert(key);
+                report.unchanged += 1;
+                continue;
+            }
+
+            let raw = match String::from_utf8(bytes) {
+                Ok(text) => text,
+                Err(err) => {
+                    let path_display = entry.path.display();
+                    report
+                        .warnings
+                        .push(format!("{path_display}: invalid UTF-8: {err}"));
+                    continue;
+                }
+            };
+
+            let memory = match parse_memory(&entry.slug, &raw) {
+                Ok(parsed) => parsed,
+                Err(err) => {
+                    let path_display = entry.path.display();
+                    report.warnings.push(format!("{path_display}: {err}"));
+                    continue;
+                }
+            };
+
+            upsert_row(tx, scope, &memory, file_mtime, file_size, &sha)?;
+            seen.insert(key.clone());
+            if existing.contains_key(&key) {
+                report.updated += 1;
+            } else {
+                report.added += 1;
+            }
+        }
+    }
+
+    for (scope_str, slug) in existing.keys() {
+        if !seen.contains(&(scope_str.clone(), slug.clone())) {
+            tx.execute(
+                "DELETE FROM memories WHERE scope = ?1 AND slug = ?2",
+                params![scope_str, slug],
+            )?;
+            report.removed += 1;
+        }
+    }
+
+    Ok(report)
 }
 
 fn is_corrupt_sqlite_error(err: &Error) -> bool {
@@ -507,7 +529,7 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64, limit: usize) -> (String, 
     append_in_clause(&mut sql, &mut values, "m.status", &statuses);
 
     if !query.include_expired {
-        sql.push_str(" AND (m.expires_ms IS NULL OR m.expires_ms >= ?)");
+        sql.push_str(" AND (m.status != 'active' OR m.expires_ms IS NULL OR m.expires_ms >= ?)");
         values.push(Value::Integer(now_ms));
     }
 
@@ -1048,5 +1070,247 @@ mod tests {
         assert_eq!(filtered.len(), 1);
         assert_eq!(filtered[0].slug, "proj-feedback");
         assert_eq!(zero_limit, Vec::new());
+    }
+
+    #[test]
+    fn search_keeps_stale_and_superseded_with_past_expiry_when_expired_excluded() {
+        let (_temp, store) = test_store();
+        seed_memory(
+            &store,
+            "active-expired",
+            "Active Token",
+            "Active with past ttl",
+            "Shared token keyword.\n",
+            Some("1h"),
+        );
+        seed_memory(
+            &store,
+            "stale-with-past-ttl",
+            "Stale Token",
+            "Stale with past ttl",
+            "Shared token keyword.\n",
+            Some("1h"),
+        );
+        store
+            .invalidate(
+                MemoryScope::Project,
+                "stale-with-past-ttl",
+                MemoryStatus::Stale,
+            )
+            .unwrap();
+        seed_memory(
+            &store,
+            "superseded-with-past-ttl",
+            "Superseded Token",
+            "Superseded with past ttl",
+            "Shared token keyword.\n",
+            Some("1h"),
+        );
+        store
+            .supersede(
+                MemoryScope::Project,
+                "superseded-with-past-ttl",
+                NewMemory {
+                    slug: Some("replacement-token".to_owned()),
+                    name: "Replacement Token".to_owned(),
+                    description: "Durable replacement".to_owned(),
+                    kind: MemoryKind::Semantic,
+                    scope: MemoryScope::Project,
+                    body: "Shared token keyword.\n".to_owned(),
+                    ttl: None,
+                    tags: vec!["rust".to_owned()],
+                    sources: Vec::new(),
+                    verify_paths: Vec::new(),
+                    verify_symbols: Vec::new(),
+                    verified_commit: None,
+                },
+            )
+            .unwrap();
+
+        let mut index = MemoryIndex::open_in_memory().unwrap();
+        index.sync(store.paths()).unwrap();
+
+        let future = Timestamp::now()
+            .checked_add(jiff::SignedDuration::from_secs(7_200))
+            .unwrap();
+
+        let stale_hits = index
+            .search(&SearchQuery {
+                text: "token".to_owned(),
+                include_stale: true,
+                include_superseded: false,
+                include_expired: false,
+                now: Some(future),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        let stale_slugs: Vec<&str> = stale_hits.iter().map(|h| h.slug.as_str()).collect();
+        assert!(stale_slugs.contains(&"stale-with-past-ttl"));
+        assert!(stale_slugs.contains(&"replacement-token"));
+        assert!(!stale_slugs.contains(&"active-expired"));
+        assert!(!stale_slugs.contains(&"superseded-with-past-ttl"));
+
+        let superseded_hits = index
+            .search(&SearchQuery {
+                text: "token".to_owned(),
+                include_stale: false,
+                include_superseded: true,
+                include_expired: false,
+                now: Some(future),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        let superseded_slugs: Vec<&str> = superseded_hits.iter().map(|h| h.slug.as_str()).collect();
+        assert!(superseded_slugs.contains(&"superseded-with-past-ttl"));
+        assert!(superseded_slugs.contains(&"replacement-token"));
+        assert!(!superseded_slugs.contains(&"active-expired"));
+        assert!(!superseded_slugs.contains(&"stale-with-past-ttl"));
+    }
+
+    #[test]
+    fn rebuild_atomically_replaces_rows_on_wal_database() {
+        let (_temp, store) = test_store();
+        seed_memory(
+            &store,
+            "first-entry",
+            "First Entry",
+            "Initial seeded entry",
+            "Alpha body.\n",
+            None,
+        );
+
+        let db_path = &store.paths().cache_db;
+        let mut writer = MemoryIndex::open(db_path).unwrap();
+        writer.sync(store.paths()).unwrap();
+
+        let reader = MemoryIndex::open(db_path).unwrap();
+        assert_eq!(reader.search(&SearchQuery::default()).unwrap().len(), 1);
+
+        store.delete(MemoryScope::Project, "first-entry").unwrap();
+        seed_memory(
+            &store,
+            "second-entry",
+            "Second Entry",
+            "Replacement entry",
+            "Beta body.\n",
+            None,
+        );
+
+        let report = writer.rebuild(store.paths()).unwrap();
+        assert_eq!(report.added, 1);
+        assert_eq!(report.removed, 0);
+
+        let hits = reader.search(&SearchQuery::default()).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].slug, "second-entry");
+    }
+
+    #[test]
+    fn search_snippet_matches_across_name_description_and_body_columns() {
+        let (_temp, store) = test_store();
+        seed_memory(
+            &store,
+            "name-only",
+            "Quasar Title",
+            "Plain summary",
+            "Plain body text.\n",
+            None,
+        );
+        seed_memory(
+            &store,
+            "desc-only",
+            "Plain Title",
+            "Nebula summary",
+            "Plain body text.\n",
+            None,
+        );
+        seed_memory(
+            &store,
+            "body-only",
+            "Plain Title",
+            "Plain summary",
+            "Pulsar details in body.\n",
+            None,
+        );
+
+        let mut index = MemoryIndex::open_in_memory().unwrap();
+        index.sync(store.paths()).unwrap();
+
+        for (query_text, expected_slug, expected_highlight) in [
+            ("Quasar", "name-only", "[Quasar]"),
+            ("Nebula", "desc-only", "[Nebula]"),
+            ("Pulsar", "body-only", "[Pulsar]"),
+        ] {
+            let hits = index
+                .search(&SearchQuery {
+                    text: query_text.to_owned(),
+                    ..SearchQuery::default()
+                })
+                .unwrap();
+
+            assert_eq!(hits.len(), 1, "expected one hit for `{query_text}`");
+            assert_eq!(hits[0].slug, expected_slug);
+            assert!(
+                hits[0]
+                    .snippet
+                    .as_deref()
+                    .is_some_and(|snippet| snippet.contains(expected_highlight)),
+                "expected snippet for `{query_text}` to contain `{expected_highlight}`, got {:?}",
+                hits[0].snippet
+            );
+        }
+    }
+
+    #[test]
+    fn search_tag_filter_requires_all_tags_across_multiple_memories() {
+        let (_temp, store) = test_store();
+        for (slug, tags) in [
+            ("only-rust", vec!["rust"]),
+            ("only-sqlite", vec!["sqlite"]),
+            ("rust-sqlite", vec!["rust", "sqlite"]),
+            ("rust-sqlite-fts", vec!["rust", "sqlite", "fts5"]),
+        ] {
+            store
+                .create(NewMemory {
+                    slug: Some(slug.to_owned()),
+                    name: format!("Note {slug}"),
+                    description: "Tag filtering test".to_owned(),
+                    kind: MemoryKind::Semantic,
+                    scope: MemoryScope::Project,
+                    body: "Body.\n".to_owned(),
+                    ttl: None,
+                    tags: tags.into_iter().map(str::to_owned).collect(),
+                    sources: Vec::new(),
+                    verify_paths: Vec::new(),
+                    verify_symbols: Vec::new(),
+                    verified_commit: None,
+                })
+                .unwrap();
+        }
+
+        let mut index = MemoryIndex::open_in_memory().unwrap();
+        index.sync(store.paths()).unwrap();
+
+        let both = index
+            .search(&SearchQuery {
+                tags: vec!["rust".to_owned(), "sqlite".to_owned()],
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        let both_slugs: HashSet<&str> = both.iter().map(|h| h.slug.as_str()).collect();
+        assert_eq!(
+            both_slugs,
+            HashSet::from(["rust-sqlite", "rust-sqlite-fts"])
+        );
+
+        let limited = index
+            .search(&SearchQuery {
+                tags: vec!["rust".to_owned(), "sqlite".to_owned()],
+                limit: Some(1),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        assert_eq!(limited.len(), 1);
+        assert!(both_slugs.contains(limited[0].slug.as_str()));
     }
 }

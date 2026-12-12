@@ -1,5 +1,7 @@
 //! Garbage collection for expired, superseded, and stale memories.
 
+use std::collections::HashSet;
+
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
@@ -54,6 +56,7 @@ pub fn run_gc(store: &Store, options: &GcOptions) -> Result<GcReport> {
         dry_run: options.dry_run,
         ..GcReport::default()
     };
+    let mut dirty_scopes = HashSet::new();
 
     for memory in &mut memories {
         if memory.frontmatter.status == MemoryStatus::Active && memory.is_expired(options.now) {
@@ -61,12 +64,13 @@ pub fn run_gc(store: &Store, options: &GcOptions) -> Result<GcReport> {
                 memory.frontmatter.status = MemoryStatus::Expired;
                 memory.frontmatter.invalidated_at = Some(options.now);
             } else {
-                *memory = store.invalidate_at(
+                *memory = store.invalidate_at_without_rebuild(
                     memory.frontmatter.scope,
                     &memory.slug,
                     MemoryStatus::Expired,
                     options.now,
                 )?;
+                dirty_scopes.insert(memory.frontmatter.scope);
             }
             report.marked_expired += 1;
             report.entries.push(GcEntry {
@@ -78,36 +82,39 @@ pub fn run_gc(store: &Store, options: &GcOptions) -> Result<GcReport> {
     }
 
     let should_prune = options.prune || options.older_than.is_some();
-    if !should_prune {
-        return Ok(report);
+    if should_prune {
+        let min_age = options.older_than.unwrap_or(SignedDuration::ZERO);
+        for memory in &memories {
+            if !is_prune_candidate(memory, options.include_stale) {
+                continue;
+            }
+
+            let reference_ts = memory
+                .frontmatter
+                .invalidated_at
+                .or(memory.frontmatter.expires)
+                .unwrap_or(memory.frontmatter.updated_at);
+            let eligible = min_age <= SignedDuration::ZERO
+                || options.now.duration_since(reference_ts) >= min_age;
+            if !eligible {
+                continue;
+            }
+
+            if !options.dry_run {
+                store.delete_without_rebuild(memory.frontmatter.scope, &memory.slug)?;
+                dirty_scopes.insert(memory.frontmatter.scope);
+            }
+            report.deleted += 1;
+            report.entries.push(GcEntry {
+                slug: memory.slug.clone(),
+                scope: memory.frontmatter.scope,
+                action: GcAction::Deleted,
+            });
+        }
     }
 
-    let min_age = options.older_than.unwrap_or(SignedDuration::ZERO);
-    for memory in &memories {
-        if !is_prune_candidate(memory, options.include_stale) {
-            continue;
-        }
-
-        let reference_ts = memory
-            .frontmatter
-            .invalidated_at
-            .or(memory.frontmatter.expires)
-            .unwrap_or(memory.frontmatter.updated_at);
-        let eligible =
-            min_age <= SignedDuration::ZERO || options.now.duration_since(reference_ts) >= min_age;
-        if !eligible {
-            continue;
-        }
-
-        if !options.dry_run {
-            store.delete(memory.frontmatter.scope, &memory.slug)?;
-        }
-        report.deleted += 1;
-        report.entries.push(GcEntry {
-            slug: memory.slug.clone(),
-            scope: memory.frontmatter.scope,
-            action: GcAction::Deleted,
-        });
+    for scope in dirty_scopes {
+        store.rebuild_memory_md(scope)?;
     }
 
     Ok(report)

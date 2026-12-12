@@ -1,6 +1,6 @@
 //! Markdown single-source-of-truth memory store operations.
 
-use std::fs;
+use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::PathBuf;
 
@@ -58,12 +58,17 @@ impl Store {
     /// Creates a new memory file atomically and refreshes `MEMORY.md`.
     pub fn create(&self, input: NewMemory) -> Result<Memory> {
         let scope = input.scope;
-        let memory = build_new_memory(input, Timestamp::now())?;
-
-        self.create_memory(&memory)?;
-        self.rebuild_memory_md(scope)?;
-
+        let _lock = self.lock_scope(scope)?;
+        let memory = self.create_unlocked(input)?;
+        self.rebuild_memory_md_unlocked(scope)?;
         Ok(memory)
+    }
+
+    /// Creates a new memory file atomically without refreshing `MEMORY.md`.
+    pub(crate) fn create_without_rebuild(&self, input: NewMemory) -> Result<Memory> {
+        let scope = input.scope;
+        let _lock = self.lock_scope(scope)?;
+        self.create_unlocked(input)
     }
 
     /// Reads and parses a single memory by `scope` and `slug`.
@@ -82,6 +87,7 @@ impl Store {
 
     /// Applies `patch` to an existing memory, writes it atomically, and refreshes `MEMORY.md`.
     pub fn update(&self, scope: MemoryScope, slug: &str, patch: MemoryPatch) -> Result<Memory> {
+        let _lock = self.lock_scope(scope)?;
         let mut memory = self.get(scope, slug)?;
         let now = Timestamp::now();
 
@@ -137,24 +143,42 @@ impl Store {
 
         memory.frontmatter.updated_at = now;
         self.write_memory(&memory)?;
-        self.rebuild_memory_md(scope)?;
+        self.rebuild_memory_md_unlocked(scope)?;
 
+        Ok(memory)
+    }
+
+    /// Records a clean verification timestamp and optional refreshed commit without changing
+    /// `updated_at` or rebuilding `MEMORY.md`.
+    pub fn record_verification(
+        &self,
+        scope: MemoryScope,
+        slug: &str,
+        last_verified: Timestamp,
+        verified_commit: Option<String>,
+    ) -> Result<Memory> {
+        let _lock = self.lock_scope(scope)?;
+        let mut memory = self.get(scope, slug)?;
+        memory.frontmatter.last_verified = Some(last_verified);
+        if let Some(commit) = verified_commit {
+            memory.frontmatter.verified_commit = Some(commit);
+        }
+        self.write_memory(&memory)?;
         Ok(memory)
     }
 
     /// Deletes a memory file and refreshes `MEMORY.md`.
     pub fn delete(&self, scope: MemoryScope, slug: &str) -> Result<()> {
-        validate_slug(slug)?;
-        let path = self.paths.memory_file(scope, slug);
-        match fs::remove_file(&path) {
-            Ok(()) => {}
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Err(Error::NotFound(slug.to_owned()));
-            }
-            Err(err) => return Err(err.into()),
-        }
-        self.rebuild_memory_md(scope)?;
+        let _lock = self.lock_scope(scope)?;
+        self.delete_unlocked(scope, slug)?;
+        self.rebuild_memory_md_unlocked(scope)?;
         Ok(())
+    }
+
+    /// Deletes a memory file without refreshing `MEMORY.md`.
+    pub(crate) fn delete_without_rebuild(&self, scope: MemoryScope, slug: &str) -> Result<()> {
+        let _lock = self.lock_scope(scope)?;
+        self.delete_unlocked(scope, slug)
     }
 
     /// Lists all memories in `scope`, sorted by `updated_at DESC, slug ASC`.
@@ -179,12 +203,13 @@ impl Store {
         replacement: NewMemory,
     ) -> Result<(Memory, Memory)> {
         if replacement.scope != scope {
-            return Err(Error::InvalidFrontmatter(format!(
-                "replacement scope `{}` does not match target scope `{scope}`",
-                replacement.scope
+            let replacement_scope = replacement.scope;
+            return Err(Error::InvalidArgument(format!(
+                "replacement scope `{replacement_scope}` does not match target scope `{scope}`"
             )));
         }
 
+        let _lock = self.lock_scope(scope)?;
         let mut old = self.get(scope, old_slug)?;
         let now = Timestamp::now();
         let mut new_memory = build_new_memory(replacement, now)?;
@@ -196,8 +221,12 @@ impl Store {
         old.frontmatter.updated_at = now;
 
         self.create_memory(&new_memory)?;
-        self.write_memory(&old)?;
-        self.rebuild_memory_md(scope)?;
+        if let Err(err) = self.write_memory(&old) {
+            let new_path = self.paths.memory_file(scope, &new_memory.slug);
+            _ = fs::remove_file(new_path);
+            return Err(err);
+        }
+        self.rebuild_memory_md_unlocked(scope)?;
 
         Ok((old, new_memory))
     }
@@ -220,30 +249,28 @@ impl Store {
         status: MemoryStatus,
         now: Timestamp,
     ) -> Result<Memory> {
-        if status == MemoryStatus::Active {
-            return Err(Error::InvalidFrontmatter(
-                "cannot invalidate a memory with active status".to_owned(),
-            ));
-        }
-
-        let mut memory = self.get(scope, slug)?;
-        memory.frontmatter.status = status;
-        memory.frontmatter.invalidated_at = Some(now);
-        memory.frontmatter.updated_at = now;
-
-        self.write_memory(&memory)?;
-        self.rebuild_memory_md(scope)?;
-
+        let _lock = self.lock_scope(scope)?;
+        let memory = self.invalidate_at_unlocked(scope, slug, status, now)?;
+        self.rebuild_memory_md_unlocked(scope)?;
         Ok(memory)
+    }
+
+    /// Sets a non-active `status` with a specific `now` timestamp without refreshing `MEMORY.md`.
+    pub(crate) fn invalidate_at_without_rebuild(
+        &self,
+        scope: MemoryScope,
+        slug: &str,
+        status: MemoryStatus,
+        now: Timestamp,
+    ) -> Result<Memory> {
+        let _lock = self.lock_scope(scope)?;
+        self.invalidate_at_unlocked(scope, slug, status, now)
     }
 
     /// Rebuilds and atomically writes `MEMORY.md` for `scope`.
     pub fn rebuild_memory_md(&self, scope: MemoryScope) -> Result<PathBuf> {
-        let memories = self.scan_memories(scope, true)?;
-        let rendered = render_memory_md(&memories, Timestamp::now());
-        let path = self.paths.memory_md(scope);
-        atomic_write(&path, rendered.as_bytes())?;
-        Ok(path)
+        let _lock = self.lock_scope(scope)?;
+        self.rebuild_memory_md_unlocked(scope)
     }
 
     /// Loads the project's [`DreamState`].
@@ -259,6 +286,70 @@ impl Store {
     /// Acquires the project's non-blocking consolidation lock.
     pub fn try_lock_consolidate(&self) -> Result<ConsolidateLock> {
         ConsolidateLock::try_acquire(&self.paths.consolidate_lock_file())
+    }
+
+    fn lock_scope(&self, scope: MemoryScope) -> Result<StoreLock> {
+        let path = self.paths.store_lock_file(scope);
+        if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+            fs::create_dir_all(parent)?;
+        }
+
+        let file = OpenOptions::new()
+            .create(true)
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&path)?;
+        file.lock()?;
+        Ok(StoreLock { file })
+    }
+
+    fn create_unlocked(&self, input: NewMemory) -> Result<Memory> {
+        let memory = build_new_memory(input, Timestamp::now())?;
+        self.create_memory(&memory)?;
+        Ok(memory)
+    }
+
+    fn delete_unlocked(&self, scope: MemoryScope, slug: &str) -> Result<()> {
+        validate_slug(slug)?;
+        let path = self.paths.memory_file(scope, slug);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                Err(Error::NotFound(slug.to_owned()))
+            }
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    fn invalidate_at_unlocked(
+        &self,
+        scope: MemoryScope,
+        slug: &str,
+        status: MemoryStatus,
+        now: Timestamp,
+    ) -> Result<Memory> {
+        if status == MemoryStatus::Active {
+            return Err(Error::InvalidArgument(
+                "cannot invalidate a memory with active status".to_owned(),
+            ));
+        }
+
+        let mut memory = self.get(scope, slug)?;
+        memory.frontmatter.status = status;
+        memory.frontmatter.invalidated_at = Some(now);
+        memory.frontmatter.updated_at = now;
+
+        self.write_memory(&memory)?;
+        Ok(memory)
+    }
+
+    fn rebuild_memory_md_unlocked(&self, scope: MemoryScope) -> Result<PathBuf> {
+        let memories = self.scan_memories(scope, true)?;
+        let rendered = render_memory_md(&memories, Timestamp::now());
+        let path = self.paths.memory_md(scope);
+        atomic_write(&path, rendered.as_bytes())?;
+        Ok(path)
     }
 
     fn create_memory(&self, memory: &Memory) -> Result<()> {
@@ -295,6 +386,18 @@ impl Store {
 
         memories.sort_by(Memory::cmp_by_recency);
         Ok(memories)
+    }
+}
+
+struct StoreLock {
+    file: File,
+}
+
+impl Drop for StoreLock {
+    fn drop(&mut self) {
+        // Explicitly unlock before closing so a concurrent `fork` before `exec` cannot keep the
+        // open file description locked past drop.
+        _ = self.file.unlock();
     }
 }
 
@@ -475,7 +578,7 @@ mod tests {
             new_memory("Cross Scope Rule", MemoryScope::User),
         );
 
-        assert!(matches!(result, Err(Error::InvalidFrontmatter(_))));
+        assert!(matches!(result, Err(Error::InvalidArgument(_))));
     }
 
     #[test]
@@ -498,6 +601,68 @@ mod tests {
         assert_eq!(all.len(), 2);
 
         let rejected = store.invalidate(MemoryScope::Project, "project-note", MemoryStatus::Active);
-        assert!(matches!(rejected, Err(Error::InvalidFrontmatter(_))));
+        assert!(matches!(rejected, Err(Error::InvalidArgument(_))));
+    }
+
+    #[test]
+    fn resolve_slug_scope_handles_project_user_missing_and_ambiguous() {
+        let (_temp, store) = test_store();
+        store
+            .create(new_memory("Project Only", MemoryScope::Project))
+            .unwrap();
+        store
+            .create(new_memory("User Only", MemoryScope::User))
+            .unwrap();
+        store
+            .create(new_memory("Shared Slug", MemoryScope::Project))
+            .unwrap();
+        store
+            .create(new_memory("Shared Slug", MemoryScope::User))
+            .unwrap();
+
+        assert_eq!(
+            store.resolve_slug_scope("project-only").unwrap(),
+            MemoryScope::Project
+        );
+        assert_eq!(
+            store.resolve_slug_scope("user-only").unwrap(),
+            MemoryScope::User
+        );
+        assert!(matches!(
+            store.resolve_slug_scope("missing-slug"),
+            Err(Error::NotFound(_))
+        ));
+        assert!(matches!(
+            store.resolve_slug_scope("shared-slug"),
+            Err(Error::InvalidArgument(_))
+        ));
+    }
+
+    #[test]
+    fn record_verification_preserves_updated_at_and_updates_commit() {
+        let (_temp, store) = test_store();
+        let created = store
+            .create(new_memory("Verified Rule", MemoryScope::Project))
+            .unwrap();
+        let verified_at: Timestamp = "2026-05-01T12:00:00Z".parse().unwrap();
+
+        let updated = store
+            .record_verification(
+                MemoryScope::Project,
+                &created.slug,
+                verified_at,
+                Some("deadbeef".to_owned()),
+            )
+            .unwrap();
+
+        assert_eq!(
+            updated.frontmatter.updated_at,
+            created.frontmatter.updated_at
+        );
+        assert_eq!(updated.frontmatter.last_verified, Some(verified_at));
+        assert_eq!(
+            updated.frontmatter.verified_commit.as_deref(),
+            Some("deadbeef")
+        );
     }
 }
