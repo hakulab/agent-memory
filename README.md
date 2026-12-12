@@ -24,17 +24,23 @@ Or add the flake as an input to consume `packages.${system}.default` (also expor
 
 ```nix
 {
-  inputs.agent-memory.url = "github:hakulab/agent-memory";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    agent-memory.url = "github:hakulab/agent-memory";
+  };
 
   outputs = { nixpkgs, agent-memory, ... }:
     let
       system = "x86_64-linux";
       pkgs = nixpkgs.legacyPackages.${system};
-    in {
-      packages = [
-        agent-memory.packages.${system}.default
-        agent-memory.packages.${system}.ox-plugin-memory
-      ];
+    in
+    {
+      devShells.${system}.default = pkgs.mkShell {
+        packages = [
+          agent-memory.packages.${system}.default
+          agent-memory.packages.${system}.ox-plugin-memory
+        ];
+      };
     };
 }
 ```
