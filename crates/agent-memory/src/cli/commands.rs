@@ -164,7 +164,10 @@ pub(crate) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     let raw = match fs::read_to_string(&path) {
         Ok(text) => text,
         Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return Err(Error::NotFound(args.slug));
+            return Err(Error::NotFound {
+                slug: args.slug,
+                scope: Some(scope),
+            });
         }
         Err(err) => return Err(err.into()),
     };
@@ -175,7 +178,7 @@ pub(crate) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     }
 
     let memory = parse_memory(&args.slug, &raw)?;
-    output::print_read(&memory, ctx.json)
+    output::print_read(&memory, Timestamp::now(), ctx.json)
 }
 
 pub(crate) fn write(ctx: &CliContext, args: WriteArgs) -> Result<()> {
@@ -190,6 +193,19 @@ pub(crate) fn write(ctx: &CliContext, args: WriteArgs) -> Result<()> {
         }
     };
     validate_slug(&slug)?;
+
+    if !ctx.paths.memory_file(scope, &slug).exists() {
+        if args.name.is_none() {
+            return Err(Error::InvalidArgument(
+                "--name is required when creating a new memory".to_owned(),
+            ));
+        }
+        if args.description.is_none() {
+            return Err(Error::InvalidArgument(
+                "--description is required when creating a new memory".to_owned(),
+            ));
+        }
+    }
 
     let body = load_body(args.body, args.body_file.as_deref())?;
     let store = Store::open(ctx.paths.clone())?;

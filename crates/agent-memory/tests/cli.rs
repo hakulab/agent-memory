@@ -296,7 +296,9 @@ fn human_output_renders_subcommands_cleanly() {
 
     let resolve = env.cmd(&["resolve"]);
     assert!(resolve.status.success());
-    assert!(String::from_utf8_lossy(&resolve.stdout).contains("project_key:"));
+    let resolve_stdout = String::from_utf8_lossy(&resolve.stdout);
+    assert!(resolve_stdout.contains("project_key:"));
+    assert!(resolve_stdout.contains("(env_override)"));
 
     let empty_list = env.cmd(&["list"]);
     assert!(empty_list.status.success());
@@ -340,7 +342,9 @@ fn human_output_renders_subcommands_cleanly() {
 
     let status = env.cmd(&["status"]);
     assert!(status.status.success());
-    assert!(String::from_utf8_lossy(&status.stdout).contains("dream_state:"));
+    let status_stdout = String::from_utf8_lossy(&status.stdout);
+    assert!(status_stdout.contains("dream_state:"));
+    assert!(status_stdout.contains("last_consolidated_at=never"));
 
     let gc = env.cmd(&["gc", "--prune", "--include-stale"]);
     assert!(gc.status.success());
@@ -367,7 +371,53 @@ fn human_output_renders_subcommands_cleanly() {
 
     let missing_err = env.cmd(&["read", "does-not-exist"]);
     assert_eq!(missing_err.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&missing_err.stderr).starts_with("error:"));
+    assert!(
+        String::from_utf8_lossy(&missing_err.stderr)
+            .contains("memory not found in project or user scope: does-not-exist")
+    );
+
+    let scoped_missing = env.cmd(&["read", "does-not-exist", "--scope", "project"]);
+    assert_eq!(scoped_missing.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&scoped_missing.stderr)
+            .contains("memory not found in project scope: does-not-exist")
+    );
+}
+
+#[test]
+fn invalid_write_create_does_not_create_store_directories() {
+    let env = TestEnv::new();
+
+    let missing_name = env.cmd(&["write", "--slug", "no-name", "--description", "Desc"]);
+    let missing_desc = env.cmd(&["write", "--name", "No Description"]);
+
+    assert_eq!(missing_name.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&missing_name.stderr)
+            .contains("--name is required when creating a new memory")
+    );
+    assert_eq!(missing_desc.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&missing_desc.stderr)
+            .contains("--description is required when creating a new memory")
+    );
+    assert!(!env.project_store().exists());
+    assert!(!env.temp.path().join("data").exists());
+}
+
+#[test]
+fn gc_include_stale_requires_prune_or_older_than() {
+    let env = TestEnv::new();
+
+    let rejected = env.cmd(&["gc", "--include-stale"]);
+    let with_older_than = env.cmd(&["gc", "--older-than", "30d", "--include-stale", "--dry-run"]);
+    let with_prune = env.cmd(&["gc", "--prune", "--include-stale", "--dry-run"]);
+
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&rejected.stderr).contains("--prune"));
+    assert!(with_older_than.status.success());
+    assert!(with_prune.status.success());
+    assert!(!env.project_store().exists());
 }
 
 #[test]

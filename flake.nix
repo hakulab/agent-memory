@@ -3,7 +3,7 @@
 # ==================================================================================================
 
 {
-  description = "agent-memory development environment";
+  description = "Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding agents";
 
   nixConfig = {
     extra-substituters = [ "https://hakula.cachix.org" ];
@@ -73,6 +73,21 @@
           };
         };
 
+        ox-plugin-memory = pkgs.writeShellApplication {
+          name = "ox-plugin-memory";
+          text = ''
+            exec ${pkgs.lib.getExe agent-memory} serve --ox-plugin "$@"
+          '';
+
+          meta = {
+            description = "ox-protocol v1 memory plugin wrapper for agent-memory";
+            homepage = agent-memory.meta.homepage;
+            license = agent-memory.meta.license;
+            mainProgram = "ox-plugin-memory";
+            platforms = agent-memory.meta.platforms;
+          };
+        };
+
         # ------------------------------------------------------------------------------------------
         # Pre-commit Hooks
         # ------------------------------------------------------------------------------------------
@@ -87,6 +102,7 @@
                 cargo = rustToolchain;
                 clippy = rustToolchain;
               };
+              settings.extraArgs = "--all-targets";
             };
             rustfmt = {
               enable = true;
@@ -111,14 +127,17 @@
         # Packages
         # ------------------------------------------------------------------------------------------
         packages = {
-          inherit agent-memory;
+          inherit agent-memory ox-plugin-memory;
           default = agent-memory;
         };
 
         # ------------------------------------------------------------------------------------------
         # Checks
         # ------------------------------------------------------------------------------------------
-        checks.package = self.packages.${system}.default;
+        checks = {
+          package = self.packages.${system}.default;
+          ox-plugin-memory = self.packages.${system}.ox-plugin-memory;
+        };
 
         # ------------------------------------------------------------------------------------------
         # Dev Shells

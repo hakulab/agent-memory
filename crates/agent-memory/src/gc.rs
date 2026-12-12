@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use jiff::{SignedDuration, Timestamp};
 use serde::Serialize;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::model::{Memory, MemoryScope, MemoryStatus};
 use crate::store::Store;
 
@@ -47,6 +47,13 @@ pub struct GcReport {
 
 /// Marks expired active memories and optionally prunes expired, superseded, or stale entries.
 pub fn run_gc(store: &Store, options: &GcOptions) -> Result<GcReport> {
+    let should_prune = options.prune || options.older_than.is_some();
+    if options.include_stale && !should_prune {
+        return Err(Error::InvalidArgument(
+            "`include_stale` requires `prune` or `older_than`".to_owned(),
+        ));
+    }
+
     let mut memories = match options.scope {
         Some(scope) => store.list(scope)?,
         None => store.list_all()?,
@@ -81,7 +88,6 @@ pub fn run_gc(store: &Store, options: &GcOptions) -> Result<GcReport> {
         }
     }
 
-    let should_prune = options.prune || options.older_than.is_some();
     if should_prune {
         let min_age = options.older_than.unwrap_or(SignedDuration::ZERO);
         for memory in &memories {
@@ -304,5 +310,25 @@ mod tests {
         assert_eq!(applied.marked_expired, dry.marked_expired);
         assert_eq!(applied.deleted, dry.deleted);
         assert_eq!(applied.entries, dry.entries);
+    }
+
+    #[test]
+    fn run_gc_rejects_include_stale_without_prune_or_older_than() {
+        let (_temp, store) = test_store();
+
+        let err = run_gc(
+            &store,
+            &GcOptions {
+                scope: None,
+                prune: false,
+                older_than: None,
+                include_stale: true,
+                dry_run: true,
+                now: Timestamp::now(),
+            },
+        )
+        .unwrap_err();
+
+        assert!(matches!(err, Error::InvalidArgument(_)));
     }
 }

@@ -51,7 +51,10 @@ impl Store {
             ))),
             (true, false) => Ok(MemoryScope::Project),
             (false, true) => Ok(MemoryScope::User),
-            (false, false) => Err(Error::NotFound(slug.to_owned())),
+            (false, false) => Err(Error::NotFound {
+                slug: slug.to_owned(),
+                scope: None,
+            }),
         }
     }
 
@@ -78,7 +81,10 @@ impl Store {
         let raw = match fs::read_to_string(&path) {
             Ok(content) => content,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Err(Error::NotFound(slug.to_owned()));
+                return Err(Error::NotFound {
+                    slug: slug.to_owned(),
+                    scope: Some(scope),
+                });
             }
             Err(err) => return Err(err.into()),
         };
@@ -304,9 +310,10 @@ impl Store {
         let path = self.paths.memory_file(scope, slug);
         match fs::remove_file(&path) {
             Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                Err(Error::NotFound(slug.to_owned()))
-            }
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Err(Error::NotFound {
+                slug: slug.to_owned(),
+                scope: Some(scope),
+            }),
             Err(err) => Err(err.into()),
         }
     }
@@ -510,11 +517,17 @@ mod tests {
         store.delete(MemoryScope::Project, "cache-policy").unwrap();
         assert!(matches!(
             store.delete(MemoryScope::Project, "cache-policy"),
-            Err(Error::NotFound(_))
+            Err(Error::NotFound {
+                slug,
+                scope: Some(MemoryScope::Project),
+            }) if slug == "cache-policy"
         ));
         assert!(matches!(
             store.get(MemoryScope::Project, "cache-policy"),
-            Err(Error::NotFound(_))
+            Err(Error::NotFound {
+                slug,
+                scope: Some(MemoryScope::Project),
+            }) if slug == "cache-policy"
         ));
         assert!(
             !fs::read_to_string(store.paths().memory_md(MemoryScope::Project))
@@ -619,7 +632,7 @@ mod tests {
         );
         assert!(matches!(
             store.resolve_slug_scope("missing-slug"),
-            Err(Error::NotFound(_))
+            Err(Error::NotFound { slug, scope: None }) if slug == "missing-slug"
         ));
         assert!(matches!(
             store.resolve_slug_scope("shared-slug"),
