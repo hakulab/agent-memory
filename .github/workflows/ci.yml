@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   nix:
-    uses: hakulab/devkit/.github/workflows/nix.yml@v6
+    uses: hakulab/devkit/.github/workflows/nix.yml@v7
     with:
       macos: ${{ github.event_name != 'pull_request' }}
     secrets:
@@ -25,7 +25,7 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    uses: hakulab/devkit/.github/workflows/rust.yml@v6
+    uses: hakulab/devkit/.github/workflows/rust.yml@v7
     with:
       macos: ${{ github.event_name != 'pull_request' }}
     secrets:
@@ -42,4 +42,4 @@ jobs:
 
     steps:
       - name: Check results
-        uses: hakulab/devkit/.github/actions/ci-result@v6
+        uses: hakulab/devkit/.github/actions/ci-result@v7
