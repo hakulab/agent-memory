@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::env;
 use std::fmt;
 use std::fs::{self, File};
-use std::io::{BufRead as _, BufReader};
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -21,6 +21,8 @@ const DEFAULT_MAX_TRANSCRIPTS: usize = 20;
 const DEFAULT_MAX_EXCERPT_CHARS: usize = 280;
 const MAX_WALK_DEPTH: usize = 6;
 const MAX_JSONL_LINES_PER_FILE: usize = 4_096;
+const MAX_JSONL_LINE_BYTES: usize = 1024 * 1024;
+const MAX_OX_EXCERPT_ROWS: usize = 32;
 
 /// Coding-agent harness that produced a session transcript.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -55,21 +57,14 @@ impl fmt::Display for TranscriptSource {
 pub struct TranscriptEnv {
     pub home: Option<PathBuf>,
     pub xdg_data_home: Option<PathBuf>,
-    pub ox_state_db: Option<PathBuf>,
+    pub ox_session_db: Option<PathBuf>,
 }
 
 impl TranscriptEnv {
     /// Captures transcript discovery paths from the current process environment.
     pub fn from_process() -> Self {
         let path_env = PathEnv::from_process();
-        let ox_state_db = env::var_os("OX_STATE_DB")
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from);
-        Self {
-            home: path_env.home.clone(),
-            xdg_data_home: path_env.data_home(),
-            ox_state_db,
-        }
+        Self::from_path_env_with_process_ox(&path_env)
     }
 
     /// Builds a [`TranscriptEnv`] from an existing [`PathEnv`] without reading process variables.
@@ -77,17 +72,26 @@ impl TranscriptEnv {
         Self {
             home: env.home.clone(),
             xdg_data_home: env.data_home(),
-            ox_state_db: None,
+            ox_session_db: None,
         }
     }
 
+    /// Builds a [`TranscriptEnv`] from an existing [`PathEnv`] while honoring `OX_SESSION_DB`.
+    pub fn from_path_env_with_process_ox(env: &PathEnv) -> Self {
+        let mut transcript_env = Self::from_path_env(env);
+        transcript_env.ox_session_db = env::var_os("OX_SESSION_DB")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from);
+        transcript_env
+    }
+
     fn data_home(&self) -> Option<PathBuf> {
-        if let Some(xdg) = &self.xdg_data_home {
-            return Some(xdg.clone());
+        PathEnv {
+            home: self.home.clone(),
+            xdg_data_home: self.xdg_data_home.clone(),
+            ..PathEnv::default()
         }
-        self.home
-            .as_ref()
-            .map(|home| home.join(".local").join("share"))
+        .data_home()
     }
 }
 
@@ -156,13 +160,13 @@ pub fn scan_transcripts(env: &TranscriptEnv, opts: &TranscriptScanOptions) -> Tr
 }
 
 fn scan_ox(env: &TranscriptEnv, opts: &TranscriptScanOptions, report: &mut TranscriptScanReport) {
-    let Some(db_path) = env.ox_state_db.clone().or_else(|| {
+    let Some(db_path) = env.ox_session_db.clone().or_else(|| {
         env.data_home()
-            .map(|dir| dir.join("oxide-code").join("state.sqlite"))
+            .map(|dir| dir.join("ox").join("sessions.db"))
     }) else {
         report.skipped_sources.push(SkippedSource {
             source: TranscriptSource::Ox,
-            reason: "OX_STATE_DB and data directory are unset".to_owned(),
+            reason: "OX_SESSION_DB and data directory are unset".to_owned(),
         });
         return;
     };
@@ -170,7 +174,7 @@ fn scan_ox(env: &TranscriptEnv, opts: &TranscriptScanOptions, report: &mut Trans
     if !db_path.is_file() {
         report.skipped_sources.push(SkippedSource {
             source: TranscriptSource::Ox,
-            reason: format!("state database not found at {}", db_path.display()),
+            reason: format!("session database not found at {}", db_path.display()),
         });
         return;
     }
@@ -204,7 +208,7 @@ fn read_ox_sessions(
     let tables =
         list_sqlite_tables(conn).map_err(|err| format!("failed to inspect schema: {err}"))?;
     if !tables.contains("sessions") {
-        return Err("sessions table not present in state database".to_owned());
+        return Err("sessions table not present in session database".to_owned());
     }
 
     let session_cols = list_table_columns(conn, "sessions")
@@ -214,6 +218,7 @@ fn read_ox_sessions(
     let ts_col = pick_column(&session_cols, &["updated_at", "modified_at", "created_at"])
         .ok_or_else(|| "sessions table lacks a timestamp column".to_owned())?;
     let title_col = pick_column(&session_cols, &["title", "summary", "name"]);
+    let working_dir_col = pick_column(&session_cols, &["working_dir", "cwd"]);
 
     let message_schema = if tables.contains("messages") {
         detect_message_schema(conn).ok().flatten()
@@ -221,10 +226,13 @@ fn read_ox_sessions(
         None
     };
 
+    let target_cwd = opts.cwd.as_deref().map(canonicalize_or_owned);
     let select_title = title_col.unwrap_or("''");
+    let select_working_dir = working_dir_col.unwrap_or("''");
     let query = format!(
         "SELECT CAST({id_col} AS TEXT), CAST({ts_col} AS TEXT), \
-         COALESCE(CAST({select_title} AS TEXT), '') FROM sessions"
+         COALESCE(CAST({select_title} AS TEXT), ''), \
+         COALESCE(CAST({select_working_dir} AS TEXT), '') FROM sessions"
     );
 
     let mut stmt = conn
@@ -236,12 +244,19 @@ fn read_ox_sessions(
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
                 row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
             ))
         })
         .map_err(|err| format!("failed to read sessions: {err}"))?;
 
     for row in rows.flatten() {
-        let (session_id, raw_ts, title) = row;
+        let (session_id, raw_ts, title, working_dir) = row;
+        if let Some(target) = target_cwd.as_deref()
+            && working_dir_col.is_some()
+            && !paths_match_cwd(&working_dir, target)
+        {
+            continue;
+        }
         let Some(modified_at) = parse_sqlite_timestamp(&raw_ts) else {
             continue;
         };
@@ -275,8 +290,9 @@ fn read_ox_sessions(
 }
 
 struct OxMessageSchema {
-    session_col: &'static str,
-    content_col: &'static str,
+    session: &'static str,
+    content: &'static str,
+    order: Option<&'static str>,
 }
 
 fn list_sqlite_tables(conn: &Connection) -> rusqlite::Result<HashSet<String>> {
@@ -309,15 +325,17 @@ fn pick_column<'a>(columns: &HashSet<String>, candidates: &[&'a str]) -> Option<
 
 fn detect_message_schema(conn: &Connection) -> rusqlite::Result<Option<OxMessageSchema>> {
     let cols = list_table_columns(conn, "messages")?;
-    let Some(session_col) = pick_column(&cols, &["session_id", "thread_id"]) else {
+    let Some(session) = pick_column(&cols, &["session_id", "thread_id"]) else {
         return Ok(None);
     };
-    let Some(content_col) = pick_column(&cols, &["content", "text", "body"]) else {
+    let Some(content) = pick_column(&cols, &["content", "text", "body"]) else {
         return Ok(None);
     };
+    let order = pick_column(&cols, &["seq", "id"]);
     Ok(Some(OxMessageSchema {
-        session_col,
-        content_col,
+        session,
+        content,
+        order,
     }))
 }
 
@@ -341,24 +359,49 @@ fn query_ox_messages(
     session_id: &str,
 ) -> rusqlite::Result<(usize, Option<String>)> {
     let count_sql = format!(
-        "SELECT COUNT(*) FROM messages WHERE CAST({} AS TEXT) = ?1",
-        schema.session_col
+        "SELECT COUNT(*) FROM messages WHERE {} = ?1",
+        schema.session
     );
     let count_i64: i64 = conn.query_row(&count_sql, [session_id], |row| row.get(0))?;
     let count = usize::try_from(count_i64).unwrap_or(0);
 
+    let order_clause = schema
+        .order
+        .map_or_else(String::new, |col| format!(" ORDER BY {col} ASC"));
     let excerpt_sql = format!(
-        "SELECT CAST({} AS TEXT) FROM messages WHERE CAST({} AS TEXT) = ?1 \
-         AND COALESCE(TRIM(CAST({} AS TEXT)), '') != '' LIMIT 1",
-        schema.content_col, schema.session_col, schema.content_col
+        "SELECT CAST({} AS TEXT) FROM messages WHERE {} = ?1{order_clause} LIMIT {MAX_OX_EXCERPT_ROWS}",
+        schema.content, schema.session
     );
-    let excerpt = match conn.query_row(&excerpt_sql, [session_id], |row| row.get::<_, String>(0)) {
-        Ok(text) => Some(text),
-        Err(rusqlite::Error::QueryReturnedNoRows) => None,
-        Err(err) => return Err(err),
-    };
+    let mut stmt = conn.prepare(&excerpt_sql)?;
+    let mut rows = stmt.query([session_id])?;
+    let mut excerpt = None;
+    while let Some(row) = rows.next()? {
+        let raw: String = row.get(0)?;
+        if let Some(text) = extract_ox_message_text(&raw) {
+            excerpt = Some(text);
+            break;
+        }
+    }
 
     Ok((count, excerpt))
+}
+
+fn extract_ox_message_text(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    if let Ok(value) = serde_json::from_str::<Value>(trimmed) {
+        match value {
+            Value::Array(_) | Value::Object(_) | Value::String(_) => {
+                return extract_content_value(&value)
+                    .map(|text| normalize_whitespace(&text))
+                    .filter(|text| !text.is_empty());
+            }
+            _ => {}
+        }
+    }
+    Some(normalize_whitespace(trimmed))
 }
 
 fn scan_claude(
@@ -383,19 +426,30 @@ fn scan_claude(
         return;
     }
 
-    let search_root = opts
-        .cwd
-        .as_deref()
-        .map(|cwd| {
-            let canonical = fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-            projects_root.join(encode_claude_project_path(&canonical))
-        })
-        .filter(|dir| dir.is_dir())
-        .unwrap_or(projects_root);
+    let search_root = if let Some(cwd) = opts.cwd.as_deref() {
+        let canonical = canonicalize_or_owned(cwd);
+        let canonical_dir = projects_root.join(encode_claude_project_path(&canonical));
+        if canonical_dir.is_dir() {
+            canonical_dir
+        } else {
+            let raw_dir = projects_root.join(encode_claude_project_path(cwd));
+            if raw_dir.is_dir() {
+                raw_dir
+            } else {
+                report.skipped_sources.push(SkippedSource {
+                    source: TranscriptSource::Claude,
+                    reason: format!("project directory not found at {}", canonical_dir.display()),
+                });
+                return;
+            }
+        }
+    } else {
+        projects_root
+    };
 
     let files = collect_jsonl_files(&search_root, 2);
     for path in files {
-        if let Some(summary) = scan_jsonl_file(TranscriptSource::Claude, &path, opts) {
+        if let Some(summary) = scan_jsonl_file(TranscriptSource::Claude, &path, opts, None) {
             report.transcripts.push(summary);
         }
     }
@@ -445,8 +499,9 @@ fn scan_jsonl_tree(
         return;
     }
 
+    let target_cwd = opts.cwd.as_deref().map(canonicalize_or_owned);
     for path in collect_jsonl_files(root, MAX_WALK_DEPTH) {
-        if let Some(summary) = scan_jsonl_file(source, &path, opts) {
+        if let Some(summary) = scan_jsonl_file(source, &path, opts, target_cwd.as_deref()) {
             report.transcripts.push(summary);
         }
     }
@@ -480,10 +535,65 @@ fn walk_jsonl_dir(dir: &Path, remaining_depth: usize, out: &mut Vec<PathBuf>) {
     }
 }
 
+enum LineRead {
+    Eof,
+    Line,
+    Oversized,
+}
+
+fn read_bounded_line<R: BufRead>(
+    reader: &mut R,
+    buf: &mut Vec<u8>,
+    max_bytes: usize,
+) -> io::Result<LineRead> {
+    buf.clear();
+    let mut oversized = false;
+    let mut read_any = false;
+
+    loop {
+        let available = match reader.fill_buf() {
+            Ok(slice) => slice,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        if available.is_empty() {
+            return Ok(if !read_any {
+                LineRead::Eof
+            } else if oversized {
+                LineRead::Oversized
+            } else {
+                LineRead::Line
+            });
+        }
+        read_any = true;
+
+        let newline_pos = available.iter().position(|&byte| byte == b'\n');
+        let chunk_len = newline_pos.map_or(available.len(), |pos| pos + 1);
+        if !oversized {
+            if buf.len().saturating_add(chunk_len) <= max_bytes {
+                buf.extend_from_slice(&available[..chunk_len]);
+            } else {
+                oversized = true;
+                buf.clear();
+            }
+        }
+        reader.consume(chunk_len);
+
+        if newline_pos.is_some() {
+            return Ok(if oversized {
+                LineRead::Oversized
+            } else {
+                LineRead::Line
+            });
+        }
+    }
+}
+
 fn scan_jsonl_file(
     source: TranscriptSource,
     path: &Path,
     opts: &TranscriptScanOptions,
+    target_cwd: Option<&Path>,
 ) -> Option<TranscriptSummary> {
     let meta = fs::metadata(path).ok()?;
     let modified_at = system_time_to_timestamp(meta.modified().ok()?)?;
@@ -498,13 +608,14 @@ fn scan_jsonl_file(
     let mut reader = BufReader::new(file);
     let mut message_count = 0usize;
     let mut first_excerpt: Option<String> = None;
+    let mut matched_cwd = target_cwd.is_none();
     let mut buf = Vec::new();
 
     for _ in 0..MAX_JSONL_LINES_PER_FILE {
-        buf.clear();
-        match reader.read_until(b'\n', &mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
+        match read_bounded_line(&mut reader, &mut buf, MAX_JSONL_LINE_BYTES) {
+            Ok(LineRead::Eof) | Err(_) => break,
+            Ok(LineRead::Oversized) => continue,
+            Ok(LineRead::Line) => {}
         }
         let Ok(raw_line) = std::str::from_utf8(&buf) else {
             continue;
@@ -517,6 +628,15 @@ fn scan_jsonl_file(
             continue;
         };
 
+        if let Some(target) = target_cwd
+            && let Some(recorded_cwd) = extract_jsonl_cwd(&value)
+        {
+            if !paths_match_cwd(recorded_cwd, target) {
+                return None;
+            }
+            matched_cwd = true;
+        }
+
         if let Some(text) = extract_jsonl_text(&value) {
             message_count += 1;
             if first_excerpt.is_none() {
@@ -526,6 +646,10 @@ fn scan_jsonl_file(
                 }
             }
         }
+    }
+
+    if !matched_cwd {
+        return None;
     }
 
     let session_id = path
@@ -545,6 +669,33 @@ fn scan_jsonl_file(
         message_count,
         excerpt,
     })
+}
+
+fn canonicalize_or_owned(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn paths_match_cwd(recorded: &str, canonical_target: &Path) -> bool {
+    let trimmed = recorded.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let recorded_path = Path::new(trimmed);
+    canonicalize_or_owned(recorded_path) == canonical_target
+}
+
+fn extract_jsonl_cwd(value: &Value) -> Option<&str> {
+    fn from_obj(obj: &Value) -> Option<&str> {
+        obj.get("cwd")
+            .or_else(|| obj.get("working_dir"))
+            .or_else(|| obj.get("workspace"))
+            .and_then(Value::as_str)
+    }
+
+    from_obj(value)
+        .or_else(|| value.get("payload").and_then(from_obj))
+        .or_else(|| value.get("session").and_then(from_obj))
+        .or_else(|| value.get("metadata").and_then(from_obj))
 }
 
 fn system_time_to_timestamp(time: SystemTime) -> Option<Timestamp> {
@@ -632,34 +783,82 @@ fn cmp_transcripts(left: &TranscriptSummary, right: &TranscriptSummary) -> Order
 
 #[cfg(test)]
 mod tests {
+    use indoc::indoc;
     use jiff::SignedDuration;
+    use rusqlite::params;
+    use serde_json::json;
     use tempfile::TempDir;
 
     use super::*;
 
-    fn create_ox_db(path: &Path, ts: &str) {
+    fn create_ox_db(path: &Path, working_dir: &Path, updated_at_ms: i64) -> Connection {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let conn = Connection::open(path).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE sessions (id TEXT PRIMARY KEY, updated_at TEXT, title TEXT);
-             CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, content TEXT);",
+        conn.execute_batch(indoc! {"
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                model TEXT NOT NULL,
+                working_dir TEXT NOT NULL,
+                parent_session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+                forked_from_seq INTEGER,
+                created_at INTEGER NOT NULL,
+                updated_at INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS messages (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+                seq INTEGER NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at INTEGER NOT NULL,
+                UNIQUE (session_id, seq)
+            );
+
+            PRAGMA user_version = 1;
+        "})
+            .unwrap();
+        conn.execute(
+            indoc! {"
+                INSERT INTO sessions (id, title, model, working_dir, created_at, updated_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "},
+            params![
+                "ox-session-1",
+                "Refactor parser",
+                "test-model",
+                working_dir.display().to_string(),
+                updated_at_ms,
+                updated_at_ms,
+            ],
+        )
+        .unwrap();
+        let first_blocks = json!([
+            {"type": "text", "text": "Tighten frontmatter validation rules."}
+        ])
+        .to_string();
+        let second_blocks = json!([
+            {"type": "text", "text": "Verified with cargo test."}
+        ])
+        .to_string();
+        conn.execute(
+            indoc! {"
+                INSERT INTO messages (session_id, seq, role, content, created_at)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+            "},
+            params!["ox-session-1", 1, "user", first_blocks, updated_at_ms],
         )
         .unwrap();
         conn.execute(
-            "INSERT INTO sessions (id, updated_at, title) VALUES (?1, ?2, ?3)",
-            ["ox-session-1", ts, "Refactor parser"],
+            indoc! {"
+                INSERT INTO messages (session_id, seq, role, content, created_at)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+            "},
+            params!["ox-session-1", 2, "assistant", second_blocks, updated_at_ms],
         )
         .unwrap();
-        conn.execute(
-            "INSERT INTO messages (session_id, content) VALUES (?1, ?2)",
-            ["ox-session-1", "Tighten frontmatter validation rules."],
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO messages (session_id, content) VALUES (?1, ?2)",
-            ["ox-session-1", "Verified with cargo test."],
-        )
-        .unwrap();
+        conn
     }
 
     #[test]
@@ -669,8 +868,9 @@ mod tests {
         let work = temp.path().join("work");
         fs::create_dir_all(&work).unwrap();
 
-        let ox_db = temp.path().join("data/oxide-code/state.sqlite");
-        create_ox_db(&ox_db, &Timestamp::now().to_string());
+        let ox_db = temp.path().join("data/ox/sessions.db");
+        let now_ms = Timestamp::now().as_millisecond();
+        drop(create_ox_db(&ox_db, &work, now_ms));
 
         let claude_dir = home
             .join(".claude/projects")
@@ -690,27 +890,38 @@ mod tests {
 
         let codex_dir = home.join(".codex/sessions/2026/04");
         fs::create_dir_all(&codex_dir).unwrap();
+        let codex_meta = json!({
+            "type": "session_meta",
+            "payload": { "cwd": work.display().to_string() }
+        });
         fs::write(
             codex_dir.join("codex-1.jsonl"),
-            concat!(
+            format!(
+                "{codex_meta}\n{}\n",
                 r#"{"payload":{"content":[{"type":"input_text","text":"Investigate FTS5 ranking"}]}}"#,
-                "\n"
             ),
         )
         .unwrap();
 
         let omp_dir = home.join(".omp/agent/sessions/workspace");
         fs::create_dir_all(&omp_dir).unwrap();
+        let omp_header = json!({
+            "type": "session",
+            "cwd": work.display().to_string()
+        });
         fs::write(
             omp_dir.join("omp-1.jsonl"),
-            concat!(r#"{"content":"Review graduation config defaults"}"#, "\n"),
+            format!(
+                "{omp_header}\n{}\n",
+                r#"{"content":"Review graduation config defaults"}"#,
+            ),
         )
         .unwrap();
 
         let env = TranscriptEnv {
             home: Some(home),
             xdg_data_home: Some(temp.path().join("data")),
-            ox_state_db: None,
+            ox_session_db: None,
         };
         let opts = TranscriptScanOptions {
             since: None,
@@ -759,6 +970,259 @@ mod tests {
     }
 
     #[test]
+    fn scan_ox_supports_override_path_working_dir_filter_seq_order_and_plain_text_fallback() {
+        let temp = TempDir::new().unwrap();
+        let work_a = temp.path().join("work-a");
+        let work_b = temp.path().join("work-b");
+        fs::create_dir_all(&work_a).unwrap();
+        fs::create_dir_all(&work_b).unwrap();
+
+        let custom_db = temp.path().join("custom/ox-sessions.db");
+        let now_ms = Timestamp::now().as_millisecond();
+        let conn = create_ox_db(&custom_db, &work_a, now_ms);
+
+        conn.execute(
+            indoc! {"
+                INSERT INTO sessions (id, title, model, working_dir, created_at, updated_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "},
+            params![
+                "ox-session-plain",
+                "Plain fallback",
+                "test-model",
+                work_a.display().to_string(),
+                now_ms - 1_000,
+                now_ms - 1_000,
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            indoc! {"
+                INSERT INTO messages (session_id, seq, role, content, created_at)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+            "},
+            params![
+                "ox-session-plain",
+                1,
+                "assistant",
+                r#"[{"type":"tool_call","name":"read"}]"#,
+                now_ms - 1_000,
+            ],
+        )
+        .unwrap();
+        conn.execute(
+            indoc! {"
+                INSERT INTO messages (session_id, seq, role, content, created_at)
+                VALUES (?1, ?2, ?3, ?4, ?5)
+            "},
+            params![
+                "ox-session-plain",
+                2,
+                "user",
+                "Plain text fallback excerpt",
+                now_ms - 1_000,
+            ],
+        )
+        .unwrap();
+
+        conn.execute(
+            indoc! {"
+                INSERT INTO sessions (id, title, model, working_dir, created_at, updated_at)
+                VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "},
+            params![
+                "ox-session-other",
+                "Other workspace",
+                "test-model",
+                work_b.display().to_string(),
+                now_ms,
+                now_ms,
+            ],
+        )
+        .unwrap();
+        drop(conn);
+
+        let env = TranscriptEnv {
+            home: None,
+            xdg_data_home: None,
+            ox_session_db: Some(custom_db),
+        };
+        let opts = TranscriptScanOptions {
+            cwd: Some(work_a),
+            ..TranscriptScanOptions::default()
+        };
+
+        let report = scan_transcripts(&env, &opts);
+
+        let ox_ids: Vec<&str> = report
+            .transcripts
+            .iter()
+            .filter(|t| t.source == TranscriptSource::Ox)
+            .map(|t| t.session_id.as_str())
+            .collect();
+        assert_eq!(ox_ids, vec!["ox-session-1", "ox-session-plain"]);
+
+        let plain = report
+            .transcripts
+            .iter()
+            .find(|t| t.session_id == "ox-session-plain")
+            .unwrap();
+        assert_eq!(plain.message_count, 2);
+        assert_eq!(plain.excerpt, "Plain text fallback excerpt");
+    }
+
+    #[test]
+    fn scan_claude_skips_instead_of_leaking_other_projects_when_project_dir_missing() {
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let work_a = temp.path().join("work-a");
+        let work_b = temp.path().join("work-b");
+        fs::create_dir_all(&work_a).unwrap();
+        fs::create_dir_all(&work_b).unwrap();
+
+        let other_claude_dir = home
+            .join(".claude/projects")
+            .join(encode_claude_project_path(&work_b));
+        fs::create_dir_all(&other_claude_dir).unwrap();
+        fs::write(
+            other_claude_dir.join("leaked.jsonl"),
+            r#"{"message":{"role":"user","content":"Secret from another repo"}}"#,
+        )
+        .unwrap();
+
+        let env = TranscriptEnv {
+            home: Some(home),
+            xdg_data_home: None,
+            ox_session_db: None,
+        };
+        let opts = TranscriptScanOptions {
+            cwd: Some(work_a),
+            ..TranscriptScanOptions::default()
+        };
+
+        let report = scan_transcripts(&env, &opts);
+
+        assert!(
+            report
+                .transcripts
+                .iter()
+                .all(|t| t.source != TranscriptSource::Claude)
+        );
+        assert!(report.skipped_sources.iter().any(|skip| {
+            skip.source == TranscriptSource::Claude && skip.reason.contains("project directory")
+        }));
+    }
+
+    #[test]
+    fn scan_codex_and_omp_filter_sessions_by_recorded_cwd() {
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let work_a = temp.path().join("work-a");
+        let work_b = temp.path().join("work-b");
+        fs::create_dir_all(&work_a).unwrap();
+        fs::create_dir_all(&work_b).unwrap();
+
+        let codex_dir = home.join(".codex/sessions");
+        fs::create_dir_all(&codex_dir).unwrap();
+        fs::write(
+            codex_dir.join("match.jsonl"),
+            format!(
+                "{}\n{}\n",
+                json!({"type": "session_meta", "payload": {"cwd": work_a.display().to_string()}}),
+                r#"{"content":"Matching codex session"}"#,
+            ),
+        )
+        .unwrap();
+        fs::write(
+            codex_dir.join("other.jsonl"),
+            format!(
+                "{}\n{}\n",
+                json!({"type": "session_meta", "payload": {"cwd": work_b.display().to_string()}}),
+                r#"{"content":"Other project codex session"}"#,
+            ),
+        )
+        .unwrap();
+        fs::write(
+            codex_dir.join("no-cwd.jsonl"),
+            r#"{"content":"Codex session without cwd"}"#,
+        )
+        .unwrap();
+
+        let omp_dir = home.join(".omp/agent/sessions");
+        fs::create_dir_all(&omp_dir).unwrap();
+        fs::write(
+            omp_dir.join("match.jsonl"),
+            format!(
+                "{}\n{}\n",
+                json!({"type": "session", "workspace": work_a.display().to_string()}),
+                r#"{"content":"Matching omp session"}"#,
+            ),
+        )
+        .unwrap();
+        fs::write(
+            omp_dir.join("other.jsonl"),
+            format!(
+                "{}\n{}\n",
+                json!({"type": "session", "workspace": work_b.display().to_string()}),
+                r#"{"content":"Other project omp session"}"#,
+            ),
+        )
+        .unwrap();
+
+        let env = TranscriptEnv {
+            home: Some(home),
+            xdg_data_home: None,
+            ox_session_db: None,
+        };
+        let opts = TranscriptScanOptions {
+            cwd: Some(work_a),
+            ..TranscriptScanOptions::default()
+        };
+
+        let report = scan_transcripts(&env, &opts);
+
+        assert_eq!(report.transcripts.len(), 2);
+        assert!(
+            report
+                .transcripts
+                .iter()
+                .any(|t| t.source == TranscriptSource::Codex && t.session_id == "match")
+        );
+        assert!(
+            report
+                .transcripts
+                .iter()
+                .any(|t| t.source == TranscriptSource::Omp && t.session_id == "match")
+        );
+    }
+
+    #[test]
+    fn scan_jsonl_skips_oversized_lines_without_dropping_subsequent_messages() {
+        let temp = TempDir::new().unwrap();
+        let home = temp.path().join("home");
+        let codex_dir = home.join(".codex/sessions");
+        fs::create_dir_all(&codex_dir).unwrap();
+
+        let huge_payload = "x".repeat(MAX_JSONL_LINE_BYTES + 1_024);
+        let content = format!(
+            "{{\"content\":\"{huge_payload}\"}}\n{{\"content\":\"Normal follow-up line\"}}\n"
+        );
+        fs::write(codex_dir.join("huge.jsonl"), content).unwrap();
+
+        let env = TranscriptEnv {
+            home: Some(home),
+            xdg_data_home: None,
+            ox_session_db: None,
+        };
+
+        let report = scan_transcripts(&env, &TranscriptScanOptions::default());
+
+        assert_eq!(report.transcripts.len(), 1);
+        assert_eq!(report.transcripts[0].message_count, 1);
+        assert_eq!(report.transcripts[0].excerpt, "Normal follow-up line");
+    }
+
+    #[test]
     fn scan_transcripts_skips_missing_and_incompatible_ox_schemas_gracefully() {
         let temp = TempDir::new().unwrap();
         let bad_db = temp.path().join("other.sqlite");
@@ -770,7 +1234,7 @@ mod tests {
         let env = TranscriptEnv {
             home: Some(temp.path().join("empty-home")),
             xdg_data_home: None,
-            ox_state_db: Some(bad_db),
+            ox_session_db: Some(bad_db),
         };
 
         let report = scan_transcripts(&env, &TranscriptScanOptions::default());
@@ -798,7 +1262,7 @@ mod tests {
         let env = TranscriptEnv {
             home: Some(home),
             xdg_data_home: None,
-            ox_state_db: None,
+            ox_session_db: None,
         };
 
         let limited = scan_transcripts(
@@ -850,7 +1314,7 @@ mod tests {
         let env = TranscriptEnv {
             home: Some(home),
             xdg_data_home: None,
-            ox_state_db: None,
+            ox_session_db: None,
         };
 
         let report = scan_transcripts(&env, &TranscriptScanOptions::default());

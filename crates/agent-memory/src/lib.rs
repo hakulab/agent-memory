@@ -28,7 +28,7 @@ pub use config::{
 };
 pub use dream::{
     BackupReport, DreamPreflightOptions, DreamPreflightReport, MemoryMdHealth, StoreHealthSnapshot,
-    create_backup, render_consolidation_prompt, run_preflight,
+    complete_dream, create_backup, render_consolidation_prompt, run_preflight,
 };
 pub use error::{Error, Result};
 pub use gc::{GcAction, GcEntry, GcOptions, GcReport, run_gc};
@@ -57,8 +57,8 @@ pub use transcripts::{
     TranscriptSummary, scan_transcripts,
 };
 pub use verify::{
-    DriftReason, VerifyEntry, VerifyOptions, VerifyOutcome, VerifyReport, verify_memory,
-    verify_store,
+    DriftReason, VerifyEntry, VerifyOptions, VerifyOutcome, VerifyReport, format_drift_reason,
+    verify_memory, verify_store,
 };
 
 #[cfg(test)]

@@ -361,4 +361,18 @@ mod tests {
         assert_eq!(valid, SampleParams { flag: true });
         assert_eq!(invalid.unwrap_err().code, INVALID_PARAMS);
     }
+
+    #[test]
+    fn parse_required_params_rejects_missing_or_invalid_and_accepts_valid() {
+        let missing = parse_required_params::<SampleParams>("demo", None);
+        let invalid = parse_required_params::<SampleParams>("demo", Some(json!({ "flag": 123 })));
+        let valid: SampleParams =
+            parse_required_params("demo", Some(json!({ "flag": true }))).unwrap();
+
+        let missing_err = missing.unwrap_err();
+        assert_eq!(missing_err.code, INVALID_PARAMS);
+        assert!(missing_err.message.contains("missing params for `demo`"));
+        assert_eq!(invalid.unwrap_err().code, INVALID_PARAMS);
+        assert_eq!(valid, SampleParams { flag: true });
+    }
 }

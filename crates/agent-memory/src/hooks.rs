@@ -216,12 +216,10 @@ pub fn format_hook_output(outcome: &HookOutcome) -> Result<String> {
     };
 
     match outcome.harness {
-        HookHarness::Claude => Ok(serde_json::to_string(&json!({
+        HookHarness::Claude | HookHarness::Ox => Ok(serde_json::to_string(&json!({
             "systemMessage": message,
         }))?),
-        HookHarness::Codex | HookHarness::Omp | HookHarness::Ox | HookHarness::Generic => {
-            Ok(message.clone())
-        }
+        HookHarness::Codex | HookHarness::Omp | HookHarness::Generic => Ok(message.clone()),
     }
 }
 
@@ -432,6 +430,32 @@ mod tests {
         assert_eq!(start.expired_count, 1);
         let plain_out = format_hook_output(&start).unwrap();
         assert!(plain_out.contains("1 stale, 1 expired"));
+    }
+
+    #[test]
+    fn format_hook_output_emits_system_message_json_for_ox() {
+        let (_temp, store) = test_store();
+        let mut config = Config::default();
+        config.dream.min_sessions = 1;
+        config.dream.min_interval_hours = 0;
+
+        let outcome = handle_hook(
+            &store,
+            &config,
+            HookHarness::Ox,
+            HookEvent::SessionEnd,
+            Timestamp::now(),
+        )
+        .unwrap();
+        let output = format_hook_output(&outcome).unwrap();
+
+        let parsed: Value = serde_json::from_str(&output).unwrap();
+        assert!(
+            parsed["systemMessage"]
+                .as_str()
+                .unwrap()
+                .contains("agent-memory dream --preflight")
+        );
     }
 
     #[test]

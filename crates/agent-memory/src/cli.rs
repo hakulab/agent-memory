@@ -359,10 +359,19 @@ pub struct GcArgs {
 
 /// Arguments for `agent-memory dream`.
 #[derive(Debug, Args)]
+#[command(group(
+    ArgGroup::new("mode")
+        .required(true)
+        .multiple(false)
+))]
 pub struct DreamArgs {
     /// Run the deterministic zero-token preflight and output the consolidation prompt.
-    #[arg(long, required = true)]
+    #[arg(long, group = "mode")]
     pub preflight: bool,
+
+    /// Record a completed consolidation run and advance dream state.
+    #[arg(long, group = "mode", conflicts_with_all = ["dry_run", "scope"])]
+    pub complete: bool,
 
     /// Skip locking, backups, and on-disk mutations.
     #[arg(long)]

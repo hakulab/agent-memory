@@ -13,15 +13,16 @@ use crate::cli::{
     ReadArgs, SearchArgs, ServeArgs, SupersedeArgs, VerifyArgs, WriteArgs,
 };
 use crate::config::load_config;
-use crate::dream::{DreamPreflightOptions, run_preflight};
+use crate::dream::{
+    DreamPreflightOptions, complete_dream, inspect_memory_md as inspect_memory_md_health,
+    run_preflight,
+};
 use crate::error::{Error, Result};
-use crate::fs_util::{list_markdown_files, resolve_repo_root};
+use crate::fs_util::resolve_repo_root;
 use crate::gc::{GcOptions, run_gc};
 use crate::hooks::{HookEvent, handle_hook, parse_event_from_stdin};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
-use crate::markdown::{
-    MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, parse_memory, slugify, validate_slug,
-};
+use crate::markdown::{parse_memory, slugify, validate_slug};
 use crate::mcp;
 use crate::migrate::{MigrateClaudeOptions, migrate_claude as run_migrate_claude};
 use crate::model::{
@@ -111,13 +112,11 @@ pub(crate) fn resolve(ctx: &CliContext) -> Result<()> {
 
 pub(crate) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
     let now = Timestamp::now();
+    let store = Store::from_paths(ctx.paths.clone());
     let memories = if let Some(scope) = args.scope {
-        scan_memories_readonly(&ctx.paths, scope.into())?
+        store.list(scope.into())?
     } else {
-        let mut all = scan_memories_readonly(&ctx.paths, MemoryScope::Project)?;
-        all.extend(scan_memories_readonly(&ctx.paths, MemoryScope::User)?);
-        all.sort_by(Memory::cmp_by_recency);
-        all
+        store.list_all()?
     };
 
     let target_kind = args.kind.map(MemoryKind::from);
@@ -370,15 +369,21 @@ pub(crate) fn gc(ctx: &CliContext, args: &GcArgs) -> Result<()> {
 }
 
 pub(crate) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
+    if args.complete {
+        let store = Store::open(ctx.paths.clone())?;
+        let state = complete_dream(&store, Timestamp::now())?;
+        return output::print_dream_complete(&state, ctx.json);
+    }
+
     if !args.preflight {
         return Err(Error::InvalidArgument(
-            "only --preflight mode is supported".to_owned(),
+            "either --preflight or --complete must be specified".to_owned(),
         ));
     }
 
     let config = load_config(&ctx.cwd, &ctx.paths, &ctx.env)?;
     let store = open_store(&ctx.paths, args.dry_run)?;
-    let transcript_env = TranscriptEnv::from_process();
+    let transcript_env = TranscriptEnv::from_path_env_with_process_ox(&ctx.env);
     let report = run_preflight(
         &store,
         &config,
@@ -461,17 +466,6 @@ pub(crate) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {
     Ok(())
 }
 
-fn scan_memories_readonly(paths: &StorePaths, scope: MemoryScope) -> Result<Vec<Memory>> {
-    let mut memories = Vec::new();
-    for entry in list_markdown_files(&paths.memories_dir(scope))? {
-        let raw = fs::read_to_string(&entry.path)?;
-        memories.push(parse_memory(&entry.slug, &raw)?);
-    }
-
-    memories.sort_by(Memory::cmp_by_recency);
-    Ok(memories)
-}
-
 fn load_body(inline: Option<String>, file: Option<&Path>) -> Result<Option<String>> {
     if let Some(text) = inline {
         return Ok(Some(text));
@@ -501,7 +495,7 @@ fn inspect_scope_readonly(
     scope: MemoryScope,
     now: Timestamp,
 ) -> Result<ScopeStatus> {
-    let memories = scan_memories_readonly(paths, scope)?;
+    let memories = Store::from_paths(paths.clone()).list(scope)?;
     let mut by_kind = KindCounts::default();
     let mut by_status = StatusCounts::default();
     let mut expired_unmarked = 0;
@@ -526,7 +520,16 @@ fn inspect_scope_readonly(
         }
     }
 
-    let memory_md = inspect_memory_md(&paths.memory_md(scope))?;
+    let md_path = paths.memory_md(scope);
+    let md_health = inspect_memory_md_health(&md_path)?;
+    let memory_md = MemoryMdStatus {
+        path: md_path,
+        exists: md_health.exists,
+        lines: md_health.lines,
+        max_lines: md_health.max_lines,
+        bytes: md_health.bytes,
+        max_bytes: md_health.max_bytes,
+    };
     Ok(ScopeStatus {
         total: memories.len(),
         by_kind,
@@ -534,28 +537,6 @@ fn inspect_scope_readonly(
         expired_unmarked,
         memory_md,
     })
-}
-
-fn inspect_memory_md(path: &Path) -> Result<MemoryMdStatus> {
-    match fs::read_to_string(path) {
-        Ok(content) => Ok(MemoryMdStatus {
-            path: path.to_path_buf(),
-            exists: true,
-            lines: content.lines().count(),
-            max_lines: MAX_MEMORY_MD_LINES,
-            bytes: content.len(),
-            max_bytes: MAX_MEMORY_MD_BYTES,
-        }),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(MemoryMdStatus {
-            path: path.to_path_buf(),
-            exists: false,
-            lines: 0,
-            max_lines: MAX_MEMORY_MD_LINES,
-            bytes: 0,
-            max_bytes: MAX_MEMORY_MD_BYTES,
-        }),
-        Err(err) => Err(err.into()),
-    }
 }
 
 fn inspect_cache_db(path: &Path) -> Result<CacheDbStatus> {
