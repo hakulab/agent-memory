@@ -12,7 +12,8 @@ use crate::index::SearchHit;
 use crate::migrate::{MigrateAction, MigrateReport};
 use crate::model::Memory;
 use crate::paths::StorePaths;
-use crate::verify::{DriftReason, VerifyOutcome, VerifyReport};
+use crate::state::DreamState;
+use crate::verify::{VerifyOutcome, VerifyReport, format_drift_reason};
 
 pub(crate) fn print_resolve(paths: &StorePaths, json: bool) -> Result<()> {
     if json {
@@ -231,6 +232,22 @@ pub(crate) fn print_dream_preflight(report: &DreamPreflightReport, json: bool) -
     Ok(())
 }
 
+pub(crate) fn print_dream_complete(state: &DreamState, json: bool) -> Result<()> {
+    if json {
+        return print_json(state);
+    }
+
+    let consolidated_count = state.consolidated_count;
+    let sessions_since_last = state.sessions_since_last;
+    let last = state
+        .last_consolidated_at
+        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+    println!(
+        "dream-complete: consolidated_count={consolidated_count} sessions_since_last={sessions_since_last} last_consolidated_at={last}"
+    );
+    Ok(())
+}
+
 pub(crate) fn print_hook(outcome: &HookOutcome, json: bool) -> Result<()> {
     if json {
         return print_json(outcome);
@@ -299,26 +316,6 @@ fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     let rendered = serde_json::to_string_pretty(value)?;
     println!("{rendered}");
     Ok(())
-}
-
-fn format_drift_reason(reason: &DriftReason) -> String {
-    match reason {
-        DriftReason::InvalidPath { path, detail } => format!("invalid path `{path}`: {detail}"),
-        DriftReason::MissingPath { path } => format!("missing path `{path}`"),
-        DriftReason::InvalidCommit { commit, detail } => {
-            format!("invalid commit `{commit}`: {detail}")
-        }
-        DriftReason::CommitDrift {
-            commit,
-            commits_behind,
-            paths,
-            ..
-        } => format!(
-            "commit `{commit}` is {commits_behind} commit(s) behind HEAD on {}",
-            paths.join(", ")
-        ),
-        DriftReason::MissingSymbol { symbol } => format!("missing symbol `{symbol}`"),
-    }
 }
 
 fn print_scope_status(label: &str, scope: &ScopeStatus) {

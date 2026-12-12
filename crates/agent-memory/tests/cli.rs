@@ -50,7 +50,7 @@ impl TestEnv {
             .env("XDG_CONFIG_HOME", self.temp.path().join("config"))
             .env("AGENT_MEMORY_DIR", self.project_store())
             .env("AGENT_MEMORY_CACHE_DIR", self.cache_dir())
-            .env_remove("OX_STATE_DB");
+            .env_remove("OX_SESSION_DB");
 
         if stdin_data.is_some() {
             command.stdin(Stdio::piped());
@@ -473,7 +473,11 @@ fn dream_preflight_runs_backup_verify_transcripts_and_renders_graduation_targets
     fs::create_dir_all(&codex_dir).unwrap();
     fs::write(
         codex_dir.join("session-1.jsonl"),
-        r#"{"content":"Investigated dream preflight backup flow"}"#,
+        format!(
+            "{}\n{}\n",
+            serde_json::json!({ "type": "session_meta", "payload": { "cwd": repo.display().to_string() } }),
+            r#"{"content":"Investigated dream preflight backup flow"}"#,
+        ),
     )
     .unwrap();
 
@@ -518,6 +522,11 @@ fn dream_preflight_runs_backup_verify_transcripts_and_renders_graduation_targets
     let stdout = String::from_utf8_lossy(&human.stdout);
     assert!(stdout.contains("dream-preflight:"));
     assert!(stdout.contains("# Memory Consolidation (Dream)"));
+
+    let completed = parse_json(&env.cmd(&["--json", "dream", "--complete"]));
+    assert_eq!(completed["consolidated_count"], 1);
+    assert_eq!(completed["sessions_since_last"], 0);
+    assert!(completed["last_consolidated_at"].is_string());
 }
 
 #[test]

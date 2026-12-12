@@ -11,31 +11,34 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::config::{DEFAULT_MIN_INTERVAL_HOURS, DEFAULT_MIN_SESSIONS};
+use crate::config::{DreamConfig, load_config};
+use crate::dream::{DreamPreflightOptions, run_preflight};
 use crate::error::{Error, Result};
 use crate::fs_util::resolve_repo_root;
+use crate::hooks::{GateStatus, evaluate_gates};
 use crate::index::{MemoryIndex, SearchHit, SearchQuery};
 use crate::jsonrpc::{
-    JSONRPC_VERSION, METHOD_NOT_FOUND, Request, Response, RpcError, encode_ok,
-    parse_optional_params, parse_request, parse_required_params, read_line, write_message,
+    JSONRPC_VERSION, Request, Response, RpcError, encode_ok, parse_optional_params, parse_request,
+    parse_required_params, read_line, write_message,
 };
-use crate::markdown::{MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, render_memory_md};
+use crate::markdown::render_memory_md;
 use crate::model::{Memory, MemoryScope, MemoryStatus};
 use crate::paths::{PathEnv, StorePaths};
-use crate::state::{ConsolidateLock, DreamState};
+use crate::state::DreamState;
 use crate::store::Store;
 use crate::tools::{self, ToolContext, ToolSpec};
-use crate::verify::{VerifyOptions, VerifyOutcome, VerifyReport, verify_store};
+use crate::transcripts::TranscriptEnv;
+use crate::verify::{
+    VerifyOptions, VerifyOutcome, VerifyReport, format_drift_reason, verify_store,
+};
 
 const PROTOCOL_VERSION: u32 = 1;
-const HOST_METHOD_COMPLETE: &str = "host/complete";
 const HOST_METHOD_EMIT_HINT: &str = "host/emit_hint";
 
 #[derive(Debug, Default, Deserialize)]
 struct InitializeParams {
     protocol_version: Option<u32>,
     config: Option<PluginConfigInput>,
-    state_db_path: Option<PathBuf>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -47,53 +50,26 @@ struct PluginConfigInput {
     dream_max_tokens: Option<u32>,
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-enum DreamModelTarget {
-    #[default]
-    Default,
-    Profile(String),
-    Model(String),
+#[derive(Debug, Default, Clone)]
+struct PluginConfigOverrides {
+    auto_dream_sessions: Option<u64>,
+    auto_dream_hours: Option<u64>,
 }
 
-#[derive(Debug, Clone)]
-struct PluginRuntimeConfig {
-    auto_dream_sessions: u64,
-    auto_dream_hours: u64,
-    dream_target: DreamModelTarget,
-    dream_max_tokens: Option<u32>,
-}
-
-impl Default for PluginRuntimeConfig {
-    fn default() -> Self {
-        Self {
-            auto_dream_sessions: DEFAULT_MIN_SESSIONS,
-            auto_dream_hours: DEFAULT_MIN_INTERVAL_HOURS,
-            dream_target: DreamModelTarget::Default,
-            dream_max_tokens: None,
-        }
-    }
-}
-
-impl TryFrom<PluginConfigInput> for PluginRuntimeConfig {
+impl TryFrom<PluginConfigInput> for PluginConfigOverrides {
     type Error = RpcError;
 
     fn try_from(input: PluginConfigInput) -> std::result::Result<Self, Self::Error> {
-        let dream_target = match (input.dream_profile, input.dream_model) {
-            (Some(_), Some(_)) => {
-                return Err(RpcError::invalid_params(
-                    "`dream_profile` and `dream_model` cannot both be set",
-                ));
-            }
-            (Some(profile), None) => DreamModelTarget::Profile(profile),
-            (None, Some(model)) => DreamModelTarget::Model(model),
-            (None, None) => DreamModelTarget::Default,
-        };
+        if input.dream_profile.is_some() && input.dream_model.is_some() {
+            return Err(RpcError::invalid_params(
+                "`dream_profile` and `dream_model` cannot both be set",
+            ));
+        }
+        _ = input.dream_max_tokens;
 
         Ok(Self {
-            auto_dream_sessions: input.auto_dream_sessions.unwrap_or(DEFAULT_MIN_SESSIONS),
-            auto_dream_hours: input.auto_dream_hours.unwrap_or(DEFAULT_MIN_INTERVAL_HOURS),
-            dream_target,
-            dream_max_tokens: input.dream_max_tokens,
+            auto_dream_sessions: input.auto_dream_sessions,
+            auto_dream_hours: input.auto_dream_hours,
         })
     }
 }
@@ -102,30 +78,10 @@ impl TryFrom<PluginConfigInput> for PluginRuntimeConfig {
 struct PluginManifest {
     name: &'static str,
     version: &'static str,
-    tools: Vec<ToolDefinition>,
+    tools: Vec<ToolSpec>,
     commands: Vec<PluginCommand>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     hooks: Vec<PluginHookSubscription>,
-}
-
-#[derive(Debug, Serialize)]
-struct ToolDefinition {
-    name: &'static str,
-    description: &'static str,
-    input_schema: Value,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    display_arg: Option<&'static str>,
-}
-
-impl From<ToolSpec> for ToolDefinition {
-    fn from(spec: ToolSpec) -> Self {
-        Self {
-            name: spec.name,
-            description: spec.description,
-            input_schema: spec.input_schema,
-            display_arg: spec.display_arg,
-        }
-    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -194,6 +150,7 @@ struct CommandInvokeParams {
 #[serde(rename_all = "snake_case")]
 enum PluginCommandOutputMode {
     Markdown,
+    Prompt,
     System,
 }
 
@@ -250,24 +207,6 @@ struct PluginHint {
     priority: i32,
 }
 
-#[derive(Debug, Serialize)]
-struct HostCompleteParams {
-    prompt: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    system: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    profile: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_tokens: Option<u32>,
-}
-
-#[derive(Debug, Deserialize)]
-struct HostCompleteResult {
-    content: String,
-}
-
 #[derive(Debug, Default, Clone, Copy)]
 struct MemoryCounts {
     active: usize,
@@ -313,7 +252,7 @@ struct PluginServer<'a, R, W> {
     writer: W,
     default_cwd: &'a Path,
     env: &'a PathEnv,
-    config: PluginRuntimeConfig,
+    config: PluginConfigOverrides,
     next_host_id: u64,
     pending_requests: VecDeque<Request>,
     should_exit: bool,
@@ -331,7 +270,7 @@ pub fn serve<R: BufRead, W: Write>(
         writer,
         default_cwd,
         env,
-        config: PluginRuntimeConfig::default(),
+        config: PluginConfigOverrides::default(),
         next_host_id: 1,
         pending_requests: VecDeque::new(),
         should_exit: false,
@@ -378,7 +317,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
             }
             "prompt/sections" => self.handle_prompt_sections(id, request.params),
             "tool/call" => self.handle_tool_call(id, request.params),
-            "command/invoke" => self.handle_command_invoke(id, request.params)?,
+            "command/invoke" => self.handle_command_invoke(id, request.params),
             "hook/invoke" => self.handle_hook_invoke(id, request.params)?,
             other => Response::err(id, RpcError::method_not_found(other)),
         };
@@ -404,20 +343,16 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         }
 
         if let Some(config) = parsed.config {
-            match PluginRuntimeConfig::try_from(config) {
-                Ok(runtime_config) => self.config = runtime_config,
+            match PluginConfigOverrides::try_from(config) {
+                Ok(overrides) => self.config = overrides,
                 Err(err) => return Response::err(id, err),
             }
         }
-        _ = parsed.state_db_path;
 
         let manifest = PluginManifest {
             name: env!("CARGO_PKG_NAME"),
             version: env!("CARGO_PKG_VERSION"),
-            tools: tools::tool_specs()
-                .into_iter()
-                .map(ToolDefinition::from)
-                .collect(),
+            tools: tools::tool_specs(),
             commands: plugin_commands(),
             hooks: vec![
                 PluginHookSubscription {
@@ -480,10 +415,10 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         }
     }
 
-    fn handle_command_invoke(&mut self, id: Value, params: Option<Value>) -> io::Result<Response> {
+    fn handle_command_invoke(&self, id: Value, params: Option<Value>) -> Response {
         let call: CommandInvokeParams = match parse_required_params("command/invoke", params) {
             Ok(call) => call,
-            Err(err) => return Ok(Response::err(id, err)),
+            Err(err) => return Response::err(id, err),
         };
 
         let cwd_override = call.context.and_then(|ctx| ctx.cwd);
@@ -496,26 +431,21 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         let output = match call.name.as_str() {
             "memory" => match self.handle_memory_command(&cwd, &raw_args) {
                 Ok(out) => out,
-                Err(err) => {
-                    return Ok(Response::err(id, RpcError::internal_error(err.to_string())));
-                }
+                Err(err) => return Response::err(id, RpcError::internal_error(err.to_string())),
             },
             "dream" => match self.handle_dream_command(&cwd, &raw_args) {
                 Ok(out) => out,
-                Err(ServerError::App(err)) => {
-                    return Ok(Response::err(id, RpcError::internal_error(err.to_string())));
-                }
-                Err(ServerError::Io(err)) => return Err(err),
+                Err(err) => return Response::err(id, RpcError::internal_error(err.to_string())),
             },
             other => {
-                return Ok(Response::err(
+                return Response::err(
                     id,
                     RpcError::invalid_params(format!("unknown command: {other}")),
-                ));
+                );
             }
         };
 
-        Ok(encode_ok(id, &output))
+        encode_ok(id, &output)
     }
 
     fn handle_memory_command(&self, cwd: &Path, raw_args: &str) -> Result<PluginCommandOutput> {
@@ -600,19 +530,18 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         }
     }
 
-    fn handle_dream_command(
-        &mut self,
-        cwd: &Path,
-        raw_args: &str,
-    ) -> std::result::Result<PluginCommandOutput, ServerError> {
+    fn handle_dream_command(&self, cwd: &Path, raw_args: &str) -> Result<PluginCommandOutput> {
         let (action, _rest) = split_first_word(raw_args);
         let paths = StorePaths::resolve(cwd, self.env)?;
         let store = Store::from_paths(paths);
         let now = Timestamp::now();
 
         match action {
-            "" | "status" => Ok(build_dream_status(&store, &self.config, now)?),
-            "run" => self.run_dream(&store, now),
+            "" | "status" => {
+                let dream_cfg = resolve_dream_config(cwd, store.paths(), self.env, &self.config)?;
+                build_dream_status(&store, &dream_cfg, now)
+            }
+            "run" => self.run_dream(cwd, &store, now),
             other => Ok(PluginCommandOutput {
                 content: format!("Unknown `/dream` action `{other}`. Supported: `status`, `run`."),
                 description: Some("Unknown dream action".to_owned()),
@@ -621,13 +550,21 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         }
     }
 
-    fn run_dream(
-        &mut self,
-        store: &Store,
-        now: Timestamp,
-    ) -> std::result::Result<PluginCommandOutput, ServerError> {
-        let _lock = match store.try_lock_consolidate() {
-            Ok(lock) => lock,
+    fn run_dream(&self, cwd: &Path, store: &Store, now: Timestamp) -> Result<PluginCommandOutput> {
+        let config = load_config(cwd, store.paths(), self.env)?;
+        let transcript_env = TranscriptEnv::from_path_env_with_process_ox(self.env);
+        let report = match run_preflight(
+            store,
+            &config,
+            &transcript_env,
+            &DreamPreflightOptions {
+                cwd: cwd.to_path_buf(),
+                scope: None,
+                dry_run: false,
+                now,
+            },
+        ) {
+            Ok(report) => report,
             Err(Error::LockContended(_)) => {
                 return Ok(PluginCommandOutput {
                     content: "Memory consolidation is already running in another session."
@@ -636,52 +573,14 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
                     mode: PluginCommandOutputMode::System,
                 });
             }
-            Err(err) => return Err(err.into()),
+            Err(err) => return Err(err),
         };
 
-        let mut dream_state = store.load_dream_state()?;
-        let memories = store.list_all()?;
-        let prompt = build_consolidation_prompt(&memories, &dream_state, now);
-        let (profile, model) = match &self.config.dream_target {
-            DreamModelTarget::Default => (None, None),
-            DreamModelTarget::Profile(profile) => (Some(profile.clone()), None),
-            DreamModelTarget::Model(model) => (None, Some(model.clone())),
-        };
-        let request = HostCompleteParams {
-            prompt,
-            system: Some(
-                "You are a concise memory consolidation assistant. Produce a structured Markdown consolidation plan and summary."
-                    .to_owned(),
-            ),
-            profile,
-            model,
-            max_tokens: self.config.dream_max_tokens,
-        };
-
-        match self.call_host::<_, HostCompleteResult>(HOST_METHOD_COMPLETE, &request)? {
-            Ok(result) => {
-                dream_state.last_consolidated_at = Some(now);
-                dream_state.sessions_since_last = 0;
-                dream_state.consolidated_count += 1;
-                store.save_dream_state(&dream_state)?;
-                Ok(PluginCommandOutput {
-                    content: result.content,
-                    description: Some("Memory consolidation summary".to_owned()),
-                    mode: PluginCommandOutputMode::Markdown,
-                })
-            }
-            Err(err) if err.code == METHOD_NOT_FOUND => Ok(PluginCommandOutput {
-                content: "Host does not support `host/complete`, so `/dream run` cannot invoke a model completion here."
-                    .to_owned(),
-                description: Some("Host completion unsupported".to_owned()),
-                mode: PluginCommandOutputMode::System,
-            }),
-            Err(err) => Ok(PluginCommandOutput {
-                content: format!("Memory consolidation failed: {}", err.message),
-                description: Some("Consolidation error".to_owned()),
-                mode: PluginCommandOutputMode::System,
-            }),
-        }
+        Ok(PluginCommandOutput {
+            content: report.prompt,
+            description: Some("Memory consolidation instructions".to_owned()),
+            mode: PluginCommandOutputMode::Prompt,
+        })
     }
 
     fn handle_hook_invoke(&mut self, id: Value, params: Option<Value>) -> io::Result<Response> {
@@ -720,9 +619,11 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         let paths = StorePaths::resolve(cwd, self.env)?;
         let store = Store::from_paths(paths);
         let dream_state = store.load_dream_state()?;
+        let dream_cfg = resolve_dream_config(cwd, store.paths(), self.env, &self.config)?;
         let counts = count_all_memories(&store, now)?;
 
-        let due_reason = is_dream_due(&dream_state, &self.config, now);
+        let gates = evaluate_gates(&store, &dream_state, &dream_cfg, now);
+        let due_reason = format_due_reason(&gates);
         if due_reason.is_none() && counts.stale == 0 && counts.expired == 0 {
             return Ok(PluginHookResult::default());
         }
@@ -740,7 +641,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         let summary = notes.join(", ");
 
         self.emit_hint(&PluginHint {
-            id: "agent-memory:session-start".to_owned(),
+            id: "session-start".to_owned(),
             text: format!("Memory maintenance recommended ({summary}). Run /dream run."),
             priority: 10,
         })?;
@@ -766,13 +667,15 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         let paths = StorePaths::resolve(cwd, self.env)?;
         let store = Store::from_paths(paths);
         let mut dream_state = store.load_dream_state()?;
+        let dream_cfg = resolve_dream_config(cwd, store.paths(), self.env, &self.config)?;
 
-        dream_state.sessions_since_last += 1;
+        dream_state.sessions_since_last = dream_state.sessions_since_last.saturating_add(1);
         store.save_dream_state(&dream_state)?;
 
-        if let Some(reason) = is_dream_due(&dream_state, &self.config, now) {
+        let gates = evaluate_gates(&store, &dream_state, &dream_cfg, now);
+        if let Some(reason) = format_due_reason(&gates) {
             self.emit_hint(&PluginHint {
-                id: "agent-memory:dream-due".to_owned(),
+                id: "dream-due".to_owned(),
                 text: format!("Memory consolidation is due ({reason}). Run /dream run."),
                 priority: 10,
             })?;
@@ -1037,28 +940,53 @@ fn render_verify_report(report: &VerifyReport) -> String {
                 entry.scope,
                 entry.reasons.len()
             );
+            for reason in &entry.reasons {
+                let detail = format_drift_reason(reason);
+                _ = writeln!(out, "  - {detail}");
+            }
         }
     }
 
     out
 }
 
+fn resolve_dream_config(
+    cwd: &Path,
+    paths: &StorePaths,
+    env: &PathEnv,
+    overrides: &PluginConfigOverrides,
+) -> Result<DreamConfig> {
+    let mut dream = load_config(cwd, paths, env)?.dream;
+    if let Some(sessions) = overrides.auto_dream_sessions {
+        dream.min_sessions = sessions;
+    }
+    if let Some(hours) = overrides.auto_dream_hours {
+        dream.min_interval_hours = hours;
+    }
+    Ok(dream)
+}
+
 fn build_dream_status(
     store: &Store,
-    config: &PluginRuntimeConfig,
+    config: &DreamConfig,
     now: Timestamp,
 ) -> Result<PluginCommandOutput> {
     let counts = count_all_memories(store, now)?;
     let dream = store.load_dream_state()?;
-    let lock_status = check_lock_status(&store.paths().consolidate_lock_file())?;
-    let due_reason = is_dream_due(&dream, config, now);
+    let gates = evaluate_gates(store, &dream, config, now);
+    let lock_status = if gates.lock_free {
+        "unlocked"
+    } else {
+        "locked"
+    };
+    let due_reason = format_due_reason(&gates);
     let readiness = due_reason.as_deref().unwrap_or("not due");
     let active = counts.active;
     let stale = counts.stale;
     let expired = counts.expired;
     let superseded = counts.superseded;
     let sessions_since_last = dream.sessions_since_last;
-    let auto_dream_sessions = config.auto_dream_sessions;
+    let min_sessions = config.min_sessions;
     let consolidated_count = dream.consolidated_count;
     let last_consolidated = dream
         .last_consolidated_at
@@ -1070,7 +998,7 @@ fn build_dream_status(
         - **Readiness**: {readiness}
         - **Lock**: {lock_status}
         - **Memories**: {active} active, {stale} stale, {expired} expired, {superseded} superseded
-        - **Sessions since last**: {sessions_since_last} / {auto_dream_sessions}
+        - **Sessions since last**: {sessions_since_last} / {min_sessions}
         - **Last consolidated**: {last_consolidated} (total runs: {consolidated_count})
         "
     };
@@ -1082,91 +1010,21 @@ fn build_dream_status(
     })
 }
 
-fn check_lock_status(lock_path: &Path) -> Result<&'static str> {
-    if !lock_path.exists() {
-        return Ok("unlocked");
+fn format_due_reason(gates: &GateStatus) -> Option<String> {
+    if !gates.should_dream {
+        return None;
     }
-    match ConsolidateLock::try_acquire(lock_path) {
-        Ok(lock) => {
-            drop(lock);
-            Ok("unlocked")
-        }
-        Err(Error::LockContended(_)) => Ok("locked"),
-        Err(err) => Err(err),
+    let sessions = gates.sessions_since_last;
+    let min_sessions = gates.min_sessions;
+    let min_hours = gates.min_interval_hours;
+    match gates.hours_since_last {
+        Some(hours) => Some(format!(
+            "{sessions} sessions and {hours}h since last consolidation (thresholds: {min_sessions} sessions, {min_hours}h)"
+        )),
+        None => Some(format!(
+            "{sessions} sessions since last consolidation (threshold: {min_sessions})"
+        )),
     }
-}
-
-fn build_consolidation_prompt(memories: &[Memory], dream: &DreamState, now: Timestamp) -> String {
-    let mut counts = MemoryCounts::default();
-    let mut inventory = String::new();
-    for memory in memories {
-        let status = memory.effective_status(now);
-        counts.record(status);
-        _ = writeln!(
-            inventory,
-            "- `{}` ({}, `{}`, `{}`): {}",
-            memory.slug,
-            memory.frontmatter.scope,
-            memory.frontmatter.kind,
-            status,
-            memory.frontmatter.description
-        );
-    }
-    if inventory.is_empty() {
-        inventory.push_str("- (no memories recorded)\n");
-    }
-
-    let active = counts.active;
-    let stale = counts.stale;
-    let expired = counts.expired;
-    let superseded = counts.superseded;
-    let sessions_since_last = dream.sessions_since_last;
-    formatdoc! {"
-        Consolidate this memory store.
-
-        Goals:
-        1. Shrink and deduplicate overlapping memories by merging duplicates into single crisp entries.
-        2. Supersede outdated entries and prune stale or expired notes.
-        3. Keep `MEMORY.md` well under {MAX_MEMORY_MD_LINES} lines and {MAX_MEMORY_MD_BYTES} bytes.
-
-        Current counts: {active} active, {stale} stale, {expired} expired, {superseded} superseded (sessions since last dream: {sessions_since_last}).
-
-        Memory inventory:
-        {inventory}
-        Respond with a concise Markdown summary of recommended merges, supersessions, and prunes.
-        "
-    }
-}
-
-fn is_dream_due(
-    state: &DreamState,
-    config: &PluginRuntimeConfig,
-    now: Timestamp,
-) -> Option<String> {
-    if config.auto_dream_sessions > 0 && state.sessions_since_last >= config.auto_dream_sessions {
-        return Some(format!(
-            "{} sessions since last consolidation (threshold: {})",
-            state.sessions_since_last, config.auto_dream_sessions
-        ));
-    }
-
-    if config.auto_dream_hours > 0
-        && let Some(last) = state.last_consolidated_at
-    {
-        let elapsed_secs = now.as_second().saturating_sub(last.as_second());
-        let threshold_secs = i64::try_from(config.auto_dream_hours)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(3600);
-        if elapsed_secs >= threshold_secs {
-            let elapsed_hours = elapsed_secs / 3600;
-            return Some(format!(
-                "{elapsed_hours}h since last consolidation (threshold: {}h)",
-                config.auto_dream_hours
-            ));
-        }
-    }
-
-    None
 }
 
 fn format_memory_count(count: usize, label: &str) -> String {
@@ -1557,17 +1415,16 @@ mod tests {
                 .unwrap()
                 .contains("alpha-guide")
         );
-        assert!(
-            responses[3].result.as_ref().unwrap()["content"]
-                .as_str()
-                .unwrap()
-                .contains("drifted 1")
-        );
+        let verify_content = responses[3].result.as_ref().unwrap()["content"]
+            .as_str()
+            .unwrap();
+        assert!(verify_content.contains("drifted 1"));
+        assert!(verify_content.contains("  - missing path `does-not-exist.rs`"));
         assert_eq!(responses[4].result.as_ref().unwrap()["mode"], "system");
     }
 
     #[test]
-    fn dream_command_runs_via_host_complete_and_queues_interleaved_requests() {
+    fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
         let temp = TempDir::new().unwrap();
         let store = seed_memory(
             &temp,
@@ -1576,157 +1433,133 @@ mod tests {
             "Run hooks before commit",
         );
         store
-            .save_dream_state(&DreamState {
-                sessions_since_last: 6,
-                ..DreamState::default()
+            .create(NewMemory {
+                slug: Some("drifted-note".to_owned()),
+                name: "Drifted Note".to_owned(),
+                description: "Points at missing file".to_owned(),
+                kind: MemoryKind::Reference,
+                scope: MemoryScope::Project,
+                body: "Missing path.\n".to_owned(),
+                ttl: None,
+                tags: Vec::new(),
+                sources: Vec::new(),
+                verify_paths: vec!["absent.rs".to_owned()],
+                verify_symbols: Vec::new(),
+                verified_commit: None,
             })
             .unwrap();
+        let initial_state = DreamState {
+            sessions_since_last: 6,
+            ..DreamState::default()
+        };
+        store.save_dream_state(&initial_state).unwrap();
 
-        let mut host = MockHost::spawn(temp.path().to_path_buf(), test_env(&temp));
-        host.send_json(&json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocol_version": 1,
-                "config": {
-                    "auto_dream_sessions": 5,
-                    "dream_profile": "fast",
-                    "dream_max_tokens": 512
-                }
-            }
-        }));
-        assert_eq!(host.recv_json()["id"], 1);
+        let input = indoc! {r#"
+            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":5}}}
+            {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"dream","args":"status"}}
+            {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"dream","args":"run"}}
+            {"jsonrpc":"2.0","id":4,"method":"shutdown"}
+            "#
+        };
 
-        host.send_json(&json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "command/invoke",
-            "params": { "name": "dream", "args": "status" }
-        }));
-        let status_reply = host.recv_json();
-        assert_eq!(status_reply["result"]["mode"], "markdown");
+        let responses = run_oneway(&temp, input);
+
+        assert_eq!(responses.len(), 4);
+        assert_eq!(responses[1].result.as_ref().unwrap()["mode"], "markdown");
         assert!(
-            status_reply["result"]["content"]
+            responses[1].result.as_ref().unwrap()["content"]
                 .as_str()
                 .unwrap()
                 .contains("6 sessions since last consolidation")
         );
 
-        host.send_json(&json!({
-            "jsonrpc": "2.0",
-            "id": 3,
-            "method": "command/invoke",
-            "params": { "name": "dream", "args": "run" }
-        }));
-        let complete_req = host.recv_json();
-        assert_eq!(complete_req["method"], "host/complete");
-        assert_eq!(complete_req["id"], "agent-memory-1");
-        assert_eq!(complete_req["params"]["profile"], "fast");
-        assert_eq!(complete_req["params"]["max_tokens"], 512);
-        assert!(
-            complete_req["params"]["prompt"]
-                .as_str()
-                .unwrap()
-                .contains("build-flow")
-        );
-
-        host.send_json(&json!({
-            "jsonrpc": "2.0",
-            "method": "notifications/progress"
-        }));
-        host.send_json(&json!({
-            "jsonrpc": "2.0",
-            "id": 4,
-            "method": "prompt/sections",
-            "params": { "trusted": true }
-        }));
-        host.send_json(&json!({
-            "jsonrpc": "2.0",
-            "id": complete_req["id"],
-            "result": { "content": "## Consolidated\n\nMerged duplicates.\n" }
-        }));
-
-        let dream_reply = host.recv_json();
-        assert_eq!(dream_reply["id"], 3);
-        assert_eq!(dream_reply["result"]["mode"], "markdown");
-        assert!(
-            dream_reply["result"]["content"]
-                .as_str()
-                .unwrap()
-                .contains("Merged duplicates.")
-        );
-
-        let queued_prompt_reply = host.recv_json();
-        assert_eq!(queued_prompt_reply["id"], 4);
-        assert_eq!(
-            queued_prompt_reply["result"]["sections"][0]["name"],
-            "memory"
-        );
-
-        let updated_state = store.load_dream_state().unwrap();
-        assert_eq!(updated_state.sessions_since_last, 0);
-        assert_eq!(updated_state.consolidated_count, 1);
-        assert!(updated_state.last_consolidated_at.is_some());
-
-        host.send_json(&json!({ "jsonrpc": "2.0", "id": 5, "method": "shutdown" }));
-        assert_eq!(host.recv_json()["result"], json!({}));
-        host.finish();
+        let dream_result = responses[2].result.as_ref().unwrap();
+        assert_eq!(dream_result["mode"], "prompt");
+        let prompt = dream_result["content"].as_str().unwrap();
+        assert!(prompt.contains("# Memory Consolidation (Dream)"));
+        assert!(prompt.contains("`drifted-note` (project)"));
+        assert!(prompt.contains("missing path `absent.rs`"));
+        assert!(prompt.contains("agent-memory dream --complete"));
+        assert_eq!(store.load_dream_state().unwrap(), initial_state);
     }
 
     #[test]
-    fn dream_command_handles_lock_contention_and_unsupported_host_complete() {
+    fn dream_command_handles_lock_contention_and_config_backed_gating() {
         let temp = TempDir::new().unwrap();
+        fs::write(
+            temp.path().join(".agent-memory.toml"),
+            indoc! {"
+                [dream]
+                min_sessions = 2
+                min_interval_hours = 24
+                "
+            },
+        )
+        .unwrap();
         let store = seed_memory(
             &temp,
             MemoryScope::Project,
             "Build Flow",
             "Run hooks before commit",
         );
+        store
+            .save_dream_state(&DreamState {
+                sessions_since_last: 2,
+                ..DreamState::default()
+            })
+            .unwrap();
 
-        let mut host = MockHost::spawn(temp.path().to_path_buf(), test_env(&temp));
         let held_lock = store.try_lock_consolidate().unwrap();
-        host.send_json(&json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "command/invoke",
-            "params": { "name": "dream", "args": "run" }
-        }));
-        let contended_reply = host.recv_json();
-        assert_eq!(contended_reply["id"], 1);
-        assert_eq!(contended_reply["result"]["mode"], "system");
+        let locked_responses = run_oneway(
+            &temp,
+            indoc! {r#"
+                {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"dream","args":"status"}}
+                {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"dream","args":"run"}}
+                "#
+            },
+        );
+
+        let locked_status = locked_responses[0].result.as_ref().unwrap()["content"]
+            .as_str()
+            .unwrap();
+        assert!(locked_status.contains("**Readiness**: not due"));
+        assert!(locked_status.contains("**Lock**: locked"));
+        assert_eq!(
+            locked_responses[1].result.as_ref().unwrap()["mode"],
+            "system"
+        );
         assert!(
-            contended_reply["result"]["content"]
+            locked_responses[1].result.as_ref().unwrap()["content"]
                 .as_str()
                 .unwrap()
                 .contains("already running")
         );
         drop(held_lock);
 
-        host.send_json(&json!({
-            "jsonrpc": "2.0",
-            "id": 2,
-            "method": "command/invoke",
-            "params": { "name": "dream", "args": "run" }
-        }));
-        let unsupported_req = host.recv_json();
-        assert_eq!(unsupported_req["method"], "host/complete");
-        host.send_json(&json!({
-            "jsonrpc": "2.0",
-            "id": unsupported_req["id"],
-            "error": { "code": METHOD_NOT_FOUND, "message": "method not found" }
-        }));
-        let unsupported_reply = host.recv_json();
-        assert_eq!(unsupported_reply["id"], 2);
-        assert_eq!(unsupported_reply["result"]["mode"], "system");
+        let unlocked_responses = run_oneway(
+            &temp,
+            indoc! {r#"
+                {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"dream","args":"status"}}
+                {"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":5}}}
+                {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"dream","args":"status"}}
+                "#
+            },
+        );
+        let default_status = unlocked_responses[0].result.as_ref().unwrap()["content"]
+            .as_str()
+            .unwrap();
+        assert!(default_status.contains("2 sessions since last consolidation"));
+        assert!(default_status.contains("**Lock**: unlocked"));
 
-        host.send_json(&json!({ "jsonrpc": "2.0", "id": 3, "method": "shutdown" }));
-        assert_eq!(host.recv_json()["result"], json!({}));
-        host.finish();
+        let overridden_status = unlocked_responses[2].result.as_ref().unwrap()["content"]
+            .as_str()
+            .unwrap();
+        assert!(overridden_status.contains("**Readiness**: not due"));
+        assert!(overridden_status.contains("2 / 5"));
     }
 
     #[test]
-    fn hooks_emit_hints_return_camel_case_context_and_increment_dream_sessions() {
+    fn hooks_emit_bare_hint_ids_return_camel_case_context_and_increment_dream_sessions() {
         let temp = TempDir::new().unwrap();
         let store = seed_memory(
             &temp,
@@ -1758,10 +1591,11 @@ mod tests {
         }));
         let start_hint = host.recv_json();
         assert_eq!(start_hint["method"], "host/emit_hint");
+        assert_eq!(start_hint["params"]["id"], "session-start");
         host.send_json(&json!({
             "jsonrpc": "2.0",
             "id": start_hint["id"],
-            "error": { "code": METHOD_NOT_FOUND, "message": "unsupported" }
+            "error": { "code": jsonrpc::METHOD_NOT_FOUND, "message": "unsupported" }
         }));
 
         let start_reply = host.recv_json();
@@ -1779,6 +1613,7 @@ mod tests {
         }));
         let end_hint = host.recv_json();
         assert_eq!(end_hint["method"], "host/emit_hint");
+        assert_eq!(end_hint["params"]["id"], "dream-due");
         host.send_json(&json!({
             "jsonrpc": "2.0",
             "id": end_hint["id"],
@@ -1815,25 +1650,39 @@ mod tests {
     }
 
     #[test]
-    fn is_dream_due_evaluates_hours_threshold_and_disabled_thresholds() {
+    fn format_due_reason_requires_all_three_gates_to_pass() {
+        let temp = TempDir::new().unwrap();
+        let store = seed_memory(&temp, MemoryScope::Project, "Note", "Desc");
         let last: Timestamp = "2026-03-10T00:00:00Z".parse().unwrap();
         let before_due: Timestamp = "2026-03-10T23:59:59Z".parse().unwrap();
         let at_due: Timestamp = "2026-03-11T00:00:00Z".parse().unwrap();
-        let state = DreamState {
+        let cfg = DreamConfig {
+            min_interval_hours: 24,
+            min_sessions: 5,
+            ..DreamConfig::default()
+        };
+
+        let too_few_sessions = DreamState {
             last_consolidated_at: Some(last),
             sessions_since_last: 2,
             ..DreamState::default()
         };
-        let default_cfg = PluginRuntimeConfig::default();
-        let disabled_cfg = PluginRuntimeConfig {
-            auto_dream_sessions: 0,
-            auto_dream_hours: 0,
-            ..PluginRuntimeConfig::default()
-        };
+        assert!(
+            format_due_reason(&evaluate_gates(&store, &too_few_sessions, &cfg, at_due)).is_none()
+        );
 
-        assert!(is_dream_due(&state, &default_cfg, before_due).is_none());
-        let due_reason = is_dream_due(&state, &default_cfg, at_due).unwrap();
-        assert!(due_reason.contains("24h since last consolidation"));
-        assert!(is_dream_due(&state, &disabled_cfg, at_due).is_none());
+        let too_soon = DreamState {
+            last_consolidated_at: Some(last),
+            sessions_since_last: 5,
+            ..DreamState::default()
+        };
+        assert!(format_due_reason(&evaluate_gates(&store, &too_soon, &cfg, before_due)).is_none());
+
+        let ready = evaluate_gates(&store, &too_soon, &cfg, at_due);
+        let reason = format_due_reason(&ready).unwrap();
+        assert!(reason.contains("5 sessions and 24h since last consolidation"));
+
+        let _lock = store.try_lock_consolidate().unwrap();
+        assert!(format_due_reason(&evaluate_gates(&store, &too_soon, &cfg, at_due)).is_none());
     }
 }
