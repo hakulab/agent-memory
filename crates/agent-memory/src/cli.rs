@@ -220,7 +220,7 @@ pub struct WriteArgs {
     #[arg(long)]
     pub clear_ttl: bool,
 
-    /// Tag to attach to the memory (repeatable; replaces existing tags on update).
+    /// Tag to attach to the memory (repeatable, replaces existing tags on update).
     #[arg(long = "tag", value_name = "TAG")]
     pub tags: Vec<String>,
 

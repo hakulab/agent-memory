@@ -27,15 +27,16 @@ pub(crate) fn print_resolve(paths: &StorePaths, json: bool) -> Result<()> {
 }
 
 fn format_resolve(paths: &StorePaths) -> String {
+    let raw = &paths.project_key.raw;
+    let source = paths.project_key.source;
+    let project_dir = paths.project_dir.display();
+    let global_dir = paths.global_dir.display();
+    let cache_db = paths.cache_db.display();
     let mut out = String::new();
-    _ = writeln!(
-        out,
-        "project_key: {} ({})",
-        paths.project_key.raw, paths.project_key.source
-    );
-    _ = writeln!(out, "project_dir: {}", paths.project_dir.display());
-    _ = writeln!(out, "global_dir:  {}", paths.global_dir.display());
-    _ = writeln!(out, "cache_db:    {}", paths.cache_db.display());
+    _ = writeln!(out, "project_key: {raw} ({source})");
+    _ = writeln!(out, "project_dir: {project_dir}");
+    _ = writeln!(out, "global_dir:  {global_dir}");
+    _ = writeln!(out, "cache_db:    {cache_db}");
     out
 }
 
@@ -71,18 +72,26 @@ pub(crate) fn print_read(memory: &Memory, now: Timestamp, json: bool) -> Result<
 
 fn format_read(memory: &Memory, now: Timestamp) -> String {
     let fm = &memory.frontmatter;
+    let slug = &memory.slug;
+    let id = &fm.id;
+    let name = &fm.name;
+    let description = &fm.description;
+    let scope = fm.scope;
+    let kind = fm.kind;
     let eff = memory.effective_status(now);
+    let updated_at = fm.updated_at;
     let mut out = String::new();
-    _ = writeln!(out, "slug:        {}", memory.slug);
-    _ = writeln!(out, "id:          {}", fm.id);
-    _ = writeln!(out, "name:        {}", fm.name);
-    _ = writeln!(out, "description: {}", fm.description);
-    _ = writeln!(out, "scope:       {}", fm.scope);
-    _ = writeln!(out, "kind:        {}", fm.kind);
+    _ = writeln!(out, "slug:        {slug}");
+    _ = writeln!(out, "id:          {id}");
+    _ = writeln!(out, "name:        {name}");
+    _ = writeln!(out, "description: {description}");
+    _ = writeln!(out, "scope:       {scope}");
+    _ = writeln!(out, "kind:        {kind}");
     _ = writeln!(out, "status:      {eff}");
-    _ = writeln!(out, "updated_at:  {}", fm.updated_at);
+    _ = writeln!(out, "updated_at:  {updated_at}");
     if !fm.tags.is_empty() {
-        _ = writeln!(out, "tags:        {}", fm.tags.join(", "));
+        let tags = fm.tags.join(", ");
+        _ = writeln!(out, "tags:        {tags}");
     }
     if let Some(expires) = fm.expires {
         _ = writeln!(out, "expires:     {expires}");
@@ -286,25 +295,28 @@ pub(crate) fn print_status(status: &StatusOutput, json: bool) -> Result<()> {
 }
 
 fn format_status(status: &StatusOutput) -> String {
-    let mut out = String::new();
-    _ = writeln!(out, "project_key: {}", status.paths.project_key.raw);
-    write_scope_status(&mut out, "project", &status.project);
-    write_scope_status(&mut out, "user", &status.user);
-    _ = writeln!(
-        out,
-        "cache_db:    {} (exists={}, size={}B)",
-        status.cache_db.path.display(),
-        status.cache_db.exists,
-        status.cache_db.size_bytes
-    );
+    let project_key = &status.paths.project_key.raw;
+    let cache_path = status.cache_db.path.display();
+    let cache_exists = status.cache_db.exists;
+    let cache_size = status.cache_db.size_bytes;
+    let sessions_since_last = status.dream_state.sessions_since_last;
+    let consolidated_count = status.dream_state.consolidated_count;
     let last = status
         .dream_state
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+
+    let mut out = String::new();
+    _ = writeln!(out, "project_key: {project_key}");
+    write_scope_status(&mut out, "project", &status.project);
+    write_scope_status(&mut out, "user", &status.user);
     _ = writeln!(
         out,
-        "dream_state: sessions_since_last={} consolidated_count={} last_consolidated_at={last}",
-        status.dream_state.sessions_since_last, status.dream_state.consolidated_count
+        "cache_db:    {cache_path} (exists={cache_exists}, size={cache_size}B)"
+    );
+    _ = writeln!(
+        out,
+        "dream_state: sessions_since_last={sessions_since_last} consolidated_count={consolidated_count} last_consolidated_at={last}"
     );
     out
 }
