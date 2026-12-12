@@ -1,5 +1,7 @@
 //! Human-readable and JSON formatters for CLI output.
 
+use std::fmt::Write as _;
+
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -20,14 +22,21 @@ pub(crate) fn print_resolve(paths: &StorePaths, json: bool) -> Result<()> {
         return print_json(paths);
     }
 
-    println!(
-        "project_key: {} ({:?})",
+    print!("{}", format_resolve(paths));
+    Ok(())
+}
+
+fn format_resolve(paths: &StorePaths) -> String {
+    let mut out = String::new();
+    _ = writeln!(
+        out,
+        "project_key: {} ({})",
         paths.project_key.raw, paths.project_key.source
     );
-    println!("project_dir: {}", paths.project_dir.display());
-    println!("global_dir:  {}", paths.global_dir.display());
-    println!("cache_db:    {}", paths.cache_db.display());
-    Ok(())
+    _ = writeln!(out, "project_dir: {}", paths.project_dir.display());
+    _ = writeln!(out, "global_dir:  {}", paths.global_dir.display());
+    _ = writeln!(out, "cache_db:    {}", paths.cache_db.display());
+    out
 }
 
 pub(crate) fn print_list(memories: &[Memory], now: Timestamp, json: bool) -> Result<()> {
@@ -51,34 +60,41 @@ pub(crate) fn print_list(memories: &[Memory], now: Timestamp, json: bool) -> Res
     Ok(())
 }
 
-pub(crate) fn print_read(memory: &Memory, json: bool) -> Result<()> {
+pub(crate) fn print_read(memory: &Memory, now: Timestamp, json: bool) -> Result<()> {
     if json {
         return print_json(memory);
     }
 
+    print!("{}", format_read(memory, now));
+    Ok(())
+}
+
+fn format_read(memory: &Memory, now: Timestamp) -> String {
     let fm = &memory.frontmatter;
-    println!("slug:        {}", memory.slug);
-    println!("id:          {}", fm.id);
-    println!("name:        {}", fm.name);
-    println!("description: {}", fm.description);
-    println!("scope:       {}", fm.scope);
-    println!("kind:        {}", fm.kind);
-    println!("status:      {}", fm.status);
-    println!("updated_at:  {}", fm.updated_at);
+    let eff = memory.effective_status(now);
+    let mut out = String::new();
+    _ = writeln!(out, "slug:        {}", memory.slug);
+    _ = writeln!(out, "id:          {}", fm.id);
+    _ = writeln!(out, "name:        {}", fm.name);
+    _ = writeln!(out, "description: {}", fm.description);
+    _ = writeln!(out, "scope:       {}", fm.scope);
+    _ = writeln!(out, "kind:        {}", fm.kind);
+    _ = writeln!(out, "status:      {eff}");
+    _ = writeln!(out, "updated_at:  {}", fm.updated_at);
     if !fm.tags.is_empty() {
-        println!("tags:        {}", fm.tags.join(", "));
+        _ = writeln!(out, "tags:        {}", fm.tags.join(", "));
     }
     if let Some(expires) = fm.expires {
-        println!("expires:     {expires}");
+        _ = writeln!(out, "expires:     {expires}");
     }
     if !memory.body.is_empty() {
-        println!();
-        print!("{}", memory.body);
+        out.push('\n');
+        out.push_str(&memory.body);
         if !memory.body.ends_with('\n') {
-            println!();
+            out.push('\n');
         }
     }
-    Ok(())
+    out
 }
 
 pub(crate) fn print_write(memory: &Memory, json: bool) -> Result<()> {
@@ -265,20 +281,32 @@ pub(crate) fn print_status(status: &StatusOutput, json: bool) -> Result<()> {
         return print_json(status);
     }
 
-    println!("project_key: {}", status.paths.project_key.raw);
-    print_scope_status("project", &status.project);
-    print_scope_status("user", &status.user);
-    println!(
+    print!("{}", format_status(status));
+    Ok(())
+}
+
+fn format_status(status: &StatusOutput) -> String {
+    let mut out = String::new();
+    _ = writeln!(out, "project_key: {}", status.paths.project_key.raw);
+    write_scope_status(&mut out, "project", &status.project);
+    write_scope_status(&mut out, "user", &status.user);
+    _ = writeln!(
+        out,
         "cache_db:    {} (exists={}, size={}B)",
         status.cache_db.path.display(),
         status.cache_db.exists,
         status.cache_db.size_bytes
     );
-    println!(
-        "dream_state: sessions_since_last={} consolidated_count={}",
+    let last = status
+        .dream_state
+        .last_consolidated_at
+        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+    _ = writeln!(
+        out,
+        "dream_state: sessions_since_last={} consolidated_count={} last_consolidated_at={last}",
         status.dream_state.sessions_since_last, status.dream_state.consolidated_count
     );
-    Ok(())
+    out
 }
 
 pub(crate) fn print_migrate_claude(report: &MigrateReport, json: bool) -> Result<()> {
@@ -318,8 +346,9 @@ fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     Ok(())
 }
 
-fn print_scope_status(label: &str, scope: &ScopeStatus) {
-    println!(
+fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
+    _ = writeln!(
+        out,
         "{label}: total={} (active={} stale={} superseded={} expired={} unmarked_expired={})",
         scope.total,
         scope.by_status.active,
@@ -328,14 +357,16 @@ fn print_scope_status(label: &str, scope: &ScopeStatus) {
         scope.by_status.expired,
         scope.expired_unmarked
     );
-    println!(
+    _ = writeln!(
+        out,
         "  kinds: semantic={} episodic={} feedback={} reference={}",
         scope.by_kind.semantic,
         scope.by_kind.episodic,
         scope.by_kind.feedback,
         scope.by_kind.reference
     );
-    println!(
+    _ = writeln!(
+        out,
         "  MEMORY.md: exists={} lines={}/{} bytes={}/{}",
         scope.memory_md.exists,
         scope.memory_md.lines,
@@ -343,4 +374,140 @@ fn print_scope_status(label: &str, scope: &ScopeStatus) {
         scope.memory_md.bytes,
         scope.memory_md.max_bytes
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use jiff::SignedDuration;
+
+    use super::*;
+    use crate::cli::commands::{CacheDbStatus, KindCounts, MemoryMdStatus, StatusCounts};
+    use crate::model::{Frontmatter, MemoryKind, MemoryScope, MemoryStatus};
+    use crate::paths::{ProjectKey, ProjectKeySource};
+
+    fn sample_paths(source: ProjectKeySource) -> StorePaths {
+        StorePaths {
+            project_key: ProjectKey {
+                raw: "app-0123456789ab".to_owned(),
+                source,
+            },
+            global_dir: PathBuf::from("/tmp/data/global"),
+            project_dir: PathBuf::from("/tmp/data/projects/app-0123456789ab"),
+            cache_db: PathBuf::from("/tmp/cache/app-0123456789ab/index.sqlite"),
+        }
+    }
+
+    fn empty_scope_status() -> ScopeStatus {
+        ScopeStatus {
+            total: 0,
+            by_kind: KindCounts::default(),
+            by_status: StatusCounts::default(),
+            expired_unmarked: 0,
+            memory_md: MemoryMdStatus {
+                path: PathBuf::from("/tmp/MEMORY.md"),
+                exists: false,
+                lines: 0,
+                max_lines: 200,
+                bytes: 0,
+                max_bytes: 25_600,
+            },
+        }
+    }
+
+    #[test]
+    fn format_resolve_renders_snake_case_project_key_source() {
+        let paths = sample_paths(ProjectKeySource::GitOrigin);
+
+        let rendered = format_resolve(&paths);
+
+        assert!(rendered.contains("project_key: app-0123456789ab (git_origin)"));
+    }
+
+    #[test]
+    fn format_read_shows_effective_status_for_expired_memory() {
+        let created: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
+        let expires = created
+            .checked_add(SignedDuration::from_secs(3_600))
+            .unwrap();
+        let after_expiry = created
+            .checked_add(SignedDuration::from_secs(7_200))
+            .unwrap();
+        let memory = Memory {
+            slug: "short-note".to_owned(),
+            frontmatter: Frontmatter {
+                id: "mem_0123456789ab".to_owned(),
+                name: "Short Note".to_owned(),
+                description: "Expires after one hour".to_owned(),
+                kind: MemoryKind::Episodic,
+                scope: MemoryScope::Project,
+                status: MemoryStatus::Active,
+                created_at: created,
+                updated_at: created,
+                ttl: Some("1h".to_owned()),
+                expires: Some(expires),
+                invalidated_at: None,
+                supersedes: None,
+                superseded_by: None,
+                tags: Vec::new(),
+                sources: Vec::new(),
+                verify_paths: Vec::new(),
+                verify_symbols: Vec::new(),
+                verified_commit: None,
+                last_verified: None,
+                promotion: None,
+                proposal: None,
+            },
+            body: "Temporary note.\n".to_owned(),
+        };
+
+        let before = format_read(&memory, created);
+        let after = format_read(&memory, after_expiry);
+
+        assert!(before.contains("status:      active\n"));
+        assert!(after.contains("status:      expired\n"));
+    }
+
+    #[test]
+    fn format_status_includes_last_consolidated_at() {
+        let never_status = StatusOutput {
+            paths: sample_paths(ProjectKeySource::Directory),
+            project: empty_scope_status(),
+            user: empty_scope_status(),
+            cache_db: CacheDbStatus {
+                path: PathBuf::from("/tmp/index.sqlite"),
+                exists: false,
+                size_bytes: 0,
+            },
+            dream_state: DreamState::default(),
+        };
+        let ts: Timestamp = "2026-03-10T12:00:00Z".parse().unwrap();
+        let ran_status = StatusOutput {
+            paths: sample_paths(ProjectKeySource::Directory),
+            project: empty_scope_status(),
+            user: empty_scope_status(),
+            cache_db: CacheDbStatus {
+                path: PathBuf::from("/tmp/index.sqlite"),
+                exists: false,
+                size_bytes: 0,
+            },
+            dream_state: DreamState {
+                last_consolidated_at: Some(ts),
+                sessions_since_last: 0,
+                consolidated_count: 2,
+                ..DreamState::default()
+            },
+        };
+
+        let never_rendered = format_status(&never_status);
+        let ran_rendered = format_status(&ran_status);
+
+        assert!(never_rendered.contains(
+            "dream_state: sessions_since_last=0 consolidated_count=0 last_consolidated_at=never"
+        ));
+        assert!(ran_rendered.contains(
+            "dream_state: sessions_since_last=0 consolidated_count=2 last_consolidated_at=2026-03-10T12:00:00Z"
+        ));
+    }
 }

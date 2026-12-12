@@ -1134,7 +1134,11 @@ mod tests {
         assert_eq!(found["slug"], "guide");
         assert_eq!(found["body"], "Hello\n");
         assert!(missing.is_error);
-        assert!(missing.content.contains("memory not found: missing"));
+        assert!(
+            missing
+                .content
+                .contains("memory not found in project or user scope: missing")
+        );
     }
 
     #[test]

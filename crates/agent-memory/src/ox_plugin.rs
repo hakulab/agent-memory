@@ -511,12 +511,24 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
                         now,
                     },
                 )?;
+                let description = if report.drifted > 0 {
+                    format!(
+                        "Verified {}: {} clean, {} drifted",
+                        format_count(report.checked, "memory", "memories"),
+                        report.clean,
+                        report.drifted
+                    )
+                } else if report.checked == 0 {
+                    "No verifiable memories".to_owned()
+                } else {
+                    format!(
+                        "Verified {}: all clean",
+                        format_count(report.checked, "memory", "memories")
+                    )
+                };
                 Ok(PluginCommandOutput {
                     content: render_verify_report(&report),
-                    description: Some(format!(
-                        "checked={}, clean={}, drifted={}",
-                        report.checked, report.clean, report.drifted
-                    )),
+                    description: Some(description),
                     mode: PluginCommandOutputMode::Markdown,
                 })
             }
@@ -628,30 +640,34 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
             return Ok(PluginHookResult::default());
         }
 
-        let mut notes = Vec::new();
-        if let Some(reason) = due_reason {
-            notes.push(format!("auto-dream is due ({reason})"));
+        let mut hint_parts = Vec::new();
+        if due_reason.is_some() {
+            hint_parts.push("consolidation due".to_owned());
         }
         if counts.stale > 0 {
-            notes.push(format_memory_count(counts.stale, "stale"));
+            hint_parts.push(format!("{} stale", counts.stale));
         }
         if counts.expired > 0 {
-            notes.push(format_memory_count(counts.expired, "expired"));
+            hint_parts.push(format!("{} expired", counts.expired));
         }
-        let summary = notes.join(", ");
 
         self.emit_hint(&PluginHint {
             id: "session-start".to_owned(),
-            text: format!("Memory maintenance recommended ({summary}). Run /dream run."),
+            text: format!("Memory: {}. Run /dream run.", hint_parts.join(", ")),
             priority: 10,
         })?;
 
         let active = counts.active;
         let stale = counts.stale;
         let expired = counts.expired;
-        let context = format!(
-            "Memory status: {active} active, {stale} stale, {expired} expired. {summary}. Consider running `/dream run` or `memory_verify`."
-        );
+        let context = match due_reason {
+            Some(reason) => format!(
+                "Memory store has {active} active, {stale} stale, and {expired} expired memories; auto-dream is due ({reason}). Run `/dream run` to consolidate or `memory_verify` to recheck drifted entries."
+            ),
+            None => format!(
+                "Memory store has {active} active, {stale} stale, and {expired} expired memories. Run `/dream run` to consolidate or `memory_verify` to recheck drifted entries."
+            ),
+        };
         Ok(PluginHookResult {
             hook_specific_output: Some(HookSpecificOutput {
                 additional_context: Some(context),
@@ -920,9 +936,33 @@ fn render_search_hits(query: &str, hits: &[SearchHit]) -> String {
 }
 
 fn render_verify_report(report: &VerifyReport) -> String {
-    let mut out = format!(
-        "## Memory Verification\n\nChecked {}, clean {}, drifted {}, skipped {}.\n",
-        report.checked, report.clean, report.drifted, report.skipped
+    let mut out = String::from("## Memory Verification\n\n");
+    if report.checked == 0 {
+        _ = writeln!(
+            out,
+            "No memories with verification targets ({} skipped).",
+            report.skipped
+        );
+        return out;
+    }
+
+    if report.drifted == 0 {
+        let summary = format_count(
+            report.checked,
+            "verified memory is",
+            "verified memories are",
+        );
+        _ = writeln!(out, "All {summary} clean ({} skipped).", report.skipped);
+        return out;
+    }
+
+    _ = writeln!(
+        out,
+        "Verified {} ({} clean, {} drifted, {} skipped).",
+        format_count(report.checked, "memory", "memories"),
+        report.clean,
+        report.drifted,
+        report.skipped
     );
 
     let drifted: Vec<_> = report
@@ -931,15 +971,10 @@ fn render_verify_report(report: &VerifyReport) -> String {
         .filter(|entry| entry.outcome == VerifyOutcome::Drifted)
         .collect();
     if !drifted.is_empty() {
-        out.push('\n');
+        out.push_str("\nMarked stale due to drift:\n\n");
         for entry in drifted {
-            _ = writeln!(
-                out,
-                "- `{}` ({}): {} drift finding(s)",
-                entry.slug,
-                entry.scope,
-                entry.reasons.len()
-            );
+            let findings = format_count(entry.reasons.len(), "drift finding", "drift findings");
+            _ = writeln!(out, "- `{}` ({}): {findings}", entry.slug, entry.scope);
             for reason in &entry.reasons {
                 let detail = format_drift_reason(reason);
                 _ = writeln!(out, "  - {detail}");
@@ -1027,9 +1062,9 @@ fn format_due_reason(gates: &GateStatus) -> Option<String> {
     }
 }
 
-fn format_memory_count(count: usize, label: &str) -> String {
-    let noun = if count == 1 { "memory" } else { "memories" };
-    format!("{count} {label} {noun}")
+fn format_count(count: usize, singular: &str, plural: &str) -> String {
+    let noun = if count == 1 { singular } else { plural };
+    format!("{count} {noun}")
 }
 
 fn split_first_word(input: &str) -> (&str, &str) {
@@ -1418,7 +1453,8 @@ mod tests {
         let verify_content = responses[3].result.as_ref().unwrap()["content"]
             .as_str()
             .unwrap();
-        assert!(verify_content.contains("drifted 1"));
+        assert!(verify_content.contains("1 drifted"));
+        assert!(verify_content.contains("1 drift finding"));
         assert!(verify_content.contains("  - missing path `does-not-exist.rs`"));
         assert_eq!(responses[4].result.as_ref().unwrap()["mode"], "system");
     }
@@ -1592,6 +1628,10 @@ mod tests {
         let start_hint = host.recv_json();
         assert_eq!(start_hint["method"], "host/emit_hint");
         assert_eq!(start_hint["params"]["id"], "session-start");
+        assert_eq!(
+            start_hint["params"]["text"],
+            "Memory: 1 stale. Run /dream run."
+        );
         host.send_json(&json!({
             "jsonrpc": "2.0",
             "id": start_hint["id"],
@@ -1603,7 +1643,7 @@ mod tests {
         let additional_context = start_reply["result"]["hookSpecificOutput"]["additionalContext"]
             .as_str()
             .unwrap();
-        assert!(additional_context.contains("1 stale memory."));
+        assert!(additional_context.contains("0 active, 1 stale, and 0 expired memories."));
 
         host.send_json(&json!({
             "jsonrpc": "2.0",

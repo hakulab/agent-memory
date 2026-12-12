@@ -3,6 +3,7 @@
 use std::collections::HashSet;
 use std::env;
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -177,8 +178,9 @@ fn resolve_source_dir(options: &MigrateClaudeOptions) -> Result<PathBuf> {
 fn collect_markdown_files(source_dir: &Path) -> Result<Vec<PathBuf>> {
     if !source_dir.exists() {
         let dir_display = source_dir.display();
-        return Err(Error::NotFound(format!(
-            "claude memory directory not found: {dir_display}"
+        return Err(Error::Io(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("claude memory directory not found: {dir_display}"),
         )));
     }
 

@@ -25,6 +25,24 @@ pub enum ProjectKeySource {
     Directory,
 }
 
+impl ProjectKeySource {
+    /// Returns the canonical snake-case string representation.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EnvOverride => "env_override",
+            Self::GitOrigin => "git_origin",
+            Self::GitWorktree => "git_worktree",
+            Self::Directory => "directory",
+        }
+    }
+}
+
+impl fmt::Display for ProjectKeySource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 /// Stable identifier isolating a project's memory store and SQLite cache.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct ProjectKey {
@@ -645,6 +663,24 @@ mod tests {
             },
         );
         assert!(matches!(missing_cache, Err(Error::PathResolution(_))));
+    }
+
+    #[test]
+    fn project_key_source_displays_as_snake_case() {
+        let cases = [
+            (ProjectKeySource::EnvOverride, "env_override"),
+            (ProjectKeySource::GitOrigin, "git_origin"),
+            (ProjectKeySource::GitWorktree, "git_worktree"),
+            (ProjectKeySource::Directory, "directory"),
+        ];
+
+        for (source, expected) in cases {
+            assert_eq!(
+                source.to_string(),
+                expected,
+                "unexpected Display for {source:?}"
+            );
+        }
     }
 
     #[test]

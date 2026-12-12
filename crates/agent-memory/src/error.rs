@@ -4,12 +4,19 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
+use crate::model::MemoryScope;
+
 /// Error type for core memory store and index operations.
 #[derive(Debug, Error)]
 pub enum Error {
     /// Requested memory file does not exist.
-    #[error("memory not found: {0}")]
-    NotFound(String),
+    #[error("{}", format_not_found(*scope, slug))]
+    NotFound {
+        /// Memory slug that was not found.
+        slug: String,
+        /// Scope that was searched, or `None` when both project and user scopes were searched.
+        scope: Option<MemoryScope>,
+    },
 
     /// Memory file already exists at the target slug.
     #[error("memory already exists: {0}")]
@@ -82,3 +89,49 @@ impl From<serde_saphyr::SerializeError> for Error {
 
 /// Result alias using [`enum@Error`].
 pub type Result<T> = std::result::Result<T, Error>;
+
+fn format_not_found(scope: Option<MemoryScope>, slug: &str) -> String {
+    match scope {
+        Some(scope) => format!("memory not found in {scope} scope: {slug}"),
+        None => format!("memory not found in project or user scope: {slug}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn not_found_display_includes_searched_scope() {
+        let cases = [
+            (
+                Some(MemoryScope::Project),
+                "build-rules",
+                "memory not found in project scope: build-rules",
+            ),
+            (
+                Some(MemoryScope::User),
+                "editor-settings",
+                "memory not found in user scope: editor-settings",
+            ),
+            (
+                None,
+                "missing",
+                "memory not found in project or user scope: missing",
+            ),
+        ];
+
+        for (scope, slug, expected) in cases {
+            let err = Error::NotFound {
+                slug: slug.to_owned(),
+                scope,
+            };
+
+            assert_eq!(
+                err.to_string(),
+                expected,
+                "unexpected message for {scope:?}"
+            );
+        }
+    }
+}
