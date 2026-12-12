@@ -317,7 +317,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
             }
             "prompt/sections" => self.handle_prompt_sections(id, request.params),
             "tool/call" => self.handle_tool_call(id, request.params),
-            "command/invoke" => self.handle_command_invoke(id, request.params)?,
+            "command/invoke" => self.handle_command_invoke(id, request.params),
             "hook/invoke" => self.handle_hook_invoke(id, request.params)?,
             other => Response::err(id, RpcError::method_not_found(other)),
         };
@@ -415,10 +415,10 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         }
     }
 
-    fn handle_command_invoke(&mut self, id: Value, params: Option<Value>) -> io::Result<Response> {
+    fn handle_command_invoke(&self, id: Value, params: Option<Value>) -> Response {
         let call: CommandInvokeParams = match parse_required_params("command/invoke", params) {
             Ok(call) => call,
-            Err(err) => return Ok(Response::err(id, err)),
+            Err(err) => return Response::err(id, err),
         };
 
         let cwd_override = call.context.and_then(|ctx| ctx.cwd);
@@ -431,26 +431,21 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         let output = match call.name.as_str() {
             "memory" => match self.handle_memory_command(&cwd, &raw_args) {
                 Ok(out) => out,
-                Err(err) => {
-                    return Ok(Response::err(id, RpcError::internal_error(err.to_string())));
-                }
+                Err(err) => return Response::err(id, RpcError::internal_error(err.to_string())),
             },
             "dream" => match self.handle_dream_command(&cwd, &raw_args) {
                 Ok(out) => out,
-                Err(ServerError::App(err)) => {
-                    return Ok(Response::err(id, RpcError::internal_error(err.to_string())));
-                }
-                Err(ServerError::Io(err)) => return Err(err),
+                Err(err) => return Response::err(id, RpcError::internal_error(err.to_string())),
             },
             other => {
-                return Ok(Response::err(
+                return Response::err(
                     id,
                     RpcError::invalid_params(format!("unknown command: {other}")),
-                ));
+                );
             }
         };
 
-        Ok(encode_ok(id, &output))
+        encode_ok(id, &output)
     }
 
     fn handle_memory_command(&self, cwd: &Path, raw_args: &str) -> Result<PluginCommandOutput> {
@@ -535,11 +530,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         }
     }
 
-    fn handle_dream_command(
-        &self,
-        cwd: &Path,
-        raw_args: &str,
-    ) -> std::result::Result<PluginCommandOutput, ServerError> {
+    fn handle_dream_command(&self, cwd: &Path, raw_args: &str) -> Result<PluginCommandOutput> {
         let (action, _rest) = split_first_word(raw_args);
         let paths = StorePaths::resolve(cwd, self.env)?;
         let store = Store::from_paths(paths);
@@ -548,7 +539,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         match action {
             "" | "status" => {
                 let dream_cfg = resolve_dream_config(cwd, store.paths(), self.env, &self.config)?;
-                Ok(build_dream_status(&store, &dream_cfg, now)?)
+                build_dream_status(&store, &dream_cfg, now)
             }
             "run" => self.run_dream(cwd, &store, now),
             other => Ok(PluginCommandOutput {
@@ -559,12 +550,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         }
     }
 
-    fn run_dream(
-        &self,
-        cwd: &Path,
-        store: &Store,
-        now: Timestamp,
-    ) -> std::result::Result<PluginCommandOutput, ServerError> {
+    fn run_dream(&self, cwd: &Path, store: &Store, now: Timestamp) -> Result<PluginCommandOutput> {
         let config = load_config(cwd, store.paths(), self.env)?;
         let transcript_env = TranscriptEnv::from_path_env_with_process_ox(self.env);
         let report = match run_preflight(
@@ -587,7 +573,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
                     mode: PluginCommandOutputMode::System,
                 });
             }
-            Err(err) => return Err(err.into()),
+            Err(err) => return Err(err),
         };
 
         Ok(PluginCommandOutput {
@@ -955,7 +941,8 @@ fn render_verify_report(report: &VerifyReport) -> String {
                 entry.reasons.len()
             );
             for reason in &entry.reasons {
-                _ = writeln!(out, "  - {}", format_drift_reason(reason));
+                let detail = format_drift_reason(reason);
+                _ = writeln!(out, "  - {detail}");
             }
         }
     }
@@ -1027,14 +1014,15 @@ fn format_due_reason(gates: &GateStatus) -> Option<String> {
     if !gates.should_dream {
         return None;
     }
+    let sessions = gates.sessions_since_last;
+    let min_sessions = gates.min_sessions;
+    let min_hours = gates.min_interval_hours;
     match gates.hours_since_last {
         Some(hours) => Some(format!(
-            "{} sessions and {hours}h since last consolidation (thresholds: {} sessions, {}h)",
-            gates.sessions_since_last, gates.min_sessions, gates.min_interval_hours
+            "{sessions} sessions and {hours}h since last consolidation (thresholds: {min_sessions} sessions, {min_hours}h)"
         )),
         None => Some(format!(
-            "{} sessions since last consolidation (threshold: {})",
-            gates.sessions_since_last, gates.min_sessions
+            "{sessions} sessions since last consolidation (threshold: {min_sessions})"
         )),
     }
 }

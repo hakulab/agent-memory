@@ -237,12 +237,13 @@ pub(crate) fn print_dream_complete(state: &DreamState, json: bool) -> Result<()>
         return print_json(state);
     }
 
+    let consolidated_count = state.consolidated_count;
+    let sessions_since_last = state.sessions_since_last;
     let last = state
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
     println!(
-        "dream-complete: consolidated_count={} sessions_since_last={} last_consolidated_at={last}",
-        state.consolidated_count, state.sessions_since_last
+        "dream-complete: consolidated_count={consolidated_count} sessions_since_last={sessions_since_last} last_consolidated_at={last}"
     );
     Ok(())
 }

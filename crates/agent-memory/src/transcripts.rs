@@ -358,10 +358,9 @@ fn query_ox_messages(
     schema: &OxMessageSchema,
     session_id: &str,
 ) -> rusqlite::Result<(usize, Option<String>)> {
-    let count_sql = format!(
-        "SELECT COUNT(*) FROM messages WHERE {} = ?1",
-        schema.session
-    );
+    let session_col = schema.session;
+    let content_col = schema.content;
+    let count_sql = format!("SELECT COUNT(*) FROM messages WHERE {session_col} = ?1");
     let count_i64: i64 = conn.query_row(&count_sql, [session_id], |row| row.get(0))?;
     let count = usize::try_from(count_i64).unwrap_or(0);
 
@@ -369,8 +368,7 @@ fn query_ox_messages(
         .order
         .map_or_else(String::new, |col| format!(" ORDER BY {col} ASC"));
     let excerpt_sql = format!(
-        "SELECT CAST({} AS TEXT) FROM messages WHERE {} = ?1{order_clause} LIMIT {MAX_OX_EXCERPT_ROWS}",
-        schema.content, schema.session
+        "SELECT CAST({content_col} AS TEXT) FROM messages WHERE {session_col} = ?1{order_clause} LIMIT {MAX_OX_EXCERPT_ROWS}"
     );
     let mut stmt = conn.prepare(&excerpt_sql)?;
     let mut rows = stmt.query([session_id])?;
@@ -628,7 +626,8 @@ fn scan_jsonl_file(
             continue;
         };
 
-        if let Some(target) = target_cwd
+        if !matched_cwd
+            && let Some(target) = target_cwd
             && let Some(recorded_cwd) = extract_jsonl_cwd(&value)
         {
             if !paths_match_cwd(recorded_cwd, target) {
@@ -1124,11 +1123,13 @@ mod tests {
 
         let codex_dir = home.join(".codex/sessions");
         fs::create_dir_all(&codex_dir).unwrap();
+        let sub_dir = work_a.join("crates/sub");
         fs::write(
             codex_dir.join("match.jsonl"),
             format!(
-                "{}\n{}\n",
+                "{}\n{}\n{}\n",
                 json!({"type": "session_meta", "payload": {"cwd": work_a.display().to_string()}}),
+                json!({"type": "turn_context", "payload": {"cwd": sub_dir.display().to_string()}}),
                 r#"{"content":"Matching codex session"}"#,
             ),
         )

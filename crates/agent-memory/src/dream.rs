@@ -82,9 +82,9 @@ pub struct DreamPreflightReport {
     pub prompt: String,
 }
 
-/// Runs the zero-token dream preflight: locks consolidation, backs up project memories, verifies
-/// drifted entries, marks expired entries, computes store health, scans recent transcripts, and
-/// renders a natural-language consolidation prompt without advancing [`DreamState`].
+/// Runs the zero-token dream preflight: locks consolidation, backs up selected scope memories,
+/// verifies drifted entries, marks expired entries, computes store health, scans recent
+/// transcripts, and renders a consolidation prompt without advancing [`DreamState`].
 pub fn run_preflight(
     store: &Store,
     config: &Config,

@@ -75,10 +75,10 @@ pub fn format_drift_reason(reason: &DriftReason) -> String {
             commits_behind,
             paths,
             ..
-        } => format!(
-            "commit `{commit}` is {commits_behind} commit(s) behind HEAD on {}",
-            paths.join(", ")
-        ),
+        } => {
+            let joined_paths = paths.join(", ");
+            format!("commit `{commit}` is {commits_behind} commit(s) behind HEAD on {joined_paths}")
+        }
         DriftReason::MissingSymbol { symbol } => format!("missing symbol `{symbol}`"),
     }
 }
