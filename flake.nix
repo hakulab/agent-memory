@@ -6,8 +6,8 @@
   description = "Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding agents";
 
   nixConfig = {
-    extra-substituters = [ "https://hakula.cachix.org" ];
-    extra-trusted-public-keys = [ "hakula.cachix.org-1:7zwB3fhMfReHdOjh6DmnaLXgqbPDBcojvN9F+osZw0k=" ];
+    extra-substituters = [ "https://cache.hakula.xyz" ];
+    extra-trusted-public-keys = [ "cache.hakula.xyz-1:QIKkBVb7KTMrX5owSjNM4cPF5qn7BmOqopdKbSfMHe0=" ];
   };
 
   # ------------------------------------------------------------------------------------------------
@@ -17,7 +17,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     devkit = {
-      url = "github:hakulab/devkit/v6";
+      url = "github:hakulab/devkit/v7";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
