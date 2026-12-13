@@ -1,4 +1,3 @@
-cachix
 clippy
 deque
 devkit
