@@ -23,22 +23,22 @@ Check user-global and project-local locations:
 
 ## Kind and Scope Mapping
 
-| Source Artifact                                        | `agent-memory` `kind`   | Default `scope` | Notes                                                |
-| ------------------------------------------------------ | ----------------------- | --------------- | ---------------------------------------------------- |
-| Global `AGENTS.md` or user instruction files           | `feedback` or `user`    | `user`          | Split distinct preferences into focused entries.     |
-| Project-local `.opencode/` notes or local instructions | `project` or `feedback` | `project`       | Attach `--verify-path` when citing repository files. |
-| External dashboard, issue, or documentation pointers   | `reference`             | `project`       | Use `user` scope for cross-project references.       |
+| Source Artifact                                        | `agent-memory` `kind`   | Default `scope` | Notes                                               |
+| ------------------------------------------------------ | ----------------------- | --------------- | --------------------------------------------------- |
+| Global `AGENTS.md` or user instruction files           | `feedback` or `user`    | `user`          | Split distinct preferences into focused entries     |
+| Project-local `.opencode/` notes or local instructions | `project` or `feedback` | `project`       | Attach `--verify-path` when citing repository files |
+| External dashboard, issue, or documentation pointers   | `reference`             | `project`       | Use `user` scope for cross-project references       |
 
 ## What to Migrate and What to Leave in Place
 
 - **Migrate**:
 
-  - Durable user preferences, workflow corrections, and project notes from OpenCode config, data, and `.opencode/` directories
+  - Durable user preferences, workflow corrections, and project notes from OpenCode config, data, and `.opencode/` directories.
 
 - **Skip or leave in place**:
 
-  - Checked-in `<repo>/AGENTS.md` and shared project `opencode.json` files
-  - `node_modules/`, installed plugins, caches, and any provider credential or OAuth files under `${XDG_DATA_HOME:-~/.local/share}/opencode/`
+  - Checked-in `<repo>/AGENTS.md` and shared project `opencode.json` files.
+  - `node_modules/`, installed plugins, caches, and any provider credential or OAuth files under `${XDG_DATA_HOME:-~/.local/share}/opencode/`.
 
 ## Provenance
 

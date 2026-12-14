@@ -479,15 +479,15 @@ fn append_graduation_targets_section(out: &mut String, graduation_targets: &[Gra
         let destination = &target.destination;
         let delivery = target.delivery;
         let when = &target.when;
-        let auto_merge = if target.delivery == DeliveryPolicy::Pr && target.auto_merge {
-            ", auto_merge: `true`"
-        } else {
-            ""
-        };
-        _ = writeln!(
-            out,
-            "- **{name}** (destination: `{destination}`, delivery: `{delivery}`{auto_merge}): {when}"
-        );
+        let mut attrs = vec![
+            format!("destination: `{destination}`"),
+            format!("delivery: `{delivery}`"),
+        ];
+        if target.delivery == DeliveryPolicy::Pr && target.auto_merge {
+            attrs.push("auto_merge: `true`".to_owned());
+        }
+        let attrs = attrs.join(", ");
+        _ = writeln!(out, "- **{name}** ({attrs}): {when}");
     }
 }
 

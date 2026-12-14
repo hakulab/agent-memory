@@ -452,6 +452,7 @@ mod tests {
             };
 
             let result = config.validate();
+
             if should_succeed {
                 assert!(
                     result.is_ok(),
@@ -468,33 +469,31 @@ mod tests {
 
     #[test]
     fn graduation_target_auto_merge_defaults_to_false_and_skips_serializing_when_false() {
-        let omitted: GraduationTarget = toml::from_str(indoc! {
-            r#"
+        let omitted_toml = indoc! {r#"
             name = "docs"
             when = "Stable API contracts."
             destination = "docs/architecture.md"
             delivery = "pr"
-            "#
-        })
-        .unwrap();
-        assert!(!omitted.auto_merge);
+        "#};
 
+        let omitted: GraduationTarget = toml::from_str(omitted_toml).unwrap();
         let serialized_false = serde_json::to_value(&omitted).unwrap();
+
+        assert!(!omitted.auto_merge);
         assert!(serialized_false.get("auto_merge").is_none());
 
-        let enabled: GraduationTarget = toml::from_str(indoc! {
-            r#"
+        let enabled_toml = indoc! {r#"
             name = "docs"
             when = "Stable API contracts."
             destination = "docs/architecture.md"
             delivery = "pr"
             auto_merge = true
-            "#
-        })
-        .unwrap();
-        assert!(enabled.auto_merge);
+        "#};
 
+        let enabled: GraduationTarget = toml::from_str(enabled_toml).unwrap();
         let serialized_true = serde_json::to_value(&enabled).unwrap();
+
+        assert!(enabled.auto_merge);
         assert_eq!(
             serialized_true.get("auto_merge"),
             Some(&serde_json::json!(true))

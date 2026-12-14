@@ -4,23 +4,19 @@
 [![Coverage](https://codecov.io/gh/hakulab/agent-memory/graph/badge.svg)][codecov]
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)][license]
 
-`agent-memory` is a local-first, harness-agnostic Rust memory and auto-dream engine for AI coding agents.
+Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding agents.
 
 ## Highlights
 
 - **Markdown-First Storage & Bounded Prompt Index**: Stores project and user memories as plain Markdown files with minimal YAML frontmatter, maintains a bounded `MEMORY.md` index for prompt injection, and backs search with a rebuildable SQLite FTS5 cache using BM25 ranking (see [Storage]).
 - **Zero-Token Drift Verification**: Checks recorded file paths, symbols, and Git commits against the working tree and marks drifted entries stale without LLM calls (see [Storage]).
-- **Auto-Dream Consolidation**: Runs deterministic zero-token preflight for backup snapshots, drift verification, expiry marking, oversized topic advisories, and store health checks, paired with the bundled `memory-dream` skill for read-only transcript inspection, shrink-or-hold consolidation, and configurable graduation targets (see [Configuration] and [Storage]).
-- **Harness-Agnostic Integrations**: Ships a stdio MCP server via `serve --mcp`, a native `oxide-code` plugin via `ox-plugin-memory` or `serve --ox-plugin`, and CLI lifecycle hooks via `hook` over the same seven memory tools (see [Integrations]).
-- **Bundled Model-Driven Skills**: Ships the self-contained `memory-migrate` skill for incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness stores alongside the `memory-dream` consolidation skill (see [Integrations] and [Migrating Memories]).
+- **Auto-Dream Consolidation**: Runs deterministic zero-token preflight (backup snapshots, drift verification, expiry marking, oversized topic advisories, and store health checks) paired with the bundled `memory-dream` skill for read-only transcript inspection, shrink-or-hold consolidation, and configurable graduation targets (see [Configuration] and [Storage]).
+- **Harness-Agnostic Integrations**: Ships a stdio MCP server (`serve --mcp`), a native `oxide-code` plugin (`ox-plugin-memory` / `serve --ox-plugin`), and CLI lifecycle hooks (`hook`) over the same seven memory tools (see [Integrations]).
+- **Bundled Model-Driven Skills**: Ships self-contained `memory-migrate` (incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness stores) and `memory-dream` skills (see [Integrations] and [Migrating Memories]).
 
 ## Installation
 
-- **Nix**: run directly from the flake, or install `packages.${system}.default` (`agent-memory`), `packages.${system}.ox-plugin-memory`, `packages.${system}.skills`, and `overlays.default`:
-
-  ```bash
-  nix run github:hakulab/agent-memory -- status
-  ```
+- **Nix**: run directly with `nix run github:hakulab/agent-memory -- status`, or install from the flake's `packages.${system}.default` (`agent-memory`), `packages.${system}.ox-plugin-memory`, `packages.${system}.skills`, and `overlays.default`.
 
 - **GitHub Releases**: download `agent-memory-<target>.tar.gz` (`x86_64-unknown-linux-gnu` or `aarch64-apple-darwin`) from [GitHub Releases], which bundles `agent-memory` alongside `skills/`.
 
@@ -34,7 +30,7 @@ See [Bundled Skills] for installing `memory-dream` and `memory-migrate` into you
 
 ## Quick Start
 
-Pass `--json` to any subcommand for machine-readable output, or `--cwd <PATH>` to target another workspace. See [CLI] for all subcommands and [Integrations] for MCP, `oxide-code`, and lifecycle hook setup.
+Pass `--json` to any subcommand for machine-readable output, or `--cwd <PATH>` to target another workspace (see [CLI] for all subcommands and [Integrations] for MCP, `oxide-code`, and lifecycle hook setup).
 
 ```bash
 # Write a project memory with verification targets

@@ -27,8 +27,8 @@ Read the matching reference before scanning or translating any source store:
 
 Map each durable memory to the `agent-memory` schema:
 
-- **Scopes**: `project` under `<project-store>/memories/` for repository-specific facts, decisions, and feedback, or `user` under `$XDG_DATA_HOME/agent-memory/global/memories/` for cross-project preferences and habits. Scope is encoded by directory location and omitted from frontmatter.
-- **Kinds**: `user` for cross-project user profile, role, preferences, and habits; `feedback` for behavioral corrections and working preferences; `project` (default) for repository facts, architecture, decisions, and ongoing context; and `reference` for pointers to external docs, dashboards, tickets, or tools
+- **Scopes**: `project` (stored under `<project-store>/memories/`) for repository-specific facts, decisions, and feedback, or `user` (stored under `$XDG_DATA_HOME/agent-memory/global/memories/`) for cross-project preferences and habits. Scope is encoded by directory location and omitted from frontmatter.
+- **Kinds**: `user` (cross-project user profile, role, preferences, and habits), `feedback` (behavioral corrections and working preferences), `project` (default, for repository facts, architecture, decisions, and ongoing context), and `reference` (pointers to external docs, dashboards, tickets, or tools).
 - **Slugs**: lowercase ASCII `[a-z0-9-]` with no leading or trailing hyphen (for example `build-hooks`). Leave `--slug` omitted to derive it from `--name`, or pass an explicit slug when updating an existing entry.
 - **Expiration**: attach `--ttl` (`<n>h`, `<n>d`, or `<n>w`) for time-bounded or temporary notes (stored as `expires_at` in frontmatter). Omit `--ttl` for durable memories.
 - **Provenance**: attach `--tag migrated-from-<harness>` on every migrated entry, preserving any useful topic or metadata tags (such as `role:*` or `host:*`).
@@ -71,18 +71,18 @@ Map each durable memory to the `agent-memory` schema:
 
    Skip questions when defaults are clear. Ask only when needed, such as:
 
-   - Scope override when a candidate could be either `user` or `project`
-   - Whether to migrate user-global memories, project-local memories, or both
-   - Whether to supersede, update in place, or skip when a candidate semantically overlaps an existing `agent-memory` entry
+   - Scope override when a candidate could be either `user` or `project`.
+   - Whether to migrate user-global memories, project-local memories, or both.
+   - Whether to supersede, update in place, or skip when a candidate semantically overlaps an existing `agent-memory` entry.
 
 5. **Present a concise migration plan and wait for confirmation.**
 
    Group every item under four headings without dumping raw diffs before confirmation:
 
-   - **Create**: new memories to write, listing target slug, scope, kind, brief description, and source path
-   - **Update / Supersede**: existing memories to update or supersede, noting the existing slug and reason
-   - **Skip**: duplicates, checked-in team rules left in place, transient scratch, or secret-bearing files with a one-line reason
-   - **Manual follow-up**: ambiguous notes, broken references, or harness-specific rules the user should review by hand
+   - **Create**: new memories to write, listing target slug, scope, kind, brief description, and source path.
+   - **Update / Supersede**: existing memories to update or supersede, noting the existing slug and reason.
+   - **Skip**: duplicates, checked-in team rules left in place, transient scratch, or secret-bearing files with a one-line reason.
+   - **Manual follow-up**: ambiguous notes, broken references, or harness-specific rules the user should review by hand.
 
    Wait for explicit user confirmation before writing any memory.
 

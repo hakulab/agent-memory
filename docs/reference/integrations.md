@@ -47,19 +47,13 @@ auto_dream_sessions = 10
 auto_dream_hours = 48
 ```
 
-You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to override `[plugins.config]`. When installing only the `agent-memory` binary, point the plugin entry at `serve --ox-plugin`:
-
-```toml
-[[plugins]]
-name = "memory"
-command = ["agent-memory", "serve", "--ox-plugin"]
-```
+You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to override `[plugins.config]`. When installing only the `agent-memory` binary, set `command = ["agent-memory", "serve", "--ox-plugin"]`.
 
 ### Capabilities
 
 - **Prompt sections (`prompt/sections`)**: injects bounded project and user `MEMORY.md` indexes into the system prompt. Untrusted workspaces receive user-scope memories only.
 
-- **Lifecycle hooks (`hook/invoke`)**: subscribes to `SessionStart` and `SessionEnd` with `on_error = "allow"`, increments `sessions_since_last`, reports stale or expired counts, and emits `host/emit_hint` nudges when auto-dream gates pass.
+- **Lifecycle hooks (`hook/invoke`)**: subscribes to `SessionStart` and `SessionEnd` (with `on_error = "allow"`), increments `sessions_since_last`, reports stale or expired counts, and emits `host/emit_hint` nudges when auto-dream gates pass.
 
 - **Slash commands (`command/invoke`)**:
 
@@ -77,23 +71,17 @@ Supported keys in `initialize` `params.config` (defined in [`ox_plugin/protocol.
 
 ## Lifecycle Hooks
 
-Harnesses that support shell hooks can invoke the lifecycle hook subcommand directly:
-
-```bash
-agent-memory hook <harness> [--event <event>]
-```
-
-Hook handling lives in [`hooks.rs`][hooks-rs], and [CLI] lists the supported harnesses and events.
+Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--event <event>]` directly (implemented in [`hooks.rs`][hooks-rs], with supported harnesses and events listed in [CLI]).
 
 - **Stdin contract**: when `--event` is omitted, `hook` reads a JSON object from stdin containing a string `hook_event_name` or `event` field (normalized case-insensitively with `-` converted to `_`, accepting `SessionStart`, `SessionEnd`, or `Stop`). Passing `--event` skips reading stdin.
 - **State and gates**: `session_end` increments `sessions_since_last` in `dream-state.json`, while `session_start` also counts current `stale` and `expired` memories to enrich the nudge. Every event evaluates the three auto-dream gates (`time_ready`, `sessions_ready`, and `lock_free`) against the configured `[dream]` thresholds in [Configuration].
-- **Stdout contract**: when any gate does not pass, stdout is empty unless global `--json` is passed, which always emits the structured `HookOutcome`. When all three gates pass, stdout depends on `<harness>`:
+- **Stdout contract**: when any gate does not pass, stdout is empty (unless global `--json` is passed, which always emits the structured `HookOutcome`). When all three gates pass, stdout depends on `<harness>`:
 
-| Harness        | Stdout on Trigger          | Notes                                                                                                    |
-| -------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `ox`, `claude` | `{"systemMessage": "..."}` | JSON envelope for native hook ingestion                                                                  |
-| `codex`, `omp` | Plain-text nudge           | Direct stdout message when all gates pass                                                                |
-| `generic`      | Plain-text nudge           | Fallback adapter for custom shell wrappers, scheduled jobs, or harnesses without a dedicated integration |
+| Harness        | Stdout on Trigger          | Notes                                                                                                     |
+| -------------- | -------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `ox`, `claude` | `{"systemMessage": "..."}` | JSON envelope for native hook ingestion.                                                                  |
+| `codex`, `omp` | Plain-text nudge           | Direct stdout message when all gates pass.                                                                |
+| `generic`      | Plain-text nudge           | Fallback adapter for custom shell wrappers, scheduled jobs, or harnesses without a dedicated integration. |
 
 ## Bundled Skills
 
@@ -104,7 +92,7 @@ Hook handling lives in [`hooks.rs`][hooks-rs], and [CLI] lists the supported har
 | `memory-dream`   | `skills/memory-dream/SKILL.md`   | Runs three-layer Auto-Dream consolidation: `dream --preflight`, model-driven read-only transcript inspection, shrink-or-hold consolidation, and `dream --complete`. |
 | `memory-migrate` | `skills/memory-migrate/SKILL.md` | Incrementally migrates durable memories from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness (DSH) stores.                                             |
 
-Each skill directory under `skills/` is self-contained with all links staying inside the directory, so copying or symlinking it into any harness's skills directory works from any workspace.
+Each skill directory (`skills/memory-dream/` and `skills/memory-migrate/`) is self-contained (all links stay inside the directory), so copying or symlinking it into any harness's skills directory works from any workspace.
 
 ### Skill Directories
 
@@ -121,7 +109,7 @@ Replace `<skill>` with `memory-dream` or `memory-migrate`:
 
 ### Nix
 
-Both `packages.${system}.default` and the skills-only `packages.${system}.skills` derivation install both skills under `$out/share/agent-memory/skills/`. With Home Manager, link them declaratively into one or more harnesses:
+Both `packages.${system}.default` (full `agent-memory` package) and `packages.${system}.skills` (skills-only derivation) install both skills under `$out/share/agent-memory/skills/`. With Home Manager, link them declaratively into one or more harnesses:
 
 ```nix
 { inputs, pkgs, ... }:

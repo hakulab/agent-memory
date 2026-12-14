@@ -4,7 +4,7 @@ Scan DeepSeek Harness (`DSH`) user-global and workspace-local directories for du
 
 ## Source Paths to Scan
 
-Check both user-global and project-local paths in the target workspace, or the current directory when unspecified:
+Check both user-global and project-local paths (in the target workspace, or the current directory when unspecified):
 
 - **User-global directories**:
 
@@ -21,22 +21,22 @@ Check both user-global and project-local paths in the target workspace, or the c
 
 ## Kind and Scope Mapping
 
-| Source Artifact                                           | `agent-memory` `kind`   | Default `scope` | Notes                                                 |
-| --------------------------------------------------------- | ----------------------- | --------------- | ----------------------------------------------------- |
-| User-global memory files or personal instruction notes    | `user` or `feedback`    | `user`          | Split independent preferences into separate memories. |
-| Project-local notes under `.dsh/` or `.deepseek-harness/` | `project` or `feedback` | `project`       | Attach `--verify-path` when referencing repo files.   |
-| External service, relay, or doc pointers (non-secret)     | `reference`             | `project`       | Never copy API keys, tokens, or signing secrets.      |
+| Source Artifact                                           | `agent-memory` `kind`   | Default `scope` | Notes                                                |
+| --------------------------------------------------------- | ----------------------- | --------------- | ---------------------------------------------------- |
+| User-global memory files or personal instruction notes    | `user` or `feedback`    | `user`          | Split independent preferences into separate memories |
+| Project-local notes under `.dsh/` or `.deepseek-harness/` | `project` or `feedback` | `project`       | Attach `--verify-path` when referencing repo files   |
+| External service, relay, or doc pointers (non-secret)     | `reference`             | `project`       | Never copy API keys, tokens, or signing secrets      |
 
 ## What to Migrate and What to Leave in Place
 
 - **Migrate**:
 
-  - Durable memory notes and personal workflow guidance stored under DSH config, data, `.dsh/`, or `.deepseek-harness/` directories
+  - Durable memory notes and personal workflow guidance stored under DSH config, data, `.dsh/`, or `.deepseek-harness/` directories.
 
 - **Skip or leave in place**:
 
-  - Checked-in `<repo>/AGENTS.md` and `.agents/skills/<name>/SKILL.md`
-  - Provider relay configs (`cordis.patch.yml`, `config.yml`, `settings.json`), signing files, API keys, tokens, Cordis plugins, and raw session databases
+  - Checked-in `<repo>/AGENTS.md` and `.agents/skills/<name>/SKILL.md`.
+  - Provider relay configs (`cordis.patch.yml`, `config.yml`, `settings.json`), signing files, API keys, tokens, Cordis plugins, and raw session databases.
 
 ## Provenance
 
