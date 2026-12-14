@@ -48,14 +48,14 @@ pub(super) fn build_prompt_sections(
     let project_md = render_active_scope_index(store, MemoryScope::Project, now)?;
     let mut content = String::new();
     if let Some(project_index) = project_md {
-        _ = writedoc! { content, "
+        _ = writedoc! {content, "
             ## Project Memory
 
             {project_index}
         "};
     }
     if let Some(user_index) = user_md {
-        _ = writedoc! { content, "
+        _ = writedoc! {content, "
             ## User Memory
 
             {user_index}

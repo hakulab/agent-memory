@@ -272,7 +272,7 @@ pub(super) fn format_status(status: &StatusOutput) -> String {
     _ = writeln!(out, "project_key: {project_key}");
     write_scope_status(&mut out, "project", &status.project);
     write_scope_status(&mut out, "user", &status.user);
-    _ = writedoc! { out, "
+    _ = writedoc! {out, "
         cache_db:    {cache_path} (exists={cache_exists}, size={cache_size}B)
         dream_state: sessions_since_last={sessions_since_last} consolidated_count={consolidated_count} last_consolidated_at={last}
     "};
@@ -301,7 +301,7 @@ fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
     let max_lines = scope.memory_md.max_lines;
     let bytes = scope.memory_md.bytes;
     let max_bytes = scope.memory_md.max_bytes;
-    _ = writedoc! { out, "
+    _ = writedoc! {out, "
         {label}: total={total} (active={active} stale={stale} superseded={superseded} expired={expired} unmarked_expired={unmarked_expired})
           kinds: user={user} feedback={feedback} project={project} reference={reference}
           MEMORY.md: exists={exists} lines={lines}/{max_lines} bytes={bytes}/{max_bytes}

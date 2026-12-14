@@ -6,7 +6,7 @@ use jiff::SignedDuration;
 
 use super::*;
 use crate::cli::commands::{CacheDbStatus, KindCounts, MemoryMdStatus};
-use crate::dream::{BackupReport, MemoryMdHealth, StoreHealthSnapshot};
+use crate::dream::{BackupReport, MemoryMdHealth, OversizedMemory, StoreHealthSnapshot};
 use crate::gc::GcEntry;
 use crate::index::SyncReport;
 use crate::model::{Frontmatter, MemoryKind, MemoryScope, MemoryStatus, StatusCounts, VerifySpec};
@@ -276,7 +276,7 @@ fn format_status_includes_last_consolidated_at() {
     };
     let ts: Timestamp = "2026-03-10T12:00:00Z".parse().unwrap();
     let mut project = empty_scope_status();
-    project.oversized.push(crate::dream::OversizedMemory {
+    project.oversized.push(OversizedMemory {
         slug: "large-note".to_owned(),
         scope: MemoryScope::Project,
         bytes: 9_000,
