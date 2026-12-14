@@ -67,13 +67,6 @@ impl Store {
         Ok(memory)
     }
 
-    /// Creates a new memory file atomically without refreshing `MEMORY.md`.
-    pub(crate) fn create_without_rebuild(&self, input: NewMemory) -> Result<Memory> {
-        let scope = input.scope;
-        let _lock = self.lock_scope(scope)?;
-        self.create_unlocked(input)
-    }
-
     /// Reads and parses a single memory by `scope` and `slug`.
     pub fn get(&self, scope: MemoryScope, slug: &str) -> Result<Memory> {
         validate_slug(slug)?;

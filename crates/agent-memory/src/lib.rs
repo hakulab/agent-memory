@@ -11,7 +11,6 @@ pub mod index;
 pub mod jsonrpc;
 pub mod markdown;
 pub mod mcp;
-pub mod migrate;
 pub mod model;
 pub mod ox_plugin;
 pub mod paths;
@@ -40,10 +39,6 @@ pub use index::{MemoryIndex, SearchHit, SearchQuery, SyncReport};
 pub use markdown::{
     MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, parse_memory, render_memory, render_memory_md,
     slugify, validate_slug,
-};
-pub use migrate::{
-    MigrateAction, MigrateClaudeOptions, MigrateEntry, MigrateReport, discover_claude_memory_dir,
-    encode_claude_project_path, map_claude_type, migrate_claude,
 };
 pub use model::{
     Frontmatter, Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory,

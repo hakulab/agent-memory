@@ -212,7 +212,7 @@ fn write_read_list_supersede_and_delete_lifecycle() {
 }
 
 #[test]
-fn search_index_verify_gc_and_migrate_claude_end_to_end() {
+fn search_index_verify_and_gc_end_to_end() {
     let env = TestEnv::new();
     let repo = env.work_dir();
 
@@ -257,42 +257,11 @@ fn search_index_verify_gc_and_migrate_claude_end_to_end() {
 
     let gc_prune = parse_json(&env.cmd(&["--json", "gc", "--prune", "--include-stale"]));
     assert_eq!(gc_prune["deleted"], 1);
-
-    let claude_dir = env.temp.path().join("claude-mem");
-    fs::create_dir_all(&claude_dir).unwrap();
-    fs::write(claude_dir.join("MEMORY.md"), "# Index\n").unwrap();
-    fs::write(
-        claude_dir.join("feedback_style.md"),
-        indoc! {"
-            ---
-            name: Feedback Style
-            description: Keep diffs focused
-            type: feedback
-            ---
-
-            Prefer small commits.
-            "
-        },
-    )
-    .unwrap();
-
-    let migrated = parse_json(&env.cmd(&[
-        "--json",
-        "migrate-claude",
-        "--from",
-        claude_dir.to_str().unwrap(),
-    ]));
-    assert_eq!(migrated["imported"], 1);
-    assert_eq!(migrated["skipped_index"], 1);
 }
 
 #[test]
 fn human_output_renders_subcommands_cleanly() {
     let env = TestEnv::new();
-    let claude_dir = env.temp.path().join("claude-human");
-    fs::create_dir_all(&claude_dir).unwrap();
-    fs::write(claude_dir.join("MEMORY.md"), "# Index\n").unwrap();
-    fs::write(claude_dir.join("note.md"), "# Note\n\nBody.\n").unwrap();
 
     let resolve = env.cmd(&["resolve"]);
     assert!(resolve.status.success());
@@ -350,9 +319,16 @@ fn human_output_renders_subcommands_cleanly() {
     assert!(gc.status.success());
     assert!(String::from_utf8_lossy(&gc.stdout).contains("deleted=1"));
 
-    let migrate = env.cmd(&["migrate-claude", "--from", claude_dir.to_str().unwrap()]);
-    assert!(migrate.status.success());
-    assert!(String::from_utf8_lossy(&migrate.stdout).contains("imported=1"));
+    let note = env.cmd(&[
+        "write",
+        "--name",
+        "Note",
+        "--description",
+        "Original note",
+        "--body",
+        "Body.\n",
+    ]);
+    assert!(note.status.success());
 
     let supersede = env.cmd(&[
         "supersede",

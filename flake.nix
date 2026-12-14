@@ -64,6 +64,11 @@
           buildInputs = [ pkgs.sqlite ];
           nativeCheckInputs = [ pkgs.git ];
 
+          postInstall = ''
+            mkdir -p "$out/share/agent-memory/skills"
+            cp -r ./skills/. "$out/share/agent-memory/skills/"
+          '';
+
           meta = {
             description = "Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding agents";
             homepage = "https://github.com/hakulab/agent-memory";
@@ -87,6 +92,21 @@
             platforms = agent-memory.meta.platforms;
           };
         };
+
+        skills =
+          pkgs.runCommand "agent-memory-skills-${version}"
+            {
+              meta = {
+                description = "Bundled agent skills for agent-memory";
+                homepage = agent-memory.meta.homepage;
+                license = agent-memory.meta.license;
+                platforms = pkgs.lib.platforms.all;
+              };
+            }
+            ''
+              mkdir -p "$out/share/agent-memory"
+              cp -r ${pkgs.lib.cleanSource ./skills} "$out/share/agent-memory/skills"
+            '';
 
         # ------------------------------------------------------------------------------------------
         # Pre-commit Hooks
@@ -127,7 +147,7 @@
         # Packages
         # ------------------------------------------------------------------------------------------
         packages = {
-          inherit agent-memory ox-plugin-memory;
+          inherit agent-memory ox-plugin-memory skills;
           default = agent-memory;
         };
 
@@ -137,6 +157,7 @@
         checks = {
           package = self.packages.${system}.default;
           ox-plugin-memory = self.packages.${system}.ox-plugin-memory;
+          skills = self.packages.${system}.skills;
         };
 
         # ------------------------------------------------------------------------------------------
@@ -167,6 +188,13 @@
       # Overlays
       # --------------------------------------------------------------------------------------------
       overlays.default =
-        _final: prev: builtins.removeAttrs self.packages.${prev.stdenv.hostPlatform.system} [ "default" ];
+        _final: prev:
+        let
+          packages = self.packages.${prev.stdenv.hostPlatform.system};
+        in
+        {
+          inherit (packages) agent-memory ox-plugin-memory;
+          agent-memory-skills = packages.skills;
+        };
     };
 }

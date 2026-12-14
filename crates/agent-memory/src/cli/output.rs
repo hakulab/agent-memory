@@ -11,7 +11,6 @@ use crate::error::Result;
 use crate::gc::{GcAction, GcReport};
 use crate::hooks::{HookOutcome, format_hook_output};
 use crate::index::SearchHit;
-use crate::migrate::{MigrateAction, MigrateReport};
 use crate::model::Memory;
 use crate::paths::StorePaths;
 use crate::state::DreamState;
@@ -319,37 +318,6 @@ fn format_status(status: &StatusOutput) -> String {
         "dream_state: sessions_since_last={sessions_since_last} consolidated_count={consolidated_count} last_consolidated_at={last}"
     );
     out
-}
-
-pub(crate) fn print_migrate_claude(report: &MigrateReport, json: bool) -> Result<()> {
-    if json {
-        return print_json(report);
-    }
-
-    println!(
-        "migrate-claude: source={} imported={} would_import={} skipped_existing={} skipped_index={} failed={}",
-        report.source_dir.display(),
-        report.imported,
-        report.would_import,
-        report.skipped_existing,
-        report.skipped_index,
-        report.failed
-    );
-    for entry in &report.entries {
-        let action = match entry.action {
-            MigrateAction::Imported => "imported",
-            MigrateAction::WouldImport => "would_import",
-            MigrateAction::SkippedExisting => "skipped_existing",
-            MigrateAction::SkippedIndex => "skipped_index",
-            MigrateAction::Failed => "failed",
-        };
-        let slug = entry.slug.as_deref().unwrap_or("-");
-        println!("  {slug} ({}): {action}", entry.source_path.display());
-        if let Some(detail) = &entry.detail {
-            println!("    detail: {detail}");
-        }
-    }
-    Ok(())
 }
 
 fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {

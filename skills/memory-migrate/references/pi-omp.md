@@ -1,0 +1,45 @@
+# Pi / OMP Source Reference
+
+Scan Pi (`~/.pi/`) and Oh My Pi (`~/.omp/`) user-global and workspace-local directories for durable notes and personal rules, then migrate them into `agent-memory`.
+
+## Source Paths to Scan
+
+Check both user-global and project-local locations:
+
+- **User-global directories**:
+
+  - `~/.omp/agent/` (personal `AGENTS.md`, `SYSTEM.md`, and any memory or note Markdown files)
+  - `~/.pi/agent/` (personal `AGENTS.md`, `SYSTEM.md`, and any memory or note Markdown files)
+
+- **Project-local directories**:
+
+  - `<repo>/.omp/`
+  - `<repo>/.pi/`
+  - `<repo>/.agents/` (personal notes or local memory files, skipping reusable `skills/` and checked-in shared prompts)
+
+## Kind and Scope Mapping
+
+| Source Artifact                                     | `agent-memory` `kind`    | Default `scope` | Notes                                         |
+| --------------------------------------------------- | ------------------------ | --------------- | --------------------------------------------- |
+| Personal rules in `~/.omp/agent/` or `~/.pi/agent/` | `feedback` or `semantic` | `user`          | Use `feedback` for behavioral corrections     |
+| Project notes in `.omp/`, `.pi/`, or `.agents/`     | `semantic`               | `project`       | Use `reference` for links to external systems |
+| Time-bounded task or debugging notes                | `episodic`               | `project`       | Attach `--ttl` (such as `14d` or `30d`)       |
+
+## What to Migrate and What to Leave in Place
+
+- **Migrate**:
+
+  - Durable memory files and personal workflow preferences under `~/.omp/agent/`, `~/.pi/agent/`, `.omp/`, `.pi/`, and `.agents/`.
+
+- **Skip or leave in place**:
+
+  - `~/.omp/agent/sessions/`: these are session transcripts that `agent-memory dream --preflight` scans read-only automatically. Do not import transcripts directly as memories.
+  - Checked-in repository `AGENTS.md`, `.agents/skills/`, and shared team configuration files.
+  - Extension source code, `node_modules/`, and provider credential files.
+
+## Provenance
+
+Attach these flags on every migrated entry:
+
+- `--tag migrated-from-pi-omp`
+- `--source pi-omp:<path>` (use `~` for `$HOME` prefixes, for example `pi-omp:~/.omp/agent/AGENTS.md`)
