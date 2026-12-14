@@ -575,3 +575,38 @@ fn inspect_cache_db(path: &Path) -> Result<CacheDbStatus> {
         Err(err) => Err(err.into()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::test_support::test_env;
+
+    #[test]
+    fn serve_rejects_missing_or_dual_transport_flags() {
+        let temp = TempDir::new().unwrap();
+        let env = test_env(&temp);
+        let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+        let ctx = CliContext {
+            cwd: temp.path().to_path_buf(),
+            env,
+            paths,
+            json: false,
+        };
+
+        for args in [
+            ServeArgs {
+                mcp: false,
+                ox_plugin: false,
+            },
+            ServeArgs {
+                mcp: true,
+                ox_plugin: true,
+            },
+        ] {
+            let err = serve(&ctx, &args).unwrap_err();
+            assert!(matches!(err, Error::InvalidArgument(_)));
+        }
+    }
+}
