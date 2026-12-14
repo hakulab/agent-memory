@@ -299,13 +299,12 @@ fn search_snippet_matches_across_name_description_and_body_columns() {
 
         assert_eq!(hits.len(), 1, "expected one hit for `{query_text}`");
         assert_eq!(hits[0].slug, expected_slug);
+        let snippet = &hits[0].snippet;
         assert!(
-            hits[0]
-                .snippet
+            snippet
                 .as_deref()
-                .is_some_and(|snippet| snippet.contains(expected_highlight)),
-            "expected snippet for `{query_text}` to contain `{expected_highlight}`, got {:?}",
-            hits[0].snippet
+                .is_some_and(|text| text.contains(expected_highlight)),
+            "expected snippet for `{query_text}` to contain `{expected_highlight}`, got {snippet:?}"
         );
     }
 }
@@ -343,13 +342,12 @@ fn search_matches_cjk_substrings_via_trigram() {
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].slug, "harness-migration");
     assert!(hits[0].score > 0.0);
+    let snippet = &hits[0].snippet;
     assert!(
-        hits[0]
-            .snippet
+        snippet
             .as_deref()
-            .is_some_and(|snippet| snippet.contains("[记忆迁移]")),
-        "expected highlighted CJK snippet, got {:?}",
-        hits[0].snippet
+            .is_some_and(|text| text.contains("[记忆迁移]")),
+        "expected highlighted CJK snippet, got {snippet:?}"
     );
 }
 

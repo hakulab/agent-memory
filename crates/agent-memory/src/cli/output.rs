@@ -18,13 +18,7 @@ use crate::state::DreamState;
 use crate::verify::{VerifyOutcome, VerifyReport};
 
 pub(crate) fn print_resolve(paths: &StorePaths, json: bool) -> Result<()> {
-    if json {
-        return print_json(paths);
-    }
-
-    let formatted = format_resolve(paths);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(paths, json, format_resolve)
 }
 
 fn format_resolve(paths: &StorePaths) -> String {
@@ -42,13 +36,7 @@ fn format_resolve(paths: &StorePaths) -> String {
 }
 
 pub(crate) fn print_list(memories: &[Memory], now: Timestamp, json: bool) -> Result<()> {
-    if json {
-        return print_json(memories);
-    }
-
-    let formatted = format_list(memories, now);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(memories, json, |items| format_list(items, now))
 }
 
 fn format_list(memories: &[Memory], now: Timestamp) -> String {
@@ -74,13 +62,7 @@ fn format_list(memories: &[Memory], now: Timestamp) -> String {
 }
 
 pub(crate) fn print_read(memory: &Memory, now: Timestamp, json: bool) -> Result<()> {
-    if json {
-        return print_json(memory);
-    }
-
-    let formatted = format_read(memory, now);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(memory, json, |item| format_read(item, now))
 }
 
 fn format_read(memory: &Memory, now: Timestamp) -> String {
@@ -119,13 +101,7 @@ fn format_read(memory: &Memory, now: Timestamp) -> String {
 }
 
 pub(crate) fn print_write(memory: &Memory, json: bool) -> Result<()> {
-    if json {
-        return print_json(memory);
-    }
-
-    let formatted = format_write(memory);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(memory, json, format_write)
 }
 
 fn format_write(memory: &Memory) -> String {
@@ -135,13 +111,7 @@ fn format_write(memory: &Memory) -> String {
 }
 
 pub(crate) fn print_supersede(out: &SupersedeOutput, json: bool) -> Result<()> {
-    if json {
-        return print_json(out);
-    }
-
-    let formatted = format_supersede(out);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(out, json, format_supersede)
 }
 
 fn format_supersede(out: &SupersedeOutput) -> String {
@@ -152,13 +122,7 @@ fn format_supersede(out: &SupersedeOutput) -> String {
 }
 
 pub(crate) fn print_delete(out: &DeleteOutput, json: bool) -> Result<()> {
-    if json {
-        return print_json(out);
-    }
-
-    let formatted = format_delete(out);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(out, json, format_delete)
 }
 
 fn format_delete(out: &DeleteOutput) -> String {
@@ -168,13 +132,7 @@ fn format_delete(out: &DeleteOutput) -> String {
 }
 
 pub(crate) fn print_search(hits: &[SearchHit], json: bool) -> Result<()> {
-    if json {
-        return print_json(hits);
-    }
-
-    let formatted = format_search(hits);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(hits, json, format_search)
 }
 
 fn format_search(hits: &[SearchHit]) -> String {
@@ -203,13 +161,7 @@ fn format_search(hits: &[SearchHit]) -> String {
 }
 
 pub(crate) fn print_verify(report: &VerifyReport, json: bool) -> Result<()> {
-    if json {
-        return print_json(report);
-    }
-
-    let formatted = format_verify(report);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(report, json, format_verify)
 }
 
 fn format_verify(report: &VerifyReport) -> String {
@@ -222,13 +174,10 @@ fn format_verify(report: &VerifyReport) -> String {
         "verified: checked={checked} clean={clean} drifted={drifted} skipped={skipped} applied={applied}\n"
     );
     for entry in &report.entries {
-        if entry.outcome == VerifyOutcome::Skipped {
-            continue;
-        }
         let label = match entry.outcome {
             VerifyOutcome::Clean => "clean",
             VerifyOutcome::Drifted => "drifted",
-            VerifyOutcome::Skipped => "skipped",
+            VerifyOutcome::Skipped => continue,
         };
         let slug = &entry.slug;
         let scope = entry.scope;
@@ -241,13 +190,7 @@ fn format_verify(report: &VerifyReport) -> String {
 }
 
 pub(crate) fn print_index(out: &IndexOutput, json: bool) -> Result<()> {
-    if json {
-        return print_json(out);
-    }
-
-    let formatted = format_index(out);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(out, json, format_index)
 }
 
 fn format_index(out: &IndexOutput) -> String {
@@ -270,13 +213,7 @@ fn format_index(out: &IndexOutput) -> String {
 }
 
 pub(crate) fn print_gc(report: &GcReport, json: bool) -> Result<()> {
-    if json {
-        return print_json(report);
-    }
-
-    let formatted = format_gc(report);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(report, json, format_gc)
 }
 
 fn format_gc(report: &GcReport) -> String {
@@ -298,13 +235,7 @@ fn format_gc(report: &GcReport) -> String {
 }
 
 pub(crate) fn print_dream_preflight(report: &DreamPreflightReport, json: bool) -> Result<()> {
-    if json {
-        return print_json(report);
-    }
-
-    let formatted = format_dream_preflight(report);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(report, json, format_dream_preflight)
 }
 
 fn format_dream_preflight(report: &DreamPreflightReport) -> String {
@@ -333,13 +264,7 @@ fn format_dream_preflight(report: &DreamPreflightReport) -> String {
 }
 
 pub(crate) fn print_dream_complete(state: &DreamState, json: bool) -> Result<()> {
-    if json {
-        return print_json(state);
-    }
-
-    let formatted = format_dream_complete(state);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(state, json, format_dream_complete)
 }
 
 fn format_dream_complete(state: &DreamState) -> String {
@@ -366,13 +291,7 @@ pub(crate) fn print_hook(outcome: &HookOutcome, json: bool) -> Result<()> {
 }
 
 pub(crate) fn print_status(status: &StatusOutput, json: bool) -> Result<()> {
-    if json {
-        return print_json(status);
-    }
-
-    let formatted = format_status(status);
-    print!("{formatted}");
-    Ok(())
+    print_or_json(status, json, format_status)
 }
 
 fn format_status(status: &StatusOutput) -> String {
@@ -440,6 +359,20 @@ fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
     }
 }
 
+fn print_or_json<T: Serialize + ?Sized>(
+    value: &T,
+    json: bool,
+    format: impl FnOnce(&T) -> String,
+) -> Result<()> {
+    if json {
+        return print_json(value);
+    }
+
+    let formatted = format(value);
+    print!("{formatted}");
+    Ok(())
+}
+
 fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     let rendered = serde_json::to_string_pretty(value)?;
     println!("{rendered}");
@@ -502,6 +435,7 @@ mod tests {
             "Expires after one hour",
             created,
         );
+        memory.frontmatter.tags = vec!["temp".to_owned(), "ops".to_owned()];
         memory.frontmatter.expires_at = Some(expires);
         memory.body = "Temporary note.\n".to_owned();
 
@@ -516,6 +450,7 @@ mod tests {
         kind:        project
         status:      active
         updated_at:  2026-03-01T00:00:00Z
+        tags:        temp, ops
         expires_at:  2026-03-01T01:00:00Z
 
         Temporary note.

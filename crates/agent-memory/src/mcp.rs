@@ -144,10 +144,7 @@ mod tests {
         block_on_test(async {
             let mut session = McpSession::start(&temp);
 
-            let init = session
-                .request(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}"#)
-                .await;
-            assert_eq!(init.id, json!(1));
+            let init = session.initialize().await;
             let init_result = init.result.as_ref().unwrap();
             assert_eq!(init_result["serverInfo"]["name"], "agent-memory");
             assert_eq!(
@@ -155,9 +152,6 @@ mod tests {
                 env!("CARGO_PKG_VERSION")
             );
             assert!(init_result["capabilities"]["tools"].is_object());
-            session
-                .send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
-                .await;
 
             let list_tools = session
                 .request(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
@@ -289,13 +283,14 @@ mod tests {
             }
         }
 
-        async fn initialize(&mut self) {
+        async fn initialize(&mut self) -> Response {
             let init = self
                 .request(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}"#)
                 .await;
             assert_eq!(init.id, json!(1));
             self.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
                 .await;
+            init
         }
 
         async fn send(&mut self, line: &str) {

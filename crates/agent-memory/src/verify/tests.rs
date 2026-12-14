@@ -114,7 +114,7 @@ fn verify_searches_symbols_in_git_repo_including_leading_dash_patterns() {
     let (temp, store) = test_store();
     let repo = temp.path().join("repo");
     fs::create_dir_all(&repo).unwrap();
-    let _head = init_repo(&repo);
+    _ = init_repo(&repo);
     fs::write(repo.join("src/flags.txt"), "flag=--strict-mode\n").unwrap();
     run_git(&repo, &["add", "src/flags.txt"]);
     run_git(&repo, &["commit", "-m", "add flag"]);

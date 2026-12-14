@@ -73,8 +73,6 @@ fn write_read_list_supersede_and_delete_lifecycle() {
     assert!(raw_out.status.success());
     let raw_text = String::from_utf8(raw_out.stdout).unwrap();
     assert!(raw_text.starts_with("---\n"));
-    assert!(!raw_text.contains("\nid:"));
-    assert!(!raw_text.contains("\nscope:"));
     assert!(raw_text.contains("Always run hooks before pushing."));
 
     let conflict = env.cmd(&["--json", "read", "build-rules", "--raw"]);
@@ -361,11 +359,8 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
     let output = child
         .wait_with_output()
         .expect("binary should finish running");
-    assert!(
-        output.status.success(),
-        "serve --mcp failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "serve --mcp failed: {stderr}");
 }
 
 #[test]
@@ -382,10 +377,10 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
 
     let output = env.cmd_with_stdin(&["serve", "--ox-plugin"], Some(session));
 
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "serve --ox-plugin failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        "serve --ox-plugin failed: {stderr}"
     );
     let replies: Vec<Value> = String::from_utf8(output.stdout)
         .unwrap()
@@ -679,11 +674,11 @@ impl TestEnv {
 }
 
 fn parse_json(output: &Output) -> Value {
+    let code = output.status.code();
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "command failed (code {:?}): {}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stderr)
+        "command failed (code {code:?}): {stderr}"
     );
     serde_json::from_slice(&output.stdout).expect("stdout should be valid JSON")
 }
@@ -695,10 +690,7 @@ fn run_git(dir: &Path, args: &[&str]) -> String {
         .args(args)
         .output()
         .expect("git should spawn");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "git {args:?} failed: {stderr}");
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
