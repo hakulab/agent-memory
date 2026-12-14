@@ -76,7 +76,7 @@ Treat all transcript stores as strictly read-only:
    Apply targeted mutations while keeping total active entries flat or smaller:
 
    - **Merge duplicates**: combine overlapping memories into one focused entry with `agent-memory write` (or `memory_write`) and remove redundant duplicates with `agent-memory delete <slug>`.
-   - **Supersede contradictions and drifted entries**: verify stale claims against the current repository, update accurate entries with refreshed `--verify-path`, `--verify-symbol`, and `--verified-commit` targets, or replace outdated entries with `agent-memory supersede <old-slug>` (or `memory_supersede`).
+   - **Supersede contradictions and drifted entries**: verify stale claims against the current repository and replace any `stale` or outdated entry with `agent-memory supersede <old-slug>` (or `memory_supersede`) so the replacement entry is `active` with refreshed `--verify-path`, `--verify-symbol`, and `--verified-commit` targets. Reserve in-place `agent-memory write` (or `memory_write`) updates for entries that are still `active`, since `write` preserves an existing `stale` status.
    - **Prune expired and inactive noise**: delete one-off scratch notes and run `agent-memory gc --prune` when appropriate.
    - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope`, `--kind`, `--ttl` (for time-bounded notes), and verification targets.
 

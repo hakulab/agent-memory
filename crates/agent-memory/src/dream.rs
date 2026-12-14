@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use indoc::formatdoc;
+use indoc::{formatdoc, indoc};
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -266,11 +266,12 @@ pub fn render_consolidation_prompt(
     append_drifted_and_expired_sections(&mut out, verify, gc);
     append_graduation_targets_section(&mut out, graduation_targets);
 
-    out.push_str(
-        "\n## Completion\n\n\
-         After applying consolidation edits, run `agent-memory dream --complete` to record the \
-         completed run and reset the session counter.\n",
-    );
+    out.push_str(indoc! {"
+
+        ## Completion
+
+        After applying consolidation edits, run `agent-memory dream --complete` to record the completed run and reset the session counter.
+    "});
 
     out
 }
@@ -415,11 +416,13 @@ fn append_graduation_targets_section(out: &mut String, graduation_targets: &[Gra
         return;
     }
 
-    out.push_str("\n## Graduation Targets\n\n");
-    out.push_str(
-        "When a durable memory has stabilized and belongs in permanent documentation or \
-         configuration, route it to the matching tier:\n\n",
-    );
+    out.push_str(indoc! {"
+
+        ## Graduation Targets
+
+        When a durable memory has stabilized and belongs in permanent documentation or configuration, route it to the matching tier:
+
+    "});
     for target in graduation_targets {
         let name = &target.name;
         let destination = &target.destination;
@@ -474,59 +477,6 @@ mod tests {
         verify_paths: Vec<&str>,
     ) -> crate::model::Memory {
         seed_memory_in_scope(store, MemoryScope::Project, slug, ttl, verify_paths)
-    }
-
-    #[test]
-    fn create_backup_copies_both_scopes_disambiguates_same_second_and_prunes_oldest() {
-        let (_temp, store) = test_store();
-        seed_memory(&store, "alpha", None, vec![]);
-        seed_memory_in_scope(&store, MemoryScope::User, "user-note", None, vec![]);
-
-        let t1: Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
-        let t2: Timestamp = "2026-04-02T10:00:00Z".parse().unwrap();
-
-        let b1 = create_backup(&store, None, t1, 2).unwrap();
-        let b2 = create_backup(&store, None, t1, 2).unwrap();
-        let b3 = create_backup(&store, Some(MemoryScope::User), t2, 2).unwrap();
-
-        assert_ne!(b1.backup_dir, b2.backup_dir);
-        assert_eq!(b1.files_copied, 4);
-        assert_eq!(b1.pruned_backups, 0);
-        assert_eq!(b2.pruned_backups, 0);
-        assert_eq!(b3.files_copied, 2);
-        assert_eq!(b3.pruned_backups, 1);
-        assert!(!b1.backup_dir.exists());
-        assert!(b2.backup_dir.join("project/MEMORY.md").is_file());
-        assert!(b2.backup_dir.join("project/memories/alpha.md").is_file());
-        assert!(b2.backup_dir.join("user/MEMORY.md").is_file());
-        assert!(b2.backup_dir.join("user/memories/user-note.md").is_file());
-        assert!(!b3.backup_dir.join("project").exists());
-        assert!(b3.backup_dir.join("user/memories/user-note.md").is_file());
-    }
-
-    #[test]
-    fn complete_dream_advances_state_and_respects_consolidation_lock() {
-        let (_temp, store) = test_store();
-        store
-            .save_dream_state(&DreamState {
-                sessions_since_last: 7,
-                consolidated_count: 2,
-                ..DreamState::default()
-            })
-            .unwrap();
-
-        let now: Timestamp = "2026-04-12T15:30:00Z".parse().unwrap();
-        let held_lock = store.try_lock_consolidate().unwrap();
-        let contended = complete_dream(&store, now);
-        assert!(matches!(contended, Err(Error::LockContended(_))));
-        drop(held_lock);
-
-        let updated = complete_dream(&store, now).unwrap();
-
-        assert_eq!(updated.last_consolidated_at, Some(now));
-        assert_eq!(updated.sessions_since_last, 0);
-        assert_eq!(updated.consolidated_count, 3);
-        assert_eq!(store.load_dream_state().unwrap(), updated);
     }
 
     #[test]
@@ -627,6 +577,59 @@ mod tests {
         );
 
         assert!(matches!(contended, Err(Error::LockContended(_))));
+    }
+
+    #[test]
+    fn complete_dream_advances_state_and_respects_consolidation_lock() {
+        let (_temp, store) = test_store();
+        store
+            .save_dream_state(&DreamState {
+                sessions_since_last: 7,
+                consolidated_count: 2,
+                ..DreamState::default()
+            })
+            .unwrap();
+
+        let now: Timestamp = "2026-04-12T15:30:00Z".parse().unwrap();
+        let held_lock = store.try_lock_consolidate().unwrap();
+        let contended = complete_dream(&store, now);
+        assert!(matches!(contended, Err(Error::LockContended(_))));
+        drop(held_lock);
+
+        let updated = complete_dream(&store, now).unwrap();
+
+        assert_eq!(updated.last_consolidated_at, Some(now));
+        assert_eq!(updated.sessions_since_last, 0);
+        assert_eq!(updated.consolidated_count, 3);
+        assert_eq!(store.load_dream_state().unwrap(), updated);
+    }
+
+    #[test]
+    fn create_backup_copies_both_scopes_disambiguates_same_second_and_prunes_oldest() {
+        let (_temp, store) = test_store();
+        seed_memory(&store, "alpha", None, vec![]);
+        seed_memory_in_scope(&store, MemoryScope::User, "user-note", None, vec![]);
+
+        let t1: Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
+        let t2: Timestamp = "2026-04-02T10:00:00Z".parse().unwrap();
+
+        let b1 = create_backup(&store, None, t1, 2).unwrap();
+        let b2 = create_backup(&store, None, t1, 2).unwrap();
+        let b3 = create_backup(&store, Some(MemoryScope::User), t2, 2).unwrap();
+
+        assert_ne!(b1.backup_dir, b2.backup_dir);
+        assert_eq!(b1.files_copied, 4);
+        assert_eq!(b1.pruned_backups, 0);
+        assert_eq!(b2.pruned_backups, 0);
+        assert_eq!(b3.files_copied, 2);
+        assert_eq!(b3.pruned_backups, 1);
+        assert!(!b1.backup_dir.exists());
+        assert!(b2.backup_dir.join("project/MEMORY.md").is_file());
+        assert!(b2.backup_dir.join("project/memories/alpha.md").is_file());
+        assert!(b2.backup_dir.join("user/MEMORY.md").is_file());
+        assert!(b2.backup_dir.join("user/memories/user-note.md").is_file());
+        assert!(!b3.backup_dir.join("project").exists());
+        assert!(b3.backup_dir.join("user/memories/user-note.md").is_file());
     }
 
     #[test]
