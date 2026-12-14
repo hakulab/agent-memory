@@ -29,17 +29,17 @@ Claude Code memory files under `memory/*.md` use optional YAML frontmatter with 
 | Claude Code `type` | `agent-memory` `kind` | Default `scope` | Notes                                                    |
 | ------------------ | --------------------- | --------------- | -------------------------------------------------------- |
 | `user`             | `user`                | `user`          | Cross-project user profile, role, or habits              |
-| `feedback`         | `feedback`            | `project`       | Use `user` scope if the rule applies across all repos    |
+| `feedback`         | `feedback`            | `project`       | Use `user` scope if the rule applies across all repos.   |
 | `project`          | `project`             | `project`       | Repository facts, decisions, or ongoing context          |
 | `reference`        | `reference`           | `project`       | Pointers to external docs, dashboards, or issue trackers |
-| _(absent)_         | `project`             | `project`       | Infer `user`, `feedback`, or `reference` when indicated  |
+| _(absent)_         | `project`             | `project`       | Infer `user`, `feedback`, or `reference` when indicated. |
 
 ## What to Migrate and What to Leave in Place
 
 - **Migrate**:
 
-  - Topic files in `~/.claude/projects/<encoded-cwd>/memory/*.md` (excluding `MEMORY.md`).
-  - Durable personal preferences or recurring workflow notes in `~/.claude/CLAUDE.md` (`user` scope) and `<repo>/CLAUDE.local.md` (`project` scope) when they represent learned memories.
+  - Topic files in `~/.claude/projects/<encoded-cwd>/memory/*.md`, excluding `MEMORY.md`
+  - Durable personal preferences or recurring workflow notes in `~/.claude/CLAUDE.md` (`user` scope) and `<repo>/CLAUDE.local.md` (`project` scope) when they represent learned memories
 
 - **Skip or leave in place**:
 

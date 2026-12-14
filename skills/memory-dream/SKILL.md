@@ -45,7 +45,7 @@ Review the preflight report before taking further action:
 
 ### Layer 2: Read-Only Transcript Inspection
 
-Inspect recent session transcripts from the user's coding-agent harnesses since `last_consolidated_at` to spot repeated corrections, durable architectural facts, or resolved investigations that belong in memory. Match all worktrees of the current repository using the paths reported by `git worktree list --porcelain`, since linked worktrees may live outside the main checkout.
+Inspect recent session transcripts from the user's coding-agent harnesses since `last_consolidated_at` to spot repeated corrections, durable architectural facts, or resolved investigations that belong in memory. Match all worktrees of the current repository using Git's worktree list, since linked worktrees may live outside the main checkout.
 
 Common harness transcript locations include:
 
@@ -83,10 +83,10 @@ Treat all transcript locations and natively managed stores such as `~/.codex/mem
 
    - **Merge duplicates**: combine overlapping memories into one focused entry with `agent-memory write` or `memory_write` and remove redundant duplicates with `agent-memory delete <slug>`.
    - **Deduplicate against active instructions**: delete memories whose rules are already recorded in the repository's `AGENTS.md` or loaded global instructions.
-   - **Resolve relative dates**: resolve relative dates such as "yesterday" or "next week" against when the memory was written, using its text, `updated_at`, or file mtime. Once the date has passed, delete the memory if the event is done or no longer applies. Otherwise, rewrite it with the absolute date.
+   - **Resolve relative dates**: resolve relative dates against when the memory was written, using its text, `updated_at`, or file mtime. Once the date has passed, delete the memory if the event is done or no longer applies. Otherwise, rewrite it with the absolute date.
    - **Apply the trigger-recurrence test**: delete memories whose triggering situation can no longer recur, such as a finished migration, a removed file, or a one-off incident, even when the recorded facts remain accurate. Keep memories that still describe live behavior or an ongoing constraint.
    - **Supersede contradictions and drifted entries**: verify stale claims against the current repository and replace any `stale` or outdated entry with `agent-memory supersede <old-slug>` or `memory_supersede` so the replacement entry is `active` with refreshed `--verify-path`, `--verify-symbol`, and `--verified-commit` targets. Reserve in-place `agent-memory write` or `memory_write` updates for entries that are still `active`, since `write` preserves an existing `stale` status.
-   - **Prune expired and inactive noise**: delete one-off scratch notes and run `agent-memory gc --prune` when appropriate.
+   - **Prune expired and inactive noise**: delete one-off scratch notes and prune expired or superseded entries with `agent-memory gc` when appropriate.
    - **Prune or split oversized topic files**: when preflight flags an oversized topic file, trim stale detail or split distinct topics into focused entries so individual memories stay concise.
    - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope`, `--kind`, `--ttl` for time-bounded notes, and verification targets.
 

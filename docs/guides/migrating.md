@@ -12,10 +12,21 @@ Install `memory-migrate` alongside `memory-dream` into your coding-agent harness
 
 ## Quick Start
 
-1. Ensure `agent-memory` is on your `PATH`, or connected as an MCP server via `agent-memory serve --mcp`.
+1. Ensure `agent-memory` is on your `PATH`, or configure it as an MCP server following [Integrations].
+
 2. Open your coding agent in the target repository and invoke `/memory-migrate`, or ask the agent to run the `memory-migrate` skill and name the source harness if you want to migrate only one.
+
 3. Review the **Create**, **Update / Supersede**, **Skip**, and **Manual follow-up** plan, then confirm to write the memories.
-4. Inspect the post-migration `agent-memory verify` and `agent-memory status` summary, or filter imported entries with `agent-memory list --tag migrated-from-<harness>`. Source files are left untouched for you to archive or delete when ready.
+
+4. Inspect verification results, store status, or imported entries after migration:
+
+   ```bash
+   agent-memory verify
+   agent-memory status
+   agent-memory list --tag migrated-from-<harness>
+   ```
+
+   Source files are left untouched for you to archive or delete when ready.
 
 ## Harness References
 
@@ -31,6 +42,7 @@ Detailed source paths, kind and scope mappings, and skip boundaries live in the 
 [Claude Code]: ../../skills/memory-migrate/references/claude-code.md
 [Codex]: ../../skills/memory-migrate/references/codex.md
 [DeepSeek Harness (DSH)]: ../../skills/memory-migrate/references/dsh.md
+[Integrations]: ../reference/integrations.md#mcp-server
 [OpenCode]: ../../skills/memory-migrate/references/opencode.md
 [Pi / OMP]: ../../skills/memory-migrate/references/pi.md
 [Storage]: ../reference/storage.md

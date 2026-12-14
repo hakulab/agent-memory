@@ -29,7 +29,7 @@ Defines ordered destinations consulted when promoting mature memories out of the
 
 | Field         | Type      | Default    | Description                                                                             |
 | ------------- | --------- | ---------- | --------------------------------------------------------------------------------------- |
-| `name`        | `string`  | Required   | Unique case-insensitive identifier for the target                                       |
+| `name`        | `string`  | Required   | Unique identifier for the target                                                        |
 | `when`        | `string`  | Required   | Criteria describing which memories qualify for this destination                         |
 | `destination` | `string`  | Required   | Target file path or description where promoted rules should land                        |
 | `delivery`    | `string`  | `proposal` | Delivery mode (`proposal`, `pr`, or `direct`) recorded in `dream --preflight` telemetry |
@@ -46,27 +46,20 @@ Each target's `delivery` and `auto_merge` fields control how `memory-dream` prom
 - `pr` with `auto_merge = true`: open a pull request targeting the destination file and merge it automatically once review and CI pass.
 - `direct`: edit the destination file directly.
 
-Built-in defaults use `delivery = "proposal"` so repository files remain untouched unless a user or repository explicitly configures `pr` or `direct`.
+Built-in defaults in [`config.rs`][config-rs] define `repo` and `global` targets using `delivery = "proposal"`, so repository files remain untouched unless a user or repository explicitly configures `pr` or `direct`.
 
-### Built-In Defaults
+### Example Override
 
 ```toml
 [dream]
-min_interval_hours = 24
-min_sessions = 5
-backup_keep = 5
+min_sessions = 10
 
 [[graduation.targets]]
-name = "repo"
-when = "Project-specific conventions, build workflows, or architectural decisions that apply to every contributor in this repository."
-destination = "AGENTS.md or project documentation in the current repository"
-delivery = "proposal"
-
-[[graduation.targets]]
-name = "global"
-when = "Cross-project habits, tool preferences, or workflow rules that apply across multiple repositories."
-destination = "User-level agent instructions or shared configuration"
-delivery = "proposal"
+name = "docs"
+when = "Stable repository conventions or architectural decisions."
+destination = "AGENTS.md"
+delivery = "pr"
+auto_merge = true
 ```
 
 ## Environment Variables

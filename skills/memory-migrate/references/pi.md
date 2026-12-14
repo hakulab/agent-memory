@@ -19,23 +19,23 @@ Check both user-global and project-local locations:
 
 ## Kind and Scope Mapping
 
-| Source Artifact                                     | `agent-memory` `kind` | Default `scope` | Notes                                         |
-| --------------------------------------------------- | --------------------- | --------------- | --------------------------------------------- |
-| Personal rules in `~/.omp/agent/` or `~/.pi/agent/` | `feedback` or `user`  | `user`          | Use `feedback` for behavioral corrections     |
-| Project notes in `.omp/`, `.pi/`, or `.agents/`     | `project`             | `project`       | Use `reference` for links to external systems |
-| Time-bounded task or debugging notes                | `project`             | `project`       | Attach `--ttl` (such as `14d` or `30d`)       |
+| Source Artifact                                     | `agent-memory` `kind` | Default `scope` | Notes                                          |
+| --------------------------------------------------- | --------------------- | --------------- | ---------------------------------------------- |
+| Personal rules in `~/.omp/agent/` or `~/.pi/agent/` | `feedback` or `user`  | `user`          | Use `feedback` for behavioral corrections.     |
+| Project notes in `.omp/`, `.pi/`, or `.agents/`     | `project`             | `project`       | Use `reference` for links to external systems. |
+| Time-bounded task or debugging notes                | `project`             | `project`       | Attach `--ttl`, such as `14d` or `30d`.        |
 
 ## What to Migrate and What to Leave in Place
 
 - **Migrate**:
 
-  - Durable memory files and personal workflow preferences under `~/.omp/agent/`, `~/.pi/agent/`, `.omp/`, `.pi/`, and `.agents/`.
+  - Durable memory files and personal workflow preferences under `~/.omp/agent/`, `~/.pi/agent/`, `.omp/`, `.pi/`, and `.agents/`
 
 - **Skip or leave in place**:
 
   - `~/.omp/agent/sessions/`: inspect these session transcripts read-only during Auto-Dream via the `memory-dream` skill, and do not import raw transcripts directly as memories.
-  - Checked-in repository `AGENTS.md`, `.agents/skills/`, and shared team configuration files.
-  - Extension source code, `node_modules/`, and provider credential files.
+  - Checked-in repository `AGENTS.md`, `.agents/skills/`, and shared team configuration files
+  - Extension source code, `node_modules/`, and provider credential files
 
 ## Provenance
 

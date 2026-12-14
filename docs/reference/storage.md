@@ -87,13 +87,21 @@ When present, the `verify` block carries up to four optional subfields:
 
 ## Size Bounds
 
-`MEMORY.md` lists active memories ordered by `updated_at DESC`, breaking ties by `slug ASC`. Rendering enforces hard bounds of **150 lines** and **8 KiB** (`8192` UTF-8 bytes) so prompt injection stays predictable across harnesses. Run `agent-memory index --memory-md` to regenerate both scope indexes.
+`MEMORY.md` lists active memories ordered by `updated_at DESC`, breaking ties by `slug ASC`. Rendering enforces hard bounds of **150 lines** and **8 KiB** (`8192` UTF-8 bytes) so prompt injection stays predictable across harnesses. Regenerate both scope indexes with:
+
+```bash
+agent-memory index --memory-md
+```
 
 `agent-memory status`, `agent-memory dream --preflight`, and the `oxide-code` plugin's `/memory status` command flag individual topic files under `memories/<slug>.md` exceeding **8 KiB** (`8192` UTF-8 bytes) as advisories to prune or split during consolidation.
 
 ## Search Index
 
-The search cache at `index.sqlite` indexes active and historical memories with SQLite FTS5 and BM25 ranking. Because all canonical state lives in Markdown files, `index.sqlite` can be deleted or rebuilt at any time with `agent-memory index --rebuild`.
+The search cache at `index.sqlite` indexes active and historical memories with SQLite FTS5 and BM25 ranking. Because all canonical state lives in Markdown files, `index.sqlite` can be deleted or rebuilt at any time:
+
+```bash
+agent-memory index --rebuild
+```
 
 ## Verification
 
