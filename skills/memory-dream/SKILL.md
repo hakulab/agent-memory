@@ -15,8 +15,16 @@ Run periodic memory consolidation for `agent-memory` using the `agent-memory` CL
 ## Safety Invariants
 
 - **Preflight before mutation**: always run `agent-memory dream --preflight` before writing, superseding, deleting, or pruning any memory so `agent-memory` serializes preflight with `consolidate.lock` and creates a rolling backup snapshot under `backups/`. Because `consolidate.lock` is released before `--preflight` returns and re-acquired during `dream --complete`, re-read entries before rewriting them in Layer 3.
-- **Per-target graduation delivery**: follow each configured graduation target's `delivery` and `auto_merge` policy when promoting mature memories. Targets with `proposal` (the default) stay read-only and are reported in the final summary without modifying repository files. Targets with `pr` and `auto_merge = false` open a pull request targeting the destination file and wait for user approval. Targets with `pr` and `auto_merge = true` open a pull request targeting the destination file and merge it automatically once review and CI pass. Targets with `direct` edit the destination file directly.
+
+- **Per-target graduation delivery**: follow each configured graduation target's `delivery` and `auto_merge` policy when promoting mature memories:
+
+  - `proposal` (default): stay read-only and report the proposal in the final summary without modifying repository files.
+  - `pr` with `auto_merge = false`: open a pull request targeting the destination file and wait for user approval.
+  - `pr` with `auto_merge = true`: open a pull request targeting the destination file and merge it automatically once review and CI pass.
+  - `direct`: edit the destination file directly.
+
 - **Shrink-or-hold bias**: aim for net-negative or net-zero memory growth. Prioritize merging duplicates, superseding drifted entries, and pruning stale or one-off noise, and add a new memory only when recent sessions reveal a durable, non-obvious fact not already covered by code or checked-in docs.
+
 - **Secret safety**: never copy plaintext API keys, tokens, passwords, private keys, or credential blobs from transcripts or working files into memories.
 
 ## Three-Layer Auto-Dream Workflow
@@ -60,7 +68,7 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
 
 - Check which locations exist on this machine and filter sessions to the current repository's worktree paths modified since `last_consolidated_at`.
 - For Codex, start with condensed `~/.codex/memories/rollout_summaries/*.md` filtered by `cwd:` and inspect raw rollouts under `~/.codex/sessions/` only when a summary lacks needed detail.
-- Choose whatever read-only inspection method fits each harness's on-disk format (such as read-only SQLite queries or targeted JSONL filtering) and avoid loading entire raw transcripts into context.
+- Choose whatever read-only inspection method fits each harness's on-disk format and avoid loading entire raw transcripts into context.
 - Skip transcripts if none exist for this repository or if recent sessions add no durable facts.
 
 ### Layer 3: Shrink-or-Hold Consolidation and Completion
@@ -113,9 +121,9 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
 
    Present a concise summary covering:
 
-   - **Store changes**: counts of merged, updated, superseded, deleted, pruned, and newly added memories, plus before / after active counts and `MEMORY.md` budget usage
+   - **Store changes**: report counts of merged, updated, superseded, deleted, pruned, and newly added memories, plus before / after active counts and `MEMORY.md` budget usage.
 
-   - **Verification status**: any remaining stale entries or broken references that need human input
+   - **Verification status**: list any remaining stale entries or broken references that need human input.
 
    - **Graduation**: handle each qualifying memory according to the per-target delivery rules in [Safety Invariants](#safety-invariants), then report its destination, action taken, and rationale in the summary. A memory qualifies for graduation only when all of these hold:
 

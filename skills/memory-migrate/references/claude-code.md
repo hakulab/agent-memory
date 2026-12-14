@@ -13,7 +13,7 @@ Check both user-global and workspace-local locations for the target directory (`
 
 ### Project Directory Path Encoding
 
-Claude Code encodes the absolute workspace path into `<encoded-cwd>` by keeping ASCII alphanumeric characters (`A-Z`, `a-z`, `0-9`) and `-` verbatim, and replacing every other character (such as `/`, `_`, `.`, or spaces) with `-`.
+Claude Code encodes the absolute workspace path into `<encoded-cwd>` by keeping ASCII alphanumeric characters (`A-Z`, `a-z`, `0-9`) and `-` verbatim, and replacing every other character with `-`.
 
 Examples:
 
