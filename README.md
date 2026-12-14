@@ -12,7 +12,7 @@ Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding ag
 - **Zero-Token Drift Verification**: Checks recorded file paths, symbols, and Git commits against the working tree and marks drifted entries stale without LLM calls (see [Storage]).
 - **Auto-Dream Consolidation**: Runs deterministic zero-token preflight (backup snapshots, drift verification, expiry marking, oversized topic advisories, and store health checks) paired with the bundled `memory-dream` skill for read-only transcript inspection, shrink-or-hold consolidation, and configurable graduation targets (see [Configuration] and [Storage]).
 - **Harness-Agnostic Integrations**: Ships a stdio MCP server (`serve --mcp`), a native `oxide-code` plugin (`ox-plugin-memory` / `serve --ox-plugin`), and CLI lifecycle hooks (`hook`) over the same seven memory tools (see [Integrations]).
-- **Bundled Model-Driven Skills**: Ships self-contained `memory-migrate` (incremental migration from Claude Code, Pi / OMP, Codex, OpenCode, and DeepSeek Harness stores) and `memory-dream` skills (see [Integrations] and [Migrating Memories]).
+- **Bundled Model-Driven Skills**: Ships self-contained `memory-migrate` (incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness stores) and `memory-dream` skills (see [Integrations] and [Migrating Memories]).
 
 ## Installation
 

@@ -18,9 +18,9 @@ Read the matching reference before scanning or translating any source store:
 | Harness                | Reference                                              | Provenance Tag              |
 | ---------------------- | ------------------------------------------------------ | --------------------------- |
 | Claude Code            | [references/claude-code.md](references/claude-code.md) | `migrated-from-claude-code` |
-| Pi / OMP               | [references/pi.md](references/pi.md)                   | `migrated-from-pi`          |
 | Codex                  | [references/codex.md](references/codex.md)             | `migrated-from-codex`       |
 | OpenCode               | [references/opencode.md](references/opencode.md)       | `migrated-from-opencode`    |
+| Pi / OMP               | [references/pi.md](references/pi.md)                   | `migrated-from-pi`          |
 | DeepSeek Harness (DSH) | [references/dsh.md](references/dsh.md)                 | `migrated-from-dsh`         |
 
 ## Target Model

@@ -58,7 +58,7 @@ You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to
 - **Slash commands (`command/invoke`)**:
 
   - `/memory [status | list | search <query> | verify]` (defaults to `status`): inspect counts, oversized (`> 8 KiB`) topic advisories, and dream state, list active memories, search via FTS5, or verify tracked targets.
-  - `/dream [status | run]` (defaults to `status`): check auto-dream gate readiness and lock state, or run zero-token preflight and return the consolidation prompt.
+  - `/dream [status | run]` (defaults to `status`): check auto-dream gate readiness and lock state, or run zero-token preflight and return the preflight telemetry report.
 
 ### `[plugins.config]` Keys
 
@@ -73,7 +73,7 @@ Supported keys in `initialize` `params.config` (defined in [`ox_plugin/protocol.
 
 Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--event <event>]` directly:
 
-- **Supported harnesses**: `claude`, `codex`, `omp`, `ox`, `generic`.
+- **Supported harnesses**: `ox`, `claude`, `codex`, `omp`, `generic`.
 - **Supported events**: `session-start`, `session-end`, `stop` (when `--event` is omitted, the event name is read from stdin JSON).
 - **Three-gate auto-dream evaluation**: `time_ready` (`hours_since_last >= min_interval_hours`), `sessions_ready` (`sessions_since_last >= min_sessions`), and `lock_free` (`consolidate.lock` is not held). When all three pass, the hook emits a consolidation nudge.
 
@@ -84,7 +84,7 @@ Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--ev
 | Skill            | Path                             | Purpose                                                                                                                                                             |
 | ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `memory-dream`   | `skills/memory-dream/SKILL.md`   | Runs three-layer Auto-Dream consolidation: `dream --preflight`, model-driven read-only transcript inspection, shrink-or-hold consolidation, and `dream --complete`. |
-| `memory-migrate` | `skills/memory-migrate/SKILL.md` | Incrementally migrates durable memories from Claude Code, Pi / OMP, Codex, OpenCode, and DeepSeek Harness (DSH) stores.                                             |
+| `memory-migrate` | `skills/memory-migrate/SKILL.md` | Incrementally migrates durable memories from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness (DSH) stores.                                             |
 
 [ox-plugin-protocol-rs]: ../../crates/agent-memory/src/ox_plugin/protocol.rs
 [tools-rs]: ../../crates/agent-memory/src/tools.rs

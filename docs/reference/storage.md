@@ -112,7 +112,7 @@ Drifted entries are marked `stale` on disk unless `--dry-run` is passed. Passing
 1. Acquires `consolidate.lock` so concurrent sessions do not overwrite each other's work (skipped under `--dry-run`).
 2. Writes a pre-consolidation snapshot into `backups/` and prunes older snapshots beyond `dream.backup_keep`.
 3. Runs deterministic drift verification, expiry marking, oversized topic file detection (`> 8 KiB`), and store health checks.
-4. Emits a consolidation prompt summarizing store health, drifted and expired entries, oversized topic files, and `[[graduation.targets]]`, with shrink-or-hold self-cleaning objectives and a reminder to run `agent-memory dream --complete` afterward. The bundled `memory-dream` skill pairs this preflight output with read-only inspection of recent session transcripts.
+4. Emits deterministic preflight telemetry summarizing store health, backup location, drifted and expired entries, oversized topic files, and `[[graduation.targets]]`, followed by a one-line pointer to the bundled `memory-dream` skill. The skill owns the consolidation workflow, read-only transcript inspection, shrink-or-hold pruning rules, and `dream --complete` completion step.
 
 After consolidation finishes, `agent-memory dream --complete` updates `dream-state.json` (resetting `sessions_since_last` and recording `last_consolidated_at`) and releases the consolidation cycle.
 
