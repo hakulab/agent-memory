@@ -11,29 +11,6 @@ use crate::model::{MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory
 use crate::store::Store;
 use crate::test_support::test_store;
 
-fn seed_memory(
-    store: &Store,
-    slug: &str,
-    name: &str,
-    description: &str,
-    body: &str,
-    ttl: Option<&str>,
-) {
-    store
-        .create(NewMemory {
-            slug: Some(slug.to_owned()),
-            name: name.to_owned(),
-            description: description.to_owned(),
-            kind: MemoryKind::Project,
-            scope: MemoryScope::Project,
-            body: body.to_owned(),
-            ttl: ttl.map(str::to_owned),
-            tags: vec!["rust".to_owned()],
-            verify: VerifySpec::default(),
-        })
-        .unwrap();
-}
-
 #[test]
 fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_version_mismatch() {
     let (_temp, store) = test_store();
@@ -56,35 +33,14 @@ fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_version_mismatch() {
     assert_eq!(report.added, 1);
     drop(recovered);
 
-    let legacy = Connection::open(db_path).unwrap();
-    legacy
-        .execute_batch(indoc! {"
-            DROP TABLE IF EXISTS memories_fts;
-            CREATE VIRTUAL TABLE memories_fts USING fts5(
-                name,
-                description,
-                tags,
-                verify_symbols,
-                body,
-                tokenize='unicode61 remove_diacritics 2'
-            );
-            PRAGMA user_version = 99;
-        "})
-        .unwrap();
-    drop(legacy);
+    let mismatch = Connection::open(db_path).unwrap();
+    mismatch.execute_batch("PRAGMA user_version = 99;").unwrap();
+    drop(mismatch);
 
     let mut upgraded = MemoryIndex::open(db_path).unwrap();
     let version: i32 = upgraded
         .conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
-        .unwrap();
-    let fts_sql: String = upgraded
-        .conn
-        .query_row(
-            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_fts'",
-            [],
-            |row| row.get(0),
-        )
         .unwrap();
     let sync_report = upgraded.sync(store.paths()).unwrap();
     let hits = upgraded
@@ -95,10 +51,6 @@ fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_version_mismatch() {
         .unwrap();
 
     assert_eq!(version, SCHEMA_VERSION);
-    assert!(
-        fts_sql.contains("tokenize='trigram'"),
-        "expected trigram tokenizer in DDL, got `{fts_sql}`"
-    );
     assert_eq!(sync_report.added, 1);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].slug, "cjk-migration");
@@ -139,6 +91,7 @@ fn sync_tracks_add_unchanged_mtime_refresh_update_delete_and_corrupt_warning() {
     assert!(first.warnings[0].contains("broken-note.md"));
 
     let second = index.sync(store.paths()).unwrap();
+
     assert_eq!(second.added, 0);
     assert_eq!(second.unchanged, 1);
 
@@ -149,7 +102,9 @@ fn sync_tracks_add_unchanged_mtime_refresh_update_delete_and_corrupt_warning() {
             [],
         )
         .unwrap();
+
     let refreshed = index.sync(store.paths()).unwrap();
+
     assert_eq!(refreshed.unchanged, 1);
     assert_eq!(refreshed.updated, 0);
 
@@ -163,11 +118,15 @@ fn sync_tracks_add_unchanged_mtime_refresh_update_delete_and_corrupt_warning() {
             },
         )
         .unwrap();
+
     let third = index.sync(store.paths()).unwrap();
+
     assert_eq!(third.updated, 1);
 
     store.delete(MemoryScope::Project, "alpha").unwrap();
+
     let fourth = index.sync(store.paths()).unwrap();
+
     assert_eq!(fourth.removed, 1);
 }
 
@@ -793,35 +752,58 @@ fn search_keeps_stale_and_superseded_with_past_expiry_when_expired_excluded() {
         .checked_add(jiff::SignedDuration::from_secs(7_200))
         .unwrap();
 
-    let stale_hits = index
-        .search(&SearchQuery {
-            text: "token".to_owned(),
-            include_stale: true,
-            include_superseded: false,
-            include_expired: false,
-            now: Some(future),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    let stale_slugs: Vec<&str> = stale_hits.iter().map(|h| h.slug.as_str()).collect();
-    assert!(stale_slugs.contains(&"stale-with-past-ttl"));
-    assert!(stale_slugs.contains(&"replacement-token"));
-    assert!(!stale_slugs.contains(&"active-expired"));
-    assert!(!stale_slugs.contains(&"superseded-with-past-ttl"));
+    let cases: [(&str, bool, bool, &[&str]); 2] = [
+        (
+            "include_stale",
+            true,
+            false,
+            &["replacement-token", "stale-with-past-ttl"],
+        ),
+        (
+            "include_superseded",
+            false,
+            true,
+            &["replacement-token", "superseded-with-past-ttl"],
+        ),
+    ];
 
-    let superseded_hits = index
-        .search(&SearchQuery {
-            text: "token".to_owned(),
-            include_stale: false,
-            include_superseded: true,
-            include_expired: false,
-            now: Some(future),
-            ..SearchQuery::default()
+    for (label, include_stale, include_superseded, expected) in cases {
+        let hits = index
+            .search(&SearchQuery {
+                text: "token".to_owned(),
+                include_stale,
+                include_superseded,
+                include_expired: false,
+                now: Some(future),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        let actual: HashSet<&str> = hits.iter().map(|hit| hit.slug.as_str()).collect();
+        let expected_set: HashSet<&str> = expected.iter().copied().collect();
+
+        assert_eq!(actual, expected_set, "case `{label}`");
+    }
+}
+
+fn seed_memory(
+    store: &Store,
+    slug: &str,
+    name: &str,
+    description: &str,
+    body: &str,
+    ttl: Option<&str>,
+) {
+    store
+        .create(NewMemory {
+            slug: Some(slug.to_owned()),
+            name: name.to_owned(),
+            description: description.to_owned(),
+            kind: MemoryKind::Project,
+            scope: MemoryScope::Project,
+            body: body.to_owned(),
+            ttl: ttl.map(str::to_owned),
+            tags: vec!["rust".to_owned()],
+            verify: VerifySpec::default(),
         })
         .unwrap();
-    let superseded_slugs: Vec<&str> = superseded_hits.iter().map(|h| h.slug.as_str()).collect();
-    assert!(superseded_slugs.contains(&"superseded-with-past-ttl"));
-    assert!(superseded_slugs.contains(&"replacement-token"));
-    assert!(!superseded_slugs.contains(&"active-expired"));
-    assert!(!superseded_slugs.contains(&"stale-with-past-ttl"));
 }

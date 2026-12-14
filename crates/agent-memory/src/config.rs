@@ -319,14 +319,19 @@ mod tests {
     }
 
     #[test]
-    fn load_config_from_paths_ignores_missing_files() {
+    fn load_config_from_paths_handles_missing_and_malformed_files() {
         let temp = TempDir::new().unwrap();
         let missing_a = temp.path().join("missing-a.toml");
         let missing_b = temp.path().join("missing-b.toml");
 
         let config = load_config_from_paths(Some(&missing_a), &[&missing_b]).unwrap();
-
         assert_eq!(config, Config::default());
+
+        let bad_path = temp.path().join("bad.toml");
+        fs::write(&bad_path, "[dream\nmin_sessions = 'not-a-number'\n").unwrap();
+
+        let err = load_config_from_paths(Some(&bad_path), &[]);
+        assert!(matches!(err, Err(Error::Toml(_))));
     }
 
     #[test]
@@ -391,16 +396,5 @@ mod tests {
                 "expected InvalidConfig for case `{label}`, got {err:?}"
             );
         }
-    }
-
-    #[test]
-    fn load_config_from_paths_returns_toml_error_on_malformed_file() {
-        let temp = TempDir::new().unwrap();
-        let bad_path = temp.path().join("bad.toml");
-        fs::write(&bad_path, "[dream\nmin_sessions = 'not-a-number'\n").unwrap();
-
-        let err = load_config_from_paths(Some(&bad_path), &[]);
-
-        assert!(matches!(err, Err(Error::Toml(_))));
     }
 }

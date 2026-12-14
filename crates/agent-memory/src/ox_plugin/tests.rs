@@ -23,135 +23,6 @@ use crate::store::Store;
 use crate::test_support::test_env;
 use crate::verify::VerifyReport;
 
-struct ChannelReader {
-    rx: Receiver<Vec<u8>>,
-    buf: Vec<u8>,
-    pos: usize,
-}
-
-impl ChannelReader {
-    fn new(rx: Receiver<Vec<u8>>) -> Self {
-        Self {
-            rx,
-            buf: Vec::new(),
-            pos: 0,
-        }
-    }
-}
-
-impl Read for ChannelReader {
-    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-        while self.pos >= self.buf.len() {
-            match self.rx.recv() {
-                Ok(chunk) => {
-                    self.buf = chunk;
-                    self.pos = 0;
-                }
-                Err(_) => return Ok(0),
-            }
-        }
-        let available = &self.buf[self.pos..];
-        let count = available.len().min(out.len());
-        out[..count].copy_from_slice(&available[..count]);
-        self.pos += count;
-        Ok(count)
-    }
-}
-
-struct ChannelWriter {
-    tx: Sender<Vec<u8>>,
-}
-
-impl Write for ChannelWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.tx
-            .send(buf.to_vec())
-            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "channel closed"))?;
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-struct MockHost {
-    to_plugin: Sender<Vec<u8>>,
-    from_plugin: BufReader<ChannelReader>,
-    handle: Option<thread::JoinHandle<io::Result<()>>>,
-}
-
-impl MockHost {
-    fn spawn(cwd: PathBuf, env: PathEnv) -> Self {
-        let (to_plugin_tx, to_plugin_rx) = mpsc::channel();
-        let (from_plugin_tx, from_plugin_rx) = mpsc::channel();
-
-        let handle = thread::spawn(move || {
-            let reader = BufReader::new(ChannelReader::new(to_plugin_rx));
-            let writer = ChannelWriter { tx: from_plugin_tx };
-            serve(reader, writer, &cwd, &env)
-        });
-
-        Self {
-            to_plugin: to_plugin_tx,
-            from_plugin: BufReader::new(ChannelReader::new(from_plugin_rx)),
-            handle: Some(handle),
-        }
-    }
-
-    fn send_json(&self, value: &Value) {
-        let mut line = serde_json::to_string(value).unwrap();
-        line.push('\n');
-        self.to_plugin.send(line.into_bytes()).unwrap();
-    }
-
-    fn recv_json(&mut self) -> Value {
-        let line = read_line(&mut self.from_plugin)
-            .unwrap()
-            .expect("plugin should emit a JSON line");
-        serde_json::from_str(&line).unwrap()
-    }
-
-    fn finish(mut self) {
-        drop(self.to_plugin);
-        if let Some(handle) = self.handle.take() {
-            handle.join().unwrap().unwrap();
-        }
-    }
-}
-
-fn run_oneway(temp: &TempDir, input: &str) -> Vec<Response> {
-    let env = test_env(temp);
-    let mut out = Vec::new();
-    serve(Cursor::new(input.as_bytes()), &mut out, temp.path(), &env).unwrap();
-
-    String::from_utf8(out)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
-fn seed_memory(temp: &TempDir, scope: MemoryScope, name: &str, description: &str) -> Store {
-    let env = test_env(temp);
-    let paths = StorePaths::resolve(temp.path(), &env).unwrap();
-    let store = Store::open(paths).unwrap();
-    store
-        .create(NewMemory {
-            slug: None,
-            name: name.to_owned(),
-            description: description.to_owned(),
-            kind: MemoryKind::Project,
-            scope,
-            body: format!("Body for {name}.\n"),
-            ttl: None,
-            tags: vec!["test".to_owned()],
-            verify: VerifySpec::default(),
-        })
-        .unwrap();
-    store
-}
-
 #[test]
 fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits() {
     let temp = TempDir::new().unwrap();
@@ -170,9 +41,32 @@ fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits()
     let manifest = responses[0].result.as_ref().unwrap();
     assert_eq!(manifest["name"], "agent-memory");
     assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
-    assert_eq!(manifest["tools"].as_array().unwrap().len(), 7);
+    let tool_names: Vec<&str> = manifest["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        tool_names,
+        vec![
+            "memory_list",
+            "memory_read",
+            "memory_write",
+            "memory_supersede",
+            "memory_search",
+            "memory_verify",
+            "memory_index",
+        ]
+    );
     assert!(manifest["tools"][0].get("input_schema").is_some());
-    assert_eq!(manifest["commands"].as_array().unwrap().len(), 2);
+    let command_names: Vec<&str> = manifest["commands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|cmd| cmd["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(command_names, vec!["memory", "dream"]);
     assert_eq!(manifest["hooks"][0]["event"], "SessionStart");
     assert_eq!(manifest["hooks"][0]["on_error"], "allow");
     assert_eq!(manifest["hooks"][1]["event"], "SessionEnd");
@@ -319,7 +213,6 @@ fn tool_call_forwards_cwd_override_and_omits_false_is_error() {
 #[test]
 fn memory_command_dispatches_status_list_search_and_verify() {
     let temp = TempDir::new().unwrap();
-    fs::write(temp.path().join("present.rs"), "pub fn alpha() {}\n").unwrap();
     let store = seed_memory(
         &temp,
         MemoryScope::Project,
@@ -353,38 +246,57 @@ fn memory_command_dispatches_status_list_search_and_verify() {
     let responses = run_oneway(&temp, input);
 
     assert_eq!(responses[0].result.as_ref().unwrap()["mode"], "markdown");
-    assert!(
-        responses[0].result.as_ref().unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .contains("**Project**: 2 total")
+    insta::assert_snapshot!(
+        responses[0].result.as_ref().unwrap()["content"].as_str().unwrap(),
+        @"
+    ## Memory Status
+
+    - **Project**: 2 total (2 active, 0 stale, 0 superseded, 0 expired)
+    - **User**: 0 total (0 active, 0 stale, 0 superseded, 0 expired)
+    - **Dream**: 0 sessions since last consolidation, 0 completed (last: never)
+    "
     );
+
     assert_eq!(
         responses[1].result.as_ref().unwrap()["description"],
         "2 active memories"
     );
-    assert!(
-        responses[1].result.as_ref().unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .contains("alpha-guide")
+    insta::assert_snapshot!(
+        responses[1].result.as_ref().unwrap()["content"].as_str().unwrap(),
+        @"
+    ## Active Memories
+
+    - `missing-target` (project, `reference`): Points to missing path
+    - `alpha-guide` (project, `project`): Describes alpha
+    "
     );
+
     assert_eq!(
         responses[2].result.as_ref().unwrap()["description"],
         "1 search hit"
     );
-    assert!(
-        responses[2].result.as_ref().unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .contains("alpha-guide")
+    insta::assert_snapshot!(
+        responses[2].result.as_ref().unwrap()["content"].as_str().unwrap(),
+        @"
+    ## Memory Search: `Alpha`
+
+    - `alpha-guide` (project, `project`): Describes alpha
+    "
     );
-    let verify_content = responses[3].result.as_ref().unwrap()["content"]
-        .as_str()
-        .unwrap();
-    assert!(verify_content.contains("1 drifted"));
-    assert!(verify_content.contains("1 drift finding"));
-    assert!(verify_content.contains("  - missing path `does-not-exist.rs`"));
+
+    insta::assert_snapshot!(
+        responses[3].result.as_ref().unwrap()["content"].as_str().unwrap(),
+        @"
+    ## Memory Verification
+
+    Verified 1 memory (0 clean, 1 drifted, 1 skipped).
+
+    Marked stale due to drift:
+
+    - `missing-target` (project): 1 drift finding
+      - missing path `does-not-exist.rs`
+    "
+    );
     assert_eq!(responses[4].result.as_ref().unwrap()["mode"], "system");
 }
 
@@ -460,6 +372,7 @@ fn memory_status_surfaces_oversized_files_as_advisory() {
 fn render_verify_report_handles_zero_single_and_multiple_clean_memories() {
     let cases = [
         (
+            "zero",
             VerifyReport {
                 checked: 0,
                 clean: 0,
@@ -467,9 +380,10 @@ fn render_verify_report_handles_zero_single_and_multiple_clean_memories() {
                 skipped: 2,
                 ..VerifyReport::default()
             },
-            "No memories with verification targets (2 skipped).",
+            "## Memory Verification\n\nNo memories with verification targets (2 skipped).\n",
         ),
         (
+            "single",
             VerifyReport {
                 checked: 1,
                 clean: 1,
@@ -478,9 +392,10 @@ fn render_verify_report_handles_zero_single_and_multiple_clean_memories() {
                 applied: true,
                 ..VerifyReport::default()
             },
-            "1 verified memory is clean (0 skipped).",
+            "## Memory Verification\n\n1 verified memory is clean (0 skipped).\n",
         ),
         (
+            "multiple",
             VerifyReport {
                 checked: 3,
                 clean: 3,
@@ -489,17 +404,14 @@ fn render_verify_report_handles_zero_single_and_multiple_clean_memories() {
                 applied: true,
                 ..VerifyReport::default()
             },
-            "All 3 verified memories are clean (1 skipped).",
+            "## Memory Verification\n\nAll 3 verified memories are clean (1 skipped).\n",
         ),
     ];
 
-    for (report, expected) in cases {
+    for (label, report, expected) in cases {
         let rendered = render_verify_report(&report);
 
-        assert!(
-            rendered.contains(expected),
-            "expected `{expected}` in:\n{rendered}"
-        );
+        assert_eq!(rendered, expected, "case `{label}`");
     }
 }
 
@@ -544,23 +456,54 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
 
     assert_eq!(responses.len(), 4);
     assert_eq!(responses[1].result.as_ref().unwrap()["mode"], "markdown");
-    assert!(
-        responses[1].result.as_ref().unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .contains("6 sessions since last consolidation")
+    insta::assert_snapshot!(
+        responses[1].result.as_ref().unwrap()["content"].as_str().unwrap(),
+        @"
+    ## Dream Status
+
+    - **Readiness**: 6 sessions since last consolidation (threshold: 5)
+    - **Lock**: unlocked
+    - **Memories**: 2 active, 0 stale, 0 expired, 0 superseded
+    - **Sessions since last**: 6 / 5
+    - **Last consolidated**: never (total runs: 0)
+    "
     );
 
     let dream_result = responses[2].result.as_ref().unwrap();
     assert_eq!(dream_result["mode"], "prompt");
     let prompt = dream_result["content"].as_str().unwrap();
-    assert!(prompt.contains("# Memory Consolidation (Dream)"));
-    assert!(prompt.contains("- Backup: `"));
-    assert!(prompt.contains("`drifted-note` (project)"));
-    assert!(prompt.contains("missing path `absent.rs`"));
-    assert!(prompt.contains("Follow the `memory-dream` skill"));
-    assert!(!prompt.contains("## Self-Cleaning Objectives"));
-    assert!(!prompt.contains("## Completion"));
+    let backups_root = store.paths().backups_dir();
+    let backup_entry = fs::read_dir(&backups_root)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let normalized_prompt = prompt.replace(&backup_entry.display().to_string(), "<BACKUP_DIR>");
+    insta::assert_snapshot!(normalized_prompt, @"
+    # Memory Consolidation (Dream)
+
+    ## Store Health
+
+    - Project memories: 2 total (1 active, 1 stale, 0 expired, 0 superseded)
+    - User memories: 0 total
+    - Project `MEMORY.md`: 3/150 lines, 96/8192 bytes
+    - Preflight checks: 1 verified (1 drifted), 0 newly marked expired
+    - Dream state: 6 sessions since last consolidation (last: never)
+    - Backup: `<BACKUP_DIR>` (3 files)
+
+    ## Drifted Memories
+
+    - `drifted-note` (project)
+      - missing path `absent.rs`
+
+    ## Graduation Targets
+
+    - **repo** (destination: `AGENTS.md or project documentation in the current repository`, delivery: `proposal`): Project-specific conventions, build workflows, or architectural decisions that apply to every contributor in this repository.
+    - **global** (destination: `User-level agent instructions or shared configuration`, delivery: `proposal`): Cross-project habits, tool preferences, or workflow rules that apply across multiple repositories.
+
+    Follow the `memory-dream` skill to consolidate these findings and complete the pass.
+    ");
     assert_eq!(store.load_dream_state().unwrap(), initial_state);
 }
 
@@ -598,20 +541,25 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
         "#},
     );
 
-    let locked_status = locked_responses[0].result.as_ref().unwrap()["content"]
-        .as_str()
-        .unwrap();
-    assert!(locked_status.contains("**Readiness**: not due"));
-    assert!(locked_status.contains("**Lock**: locked"));
+    insta::assert_snapshot!(
+        locked_responses[0].result.as_ref().unwrap()["content"].as_str().unwrap(),
+        @"
+    ## Dream Status
+
+    - **Readiness**: not due
+    - **Lock**: locked
+    - **Memories**: 1 active, 0 stale, 0 expired, 0 superseded
+    - **Sessions since last**: 2 / 2
+    - **Last consolidated**: never (total runs: 0)
+    "
+    );
     assert_eq!(
         locked_responses[1].result.as_ref().unwrap()["mode"],
         "system"
     );
-    assert!(
-        locked_responses[1].result.as_ref().unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .contains("already running")
+    insta::assert_snapshot!(
+        locked_responses[1].result.as_ref().unwrap()["content"].as_str().unwrap(),
+        @"Memory consolidation is already running in another session."
     );
 
     drop(held_lock);
@@ -624,17 +572,31 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
         "#},
     );
 
-    let default_status = unlocked_responses[0].result.as_ref().unwrap()["content"]
-        .as_str()
-        .unwrap();
-    assert!(default_status.contains("2 sessions since last consolidation"));
-    assert!(default_status.contains("**Lock**: unlocked"));
+    insta::assert_snapshot!(
+        unlocked_responses[0].result.as_ref().unwrap()["content"].as_str().unwrap(),
+        @"
+    ## Dream Status
 
-    let overridden_status = unlocked_responses[2].result.as_ref().unwrap()["content"]
-        .as_str()
-        .unwrap();
-    assert!(overridden_status.contains("**Readiness**: not due"));
-    assert!(overridden_status.contains("2 / 5"));
+    - **Readiness**: 2 sessions since last consolidation (threshold: 2)
+    - **Lock**: unlocked
+    - **Memories**: 1 active, 0 stale, 0 expired, 0 superseded
+    - **Sessions since last**: 2 / 2
+    - **Last consolidated**: never (total runs: 0)
+    "
+    );
+
+    insta::assert_snapshot!(
+        unlocked_responses[2].result.as_ref().unwrap()["content"].as_str().unwrap(),
+        @"
+    ## Dream Status
+
+    - **Readiness**: not due
+    - **Lock**: unlocked
+    - **Memories**: 1 active, 0 stale, 0 expired, 0 superseded
+    - **Sessions since last**: 2 / 5
+    - **Last consolidated**: never (total runs: 0)
+    "
+    );
 }
 
 #[test]
@@ -790,4 +752,133 @@ fn format_due_reason_formats_ready_gates_and_omits_when_not_due() {
 
         assert_eq!(actual.as_deref(), expected, "case `{name}`");
     }
+}
+
+struct ChannelReader {
+    rx: Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl ChannelReader {
+    fn new(rx: Receiver<Vec<u8>>) -> Self {
+        Self {
+            rx,
+            buf: Vec::new(),
+            pos: 0,
+        }
+    }
+}
+
+impl Read for ChannelReader {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        while self.pos >= self.buf.len() {
+            match self.rx.recv() {
+                Ok(chunk) => {
+                    self.buf = chunk;
+                    self.pos = 0;
+                }
+                Err(_) => return Ok(0),
+            }
+        }
+        let available = &self.buf[self.pos..];
+        let count = available.len().min(out.len());
+        out[..count].copy_from_slice(&available[..count]);
+        self.pos += count;
+        Ok(count)
+    }
+}
+
+struct ChannelWriter {
+    tx: Sender<Vec<u8>>,
+}
+
+impl Write for ChannelWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.tx
+            .send(buf.to_vec())
+            .map_err(|_| io::Error::new(io::ErrorKind::BrokenPipe, "channel closed"))?;
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+struct MockHost {
+    to_plugin: Sender<Vec<u8>>,
+    from_plugin: BufReader<ChannelReader>,
+    handle: Option<thread::JoinHandle<io::Result<()>>>,
+}
+
+impl MockHost {
+    fn spawn(cwd: PathBuf, env: PathEnv) -> Self {
+        let (to_plugin_tx, to_plugin_rx) = mpsc::channel();
+        let (from_plugin_tx, from_plugin_rx) = mpsc::channel();
+
+        let handle = thread::spawn(move || {
+            let reader = BufReader::new(ChannelReader::new(to_plugin_rx));
+            let writer = ChannelWriter { tx: from_plugin_tx };
+            serve(reader, writer, &cwd, &env)
+        });
+
+        Self {
+            to_plugin: to_plugin_tx,
+            from_plugin: BufReader::new(ChannelReader::new(from_plugin_rx)),
+            handle: Some(handle),
+        }
+    }
+
+    fn send_json(&self, value: &Value) {
+        let mut line = serde_json::to_string(value).unwrap();
+        line.push('\n');
+        self.to_plugin.send(line.into_bytes()).unwrap();
+    }
+
+    fn recv_json(&mut self) -> Value {
+        let line = read_line(&mut self.from_plugin)
+            .unwrap()
+            .expect("plugin should emit a JSON line");
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn finish(mut self) {
+        drop(self.to_plugin);
+        if let Some(handle) = self.handle.take() {
+            handle.join().unwrap().unwrap();
+        }
+    }
+}
+
+fn run_oneway(temp: &TempDir, input: &str) -> Vec<Response> {
+    let env = test_env(temp);
+    let mut out = Vec::new();
+    serve(Cursor::new(input.as_bytes()), &mut out, temp.path(), &env).unwrap();
+
+    String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn seed_memory(temp: &TempDir, scope: MemoryScope, name: &str, description: &str) -> Store {
+    let env = test_env(temp);
+    let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+    let store = Store::open(paths).unwrap();
+    store
+        .create(NewMemory {
+            slug: None,
+            name: name.to_owned(),
+            description: description.to_owned(),
+            kind: MemoryKind::Project,
+            scope,
+            body: format!("Body for {name}.\n"),
+            ttl: None,
+            tags: vec!["test".to_owned()],
+            verify: VerifySpec::default(),
+        })
+        .unwrap();
+    store
 }
