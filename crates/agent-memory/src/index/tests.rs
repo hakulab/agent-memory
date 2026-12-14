@@ -35,7 +35,7 @@ fn seed_memory(
 }
 
 #[test]
-fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_v1_upgrade() {
+fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_version_mismatch() {
     let (_temp, store) = test_store();
     seed_memory(
         &store,
@@ -68,8 +68,8 @@ fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_v1_upgrade() {
                 body,
                 tokenize='unicode61 remove_diacritics 2'
             );
-            PRAGMA user_version = 1;"
-        })
+            PRAGMA user_version = 99;
+        "})
         .unwrap();
     drop(legacy);
 

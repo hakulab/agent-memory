@@ -586,13 +586,11 @@ fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
     assert_eq!(applied["dry_run"], false);
     assert_eq!(applied["lock_acquired"], true);
     assert!(applied["backup"]["files_copied"].as_u64().unwrap() >= 2);
-    assert!(
-        applied["prompt"]
-            .as_str()
-            .unwrap()
-            .contains("periodic self-cleaning and refactoring")
-    );
-    assert!(applied["prompt"].as_str().unwrap().contains("**docs**"));
+    let applied_prompt = applied["prompt"].as_str().unwrap();
+    assert!(applied_prompt.contains("- Backup: `"));
+    assert!(applied_prompt.contains("Follow the `memory-dream` skill"));
+    assert!(!applied_prompt.contains("## Self-Cleaning Objectives"));
+    assert!(applied_prompt.contains("**docs**"));
 
     let human = env.cmd(&["dream", "--preflight", "--dry-run"]);
     assert!(human.status.success());

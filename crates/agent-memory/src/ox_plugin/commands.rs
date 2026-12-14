@@ -282,7 +282,7 @@ fn run_dream(
 
     Ok(PluginCommandOutput {
         content: report.prompt,
-        description: Some("Memory consolidation instructions".to_owned()),
+        description: Some("Memory consolidation preflight".to_owned()),
         mode: PluginCommandOutputMode::Prompt,
     })
 }

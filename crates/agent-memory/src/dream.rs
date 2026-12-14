@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use indoc::{formatdoc, indoc, writedoc};
+use indoc::formatdoc;
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -88,8 +88,8 @@ pub struct DreamPreflightReport {
 }
 
 /// Runs the zero-token dream preflight: locks consolidation, backs up selected scope memories,
-/// verifies drifted entries, marks expired entries, computes store health, and renders a
-/// consolidation prompt without advancing [`DreamState`].
+/// verifies drifted entries, marks expired entries, computes store health, and renders the
+/// preflight telemetry prompt without advancing [`DreamState`].
 pub fn run_preflight(
     store: &Store,
     config: &Config,
@@ -142,6 +142,7 @@ pub fn run_preflight(
     let health = compute_health(store, opts.now)?;
 
     let prompt = render_consolidation_prompt(
+        backup.as_ref(),
         &health,
         &verify,
         &gc,
@@ -226,8 +227,9 @@ pub fn create_backup(
     })
 }
 
-/// Renders the natural-language consolidation prompt from preflight results and graduation rules.
+/// Renders deterministic preflight telemetry and a pointer to the `memory-dream` skill.
 pub fn render_consolidation_prompt(
+    backup: Option<&BackupReport>,
     health: &StoreHealthSnapshot,
     verify: &VerifyReport,
     gc: &GcReport,
@@ -255,8 +257,6 @@ pub fn render_consolidation_prompt(
     let mut out = formatdoc! {"
         # Memory Consolidation (Dream)
 
-        Perform periodic self-cleaning and refactoring of the memory store so it stays accurate and concise.
-
         ## Store Health
 
         - Project memories: {project_total} total ({project_active} active, {project_stale} stale, {project_expired} expired, {project_superseded} superseded)
@@ -266,35 +266,24 @@ pub fn render_consolidation_prompt(
         - Dream state: {sessions_since_last} sessions since last consolidation (last: {last_consolidated})
     "};
 
+    if let Some(backup) = backup {
+        let backup_dir = backup.backup_dir.display();
+        let files_copied = backup.files_copied;
+        _ = writeln!(out, "- Backup: `{backup_dir}` ({files_copied} files)");
+    }
+
     if !health.oversized_memories.is_empty() {
         let count = health.oversized_memories.len();
         _ = writeln!(out, "- Oversized topic files (> 8 KiB): {count}");
     }
 
-    _ = writedoc! {
-        out,
-        "
-
-        ## Self-Cleaning Objectives
-
-        1. Shrink and refactor existing memories so the store trends leaner over time.
-        2. Merge overlapping or duplicate notes into one clear entry.
-        3. Supersede outdated or contradicted memories so conflicting guidance does not remain active.
-        4. Prune expired, stale, and one-off session notes that no longer earn their keep.
-        5. Keep `MEMORY.md` under {md_max_lines} lines and {md_max_bytes} bytes with crisp one-line descriptions.
-        "
-    };
-
     append_drifted_and_expired_sections(&mut out, verify, gc);
     append_oversized_section(&mut out, &health.oversized_memories);
     append_graduation_targets_section(&mut out, graduation_targets);
 
-    out.push_str(indoc! {"
-
-        ## Completion
-
-        After applying consolidation edits, run `agent-memory dream --complete` to record the completed run and reset the session counter.
-    "});
+    out.push_str(
+        "\nFollow the `memory-dream` skill to consolidate these findings and complete the pass.\n",
+    );
 
     out
 }
@@ -478,13 +467,7 @@ fn append_oversized_section(out: &mut String, oversized: &[OversizedMemory]) {
         return;
     }
 
-    out.push_str(indoc! {"
-
-        ## Oversized Memories
-
-        Consider pruning or splitting these topic files so they stay concise:
-
-    "});
+    out.push_str("\n## Oversized Memories\n\n");
     for entry in oversized {
         let slug = &entry.slug;
         let scope = entry.scope;
@@ -498,13 +481,7 @@ fn append_graduation_targets_section(out: &mut String, graduation_targets: &[Gra
         return;
     }
 
-    out.push_str(indoc! {"
-
-        ## Graduation Targets
-
-        When a durable memory has stabilized and belongs in permanent documentation or configuration, route it to the matching tier:
-
-    "});
+    out.push_str("\n## Graduation Targets\n\n");
     for target in graduation_targets {
         let name = &target.name;
         let destination = &target.destination;
@@ -594,22 +571,24 @@ mod tests {
         .unwrap();
 
         assert!(report.lock_acquired);
-        assert!(report.backup.is_some());
+        let backup = report.backup.as_ref().unwrap();
         assert_eq!(report.verify.drifted, 1);
         assert_eq!(report.gc.marked_expired, 1);
         assert_eq!(report.health.project_stale, 1);
         assert_eq!(report.health.project_expired, 1);
-        assert!(
-            report
-                .prompt
-                .contains("periodic self-cleaning and refactoring")
-        );
+        assert!(report.prompt.contains(&format!(
+            "- Backup: `{}` ({} files)",
+            backup.backup_dir.display(),
+            backup.files_copied
+        )));
         assert!(report.prompt.contains("## Drifted Memories"));
         assert!(report.prompt.contains("`drifted` (project)"));
         assert!(report.prompt.contains("missing path `missing.rs`"));
         assert!(report.prompt.contains("## Expired Memories"));
         assert!(report.prompt.contains("`expiring` (project)"));
-        assert!(report.prompt.contains("agent-memory dream --complete"));
+        assert!(report.prompt.contains("Follow the `memory-dream` skill"));
+        assert!(!report.prompt.contains("## Self-Cleaning Objectives"));
+        assert!(!report.prompt.contains("## Completion"));
         assert!(report.prompt.contains("**repo**"));
         assert!(report.prompt.contains("**global**"));
         assert_eq!(store.load_dream_state().unwrap(), initial_state);
@@ -716,6 +695,11 @@ mod tests {
 
     #[test]
     fn render_consolidation_prompt_includes_custom_graduation_targets() {
+        let backup = BackupReport {
+            backup_dir: PathBuf::from("/home/u/.local/share/agent-memory/backups/20260412T153000Z"),
+            files_copied: 4,
+            pruned_backups: 0,
+        };
         let health = StoreHealthSnapshot {
             project_total: 3,
             project_active: 2,
@@ -741,6 +725,7 @@ mod tests {
         }];
 
         let prompt = render_consolidation_prompt(
+            Some(&backup),
             &health,
             &VerifyReport::default(),
             &GcReport::default(),
@@ -751,8 +736,6 @@ mod tests {
         insta::assert_snapshot!(prompt, @"
         # Memory Consolidation (Dream)
 
-        Perform periodic self-cleaning and refactoring of the memory store so it stays accurate and concise.
-
         ## Store Health
 
         - Project memories: 3 total (2 active, 1 stale, 0 expired, 0 superseded)
@@ -760,24 +743,13 @@ mod tests {
         - Project `MEMORY.md`: 12/150 lines, 512/8192 bytes
         - Preflight checks: 0 verified (0 drifted), 0 newly marked expired
         - Dream state: 0 sessions since last consolidation (last: never)
-
-        ## Self-Cleaning Objectives
-
-        1. Shrink and refactor existing memories so the store trends leaner over time.
-        2. Merge overlapping or duplicate notes into one clear entry.
-        3. Supersede outdated or contradicted memories so conflicting guidance does not remain active.
-        4. Prune expired, stale, and one-off session notes that no longer earn their keep.
-        5. Keep `MEMORY.md` under 150 lines and 8192 bytes with crisp one-line descriptions.
+        - Backup: `/home/u/.local/share/agent-memory/backups/20260412T153000Z` (4 files)
 
         ## Graduation Targets
 
-        When a durable memory has stabilized and belongs in permanent documentation or configuration, route it to the matching tier:
-
         - **handbook** (destination: `docs/handbook.md`, delivery: `pr`): Team-wide release procedures.
 
-        ## Completion
-
-        After applying consolidation edits, run `agent-memory dream --complete` to record the completed run and reset the session counter.
+        Follow the `memory-dream` skill to consolidate these findings and complete the pass.
         ");
     }
 
