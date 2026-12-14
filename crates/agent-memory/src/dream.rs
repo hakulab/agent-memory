@@ -572,15 +572,17 @@ mod tests {
 
         assert!(report.lock_acquired);
         let backup = report.backup.as_ref().unwrap();
+        let backup_dir = backup.backup_dir.display();
+        let files_copied = backup.files_copied;
         assert_eq!(report.verify.drifted, 1);
         assert_eq!(report.gc.marked_expired, 1);
         assert_eq!(report.health.project_stale, 1);
         assert_eq!(report.health.project_expired, 1);
-        assert!(report.prompt.contains(&format!(
-            "- Backup: `{}` ({} files)",
-            backup.backup_dir.display(),
-            backup.files_copied
-        )));
+        assert!(
+            report
+                .prompt
+                .contains(&format!("- Backup: `{backup_dir}` ({files_copied} files)"))
+        );
         assert!(report.prompt.contains("## Drifted Memories"));
         assert!(report.prompt.contains("`drifted` (project)"));
         assert!(report.prompt.contains("missing path `missing.rs`"));
