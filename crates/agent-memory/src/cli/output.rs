@@ -394,8 +394,9 @@ mod tests {
     use crate::dream::{BackupReport, MemoryMdHealth, StoreHealthSnapshot};
     use crate::gc::GcEntry;
     use crate::index::SyncReport;
-    use crate::model::StatusCounts;
-    use crate::model::{Frontmatter, MemoryKind, MemoryScope, MemoryStatus, VerifySpec};
+    use crate::model::{
+        Frontmatter, MemoryKind, MemoryScope, MemoryStatus, StatusCounts, VerifySpec,
+    };
     use crate::paths::{ProjectKey, ProjectKeySource};
     use crate::verify::{DriftReason, VerifyEntry};
 

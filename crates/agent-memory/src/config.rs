@@ -70,8 +70,7 @@ impl Default for GraduationConfig {
             targets: vec![
                 GraduationTarget {
                     name: "repo".to_owned(),
-                    when: "Project-specific conventions, build workflows, or architectural \
-                           decisions that apply to every contributor in this repository."
+                    when: "Project-specific conventions, build workflows, or architectural decisions that apply to every contributor in this repository."
                         .to_owned(),
                     destination: "AGENTS.md or project documentation in the current repository"
                         .to_owned(),
@@ -79,8 +78,7 @@ impl Default for GraduationConfig {
                 },
                 GraduationTarget {
                     name: "global".to_owned(),
-                    when: "Cross-project habits, tool preferences, or workflow rules that apply \
-                           across multiple repositories."
+                    when: "Cross-project habits, tool preferences, or workflow rules that apply across multiple repositories."
                         .to_owned(),
                     destination: "User-level agent instructions or shared configuration".to_owned(),
                     delivery: DeliveryPolicy::Proposal,
@@ -261,12 +259,14 @@ mod tests {
         fs::create_dir_all(global_path.parent().unwrap()).unwrap();
         fs::write(
             &global_path,
-            indoc! {"
+            indoc! {
+                "
                 [dream]
                 min_interval_hours = 12
                 min_sessions = 3
                 backup_keep = 8
-            "},
+                "
+            },
         )
         .unwrap();
 
@@ -274,17 +274,20 @@ mod tests {
         fs::create_dir_all(project_path.parent().unwrap()).unwrap();
         fs::write(
             &project_path,
-            indoc! {"
+            indoc! {
+                "
                 [dream]
                 min_sessions = 7
-            "},
+                "
+            },
         )
         .unwrap();
 
         let repo_path = work.join(".agent-memory.toml");
         fs::write(
             &repo_path,
-            indoc! {r#"
+            indoc! {
+                r#"
                 [dream]
                 backup_keep = 10
 
@@ -299,7 +302,8 @@ mod tests {
                 when = "Shared engineering conventions."
                 destination = "team-handbook/rules.md"
                 delivery = "direct"
-            "#},
+                "#
+            },
         )
         .unwrap();
 
