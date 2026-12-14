@@ -19,7 +19,7 @@ pub(crate) const DEFAULT_MIN_INTERVAL_HOURS: u64 = 24;
 pub(crate) const DEFAULT_MIN_SESSIONS: u64 = 5;
 
 /// Default number of pre-consolidation backup snapshots retained on disk.
-pub const DEFAULT_BACKUP_KEEP: usize = 5;
+const DEFAULT_BACKUP_KEEP: usize = 5;
 
 /// Delivery mechanism used when graduating a durable memory into its destination.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

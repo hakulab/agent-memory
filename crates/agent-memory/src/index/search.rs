@@ -22,32 +22,40 @@ const INDEXED_COLUMNS: [(&str, f64); 5] = [
     ("m.body", 1.0),
 ];
 
-const SEARCH_FTS_SELECT_SQL: &str = indoc! {"
+const SEARCH_FTS_SELECT_SQL: &str = indoc! {
+    "
     SELECT m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires_at,
            -bm25(memories_fts, 10.0, 8.0, 5.0, 4.0, 1.0) AS score,
            snippet(memories_fts, -1, '[', ']', '...', 16) AS snippet
     FROM memories_fts
     JOIN memories m ON m.id = memories_fts.rowid
-"};
+    "
+};
 
-const SEARCH_BROWSE_SELECT_SQL: &str = indoc! {"
+const SEARCH_BROWSE_SELECT_SQL: &str = indoc! {
+    "
     SELECT m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires_at,
            0.0 AS score, NULL AS snippet
     FROM memories m
-"};
+    "
+};
 
-const SEARCH_LIKE_SELECT_PREFIX_SQL: &str = indoc! {"
+const SEARCH_LIKE_SELECT_PREFIX_SQL: &str = indoc! {
+    "
     SELECT m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires_at,
            (
-"};
+    "
+};
 
-const SEARCH_LIKE_FROM_SQL: &str = indoc! {"
+const SEARCH_LIKE_FROM_SQL: &str = indoc! {
+    "
     ) AS score, NULL AS snippet
     FROM memories m
-"};
+    "
+};
 
 pub(super) fn search(conn: &Connection, query: &SearchQuery) -> Result<Vec<SearchHit>> {
     let limit = query.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
@@ -126,11 +134,14 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64, limit: usize) -> (String, 
         push_in_condition(&mut conditions, &mut values, "m.kind", &kinds);
     }
 
-    if !conditions.is_empty() {
-        sql.push_str("WHERE ");
-        sql.push_str(&conditions.join(" AND "));
-        sql.push('\n');
+    sql.push_str("WHERE ");
+    for (idx, condition) in conditions.iter().enumerate() {
+        if idx > 0 {
+            sql.push_str(" AND ");
+        }
+        sql.push_str(condition);
     }
+    sql.push('\n');
 
     if has_text {
         sql.push_str("ORDER BY score DESC, m.updated_at_ms DESC, m.slug ASC");

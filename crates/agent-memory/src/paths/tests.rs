@@ -1,11 +1,11 @@
 //! Unit tests for store path resolution and project key derivation.
 
 use std::os::unix::fs::symlink;
-use std::process::Command;
 
 use tempfile::TempDir;
 
 use super::*;
+use crate::test_support::{init_git_repo, run_git};
 
 #[test]
 fn path_env_helpers_prefer_xdg_and_fall_back_to_home() {
@@ -97,36 +97,6 @@ fn resolve_override_dir_is_stable_before_and_after_creation_through_symlink() {
 
     assert_eq!(before.project_key, after.project_key);
     assert_eq!(before.project_dir, after.project_dir);
-}
-
-#[test]
-fn canonicalize_with_missing_tail_resolves_dot_and_parent_segments() {
-    let temp = TempDir::new().unwrap();
-    let canonical_root = fs::canonicalize(temp.path()).unwrap();
-
-    let with_dot_and_parent = temp
-        .path()
-        .join("missing")
-        .join(".")
-        .join("nested")
-        .join("..")
-        .join("target");
-    assert_eq!(
-        canonicalize_with_missing_tail(&with_dot_and_parent),
-        canonical_root.join("missing").join("target")
-    );
-
-    let cancels_missing = temp.path().join("missing").join("..");
-    assert_eq!(
-        canonicalize_with_missing_tail(&cancels_missing),
-        canonical_root
-    );
-
-    let escapes_root = Path::new("/nonexistent-agent-memory-root/../../..").join("kept");
-    assert_eq!(
-        canonicalize_with_missing_tail(&escapes_root),
-        PathBuf::from("/kept")
-    );
 }
 
 #[test]
@@ -263,22 +233,32 @@ fn normalize_git_remote_unifies_ssh_https_and_http_urls() {
     }
 }
 
-fn run_git(dir: &Path, args: &[&str]) {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .expect("git command should spawn");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "git {args:?} failed: {stderr}");
-}
+#[test]
+fn canonicalize_with_missing_tail_resolves_dot_and_parent_segments() {
+    let temp = TempDir::new().unwrap();
+    let canonical_root = fs::canonicalize(temp.path()).unwrap();
 
-fn init_git_repo(dir: &Path) {
-    run_git(dir, &["init", "-b", "main"]);
-    run_git(dir, &["config", "user.name", "Test User"]);
-    run_git(dir, &["config", "user.email", "test@example.com"]);
-    fs::write(dir.join("README.md"), "hello\n").unwrap();
-    run_git(dir, &["add", "README.md"]);
-    run_git(dir, &["commit", "-m", "init"]);
+    let with_dot_and_parent = temp
+        .path()
+        .join("missing")
+        .join(".")
+        .join("nested")
+        .join("..")
+        .join("target");
+    assert_eq!(
+        canonicalize_with_missing_tail(&with_dot_and_parent),
+        canonical_root.join("missing").join("target")
+    );
+
+    let cancels_missing = temp.path().join("missing").join("..");
+    assert_eq!(
+        canonicalize_with_missing_tail(&cancels_missing),
+        canonical_root
+    );
+
+    let escapes_root = Path::new("/nonexistent-agent-memory-root/../../..").join("kept");
+    assert_eq!(
+        canonicalize_with_missing_tail(&escapes_root),
+        PathBuf::from("/kept")
+    );
 }

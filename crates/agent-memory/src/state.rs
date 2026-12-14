@@ -1,14 +1,14 @@
 //! Persistent consolidation state and advisory file locking.
 
-use std::fs::{self, File, OpenOptions, TryLockError};
+use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::fs_util::atomic_write;
+use crate::fs_util::{FileLock, atomic_write};
 
 /// Current JSON schema version for [`DreamState`].
 pub const DREAM_STATE_SCHEMA_VERSION: u32 = 1;
@@ -72,45 +72,20 @@ impl DreamState {
 /// The underlying OS file lock is unlocked and closed when dropped.
 #[derive(Debug)]
 pub struct ConsolidateLock {
-    file: File,
-    path: PathBuf,
+    lock: FileLock,
 }
 
 impl ConsolidateLock {
     /// Attempts a non-blocking exclusive lock on `path`.
     pub fn try_acquire(path: &Path) -> Result<Self> {
-        if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)?;
-        }
-
-        let file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(path)?;
-
-        match file.try_lock() {
-            Ok(()) => Ok(Self {
-                file,
-                path: path.to_path_buf(),
-            }),
-            Err(TryLockError::WouldBlock) => Err(Error::LockContended(path.to_path_buf())),
-            Err(TryLockError::Error(err)) => Err(Error::Io(err)),
-        }
+        Ok(Self {
+            lock: FileLock::try_acquire(path)?,
+        })
     }
 
     /// Returns the lock file path.
     pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for ConsolidateLock {
-    fn drop(&mut self) {
-        // Explicitly unlock before closing so a concurrent `fork` before `exec` cannot keep the
-        // open file description locked past drop.
-        _ = self.file.unlock();
+        self.lock.path()
     }
 }
 
@@ -157,6 +132,7 @@ mod tests {
         let lock_path = temp.path().join("consolidate.lock");
 
         let first = ConsolidateLock::try_acquire(&lock_path).unwrap();
+        assert_eq!(first.path(), lock_path);
         let second = ConsolidateLock::try_acquire(&lock_path);
 
         assert!(matches!(second, Err(Error::LockContended(path)) if path == lock_path));

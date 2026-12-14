@@ -53,6 +53,10 @@ pub use verify::{
 
 #[cfg(test)]
 pub(crate) mod test_support {
+    use std::fs;
+    use std::path::Path;
+    use std::process::Command;
+
     use tempfile::TempDir;
 
     use crate::paths::{PathEnv, StorePaths};
@@ -75,5 +79,27 @@ pub(crate) mod test_support {
         let paths = StorePaths::resolve(temp.path(), &env).unwrap();
         let store = Store::open(paths).unwrap();
         (temp, store)
+    }
+
+    pub(crate) fn run_git(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .output()
+            .expect("git command should spawn");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "git {args:?} failed: {stderr}");
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    pub(crate) fn init_git_repo(dir: &Path) -> String {
+        run_git(dir, &["init", "-b", "main"]);
+        run_git(dir, &["config", "user.name", "Test User"]);
+        run_git(dir, &["config", "user.email", "test@example.com"]);
+        fs::write(dir.join("README.md"), "hello\n").unwrap();
+        run_git(dir, &["add", "README.md"]);
+        run_git(dir, &["commit", "-m", "init"]);
+        run_git(dir, &["rev-parse", "HEAD"])
     }
 }

@@ -1,7 +1,7 @@
 //! Internal filesystem and hashing utilities.
 
 use std::fmt::Write as _;
-use std::fs::{self, Metadata};
+use std::fs::{self, File, Metadata, OpenOptions, TryLockError};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -17,6 +17,53 @@ pub(crate) struct MarkdownEntry {
     pub(crate) slug: String,
     pub(crate) path: PathBuf,
     pub(crate) metadata: Metadata,
+}
+
+/// Exclusive advisory file lock backed by an open OS file descriptor.
+///
+/// The underlying OS file lock is unlocked and closed when dropped.
+#[derive(Debug)]
+pub(crate) struct FileLock {
+    file: File,
+    path: PathBuf,
+}
+
+impl FileLock {
+    /// Acquires an exclusive advisory lock on `path`, blocking until available.
+    pub(crate) fn acquire_blocking(path: &Path) -> Result<Self> {
+        let file = open_lock_file(path)?;
+        file.lock()?;
+        Ok(Self {
+            file,
+            path: path.to_path_buf(),
+        })
+    }
+
+    /// Attempts a non-blocking exclusive advisory lock on `path`.
+    pub(crate) fn try_acquire(path: &Path) -> Result<Self> {
+        let file = open_lock_file(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Self {
+                file,
+                path: path.to_path_buf(),
+            }),
+            Err(TryLockError::WouldBlock) => Err(Error::LockContended(path.to_path_buf())),
+            Err(TryLockError::Error(err)) => Err(Error::Io(err)),
+        }
+    }
+
+    /// Returns the lock file path.
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        // Explicitly unlock before closing so a concurrent `fork` before `exec` cannot keep the
+        // open file description locked past drop.
+        _ = self.file.unlock();
+    }
 }
 
 /// Writes `content` to `path` atomically via a sibling temporary file and rename.
@@ -132,6 +179,19 @@ pub(crate) fn git_stdout(cwd: &Path, args: &[&str]) -> Option<String> {
 pub(crate) fn resolve_repo_root(cwd: &Path) -> PathBuf {
     git_stdout(cwd, &["rev-parse", "--show-toplevel"])
         .map_or_else(|| cwd.to_path_buf(), PathBuf::from)
+}
+
+fn open_lock_file(path: &Path) -> Result<File> {
+    if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        fs::create_dir_all(parent)?;
+    }
+
+    Ok(OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(path)?)
 }
 
 fn write_temp_file(path: &Path, content: &[u8]) -> Result<NamedTempFile> {

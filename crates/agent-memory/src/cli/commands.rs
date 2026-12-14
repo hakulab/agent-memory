@@ -25,7 +25,8 @@ use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{parse_memory, slugify, validate_slug};
 use crate::mcp;
 use crate::model::{
-    Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, VerifySpec, parse_ttl,
+    Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, StatusCounts,
+    VerifySpec, parse_ttl,
 };
 use crate::ox_plugin;
 use crate::paths::StorePaths;
@@ -34,43 +35,35 @@ use crate::store::Store;
 use crate::verify::{VerifyOptions, verify_store};
 
 #[derive(Debug, Serialize)]
-pub(crate) struct SupersedeOutput {
+pub(super) struct SupersedeOutput {
     pub superseded: Memory,
     pub replacement: Memory,
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct DeleteOutput {
+pub(super) struct DeleteOutput {
     pub deleted: bool,
     pub scope: MemoryScope,
     pub slug: String,
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct IndexOutput {
+pub(super) struct IndexOutput {
     pub sync: SyncReport,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub memory_md_paths: Vec<PathBuf>,
 }
 
 #[derive(Debug, Default, Serialize)]
-pub(crate) struct KindCounts {
+pub(super) struct KindCounts {
     pub user: usize,
     pub feedback: usize,
     pub project: usize,
     pub reference: usize,
 }
 
-#[derive(Debug, Default, Serialize)]
-pub(crate) struct StatusCounts {
-    pub active: usize,
-    pub stale: usize,
-    pub superseded: usize,
-    pub expired: usize,
-}
-
 #[derive(Debug, Serialize)]
-pub(crate) struct MemoryMdStatus {
+pub(super) struct MemoryMdStatus {
     pub path: PathBuf,
     pub exists: bool,
     pub lines: usize,
@@ -80,7 +73,7 @@ pub(crate) struct MemoryMdStatus {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct ScopeStatus {
+pub(super) struct ScopeStatus {
     pub total: usize,
     pub by_kind: KindCounts,
     pub by_status: StatusCounts,
@@ -91,14 +84,14 @@ pub(crate) struct ScopeStatus {
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct CacheDbStatus {
+pub(super) struct CacheDbStatus {
     pub path: PathBuf,
     pub exists: bool,
     pub size_bytes: u64,
 }
 
 #[derive(Debug, Serialize)]
-pub(crate) struct StatusOutput {
+pub(super) struct StatusOutput {
     pub paths: StorePaths,
     pub project: ScopeStatus,
     pub user: ScopeStatus,
@@ -106,11 +99,11 @@ pub(crate) struct StatusOutput {
     pub dream_state: DreamState,
 }
 
-pub(crate) fn resolve(ctx: &CliContext) -> Result<()> {
+pub(super) fn resolve(ctx: &CliContext) -> Result<()> {
     output::print_resolve(&ctx.paths, ctx.json)
 }
 
-pub(crate) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
+pub(super) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
     let now = Timestamp::now();
     let store = Store::from_paths(ctx.paths.clone());
     let memories = if let Some(scope) = args.scope {
@@ -147,7 +140,7 @@ pub(crate) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
     output::print_list(&filtered, now, ctx.json)
 }
 
-pub(crate) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
+pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     if args.raw && ctx.json {
         return Err(Error::InvalidArgument(
             "--raw cannot be combined with --json".to_owned(),
@@ -181,7 +174,7 @@ pub(crate) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     output::print_read(&memory, Timestamp::now(), ctx.json)
 }
 
-pub(crate) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
+pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
     let scope = MemoryScope::from(args.scope);
     let slug = match (&args.slug, &args.name) {
         (Some(slug), _) => slug.clone(),
@@ -271,7 +264,7 @@ fn write_create(
     store.create(input)
 }
 
-pub(crate) fn supersede(ctx: &CliContext, args: SupersedeArgs) -> Result<()> {
+pub(super) fn supersede(ctx: &CliContext, args: SupersedeArgs) -> Result<()> {
     let scope = MemoryScope::from(args.scope);
     let body = load_body(args.body, args.body_file.as_deref())?.unwrap_or_default();
     let store = Store::open(ctx.paths.clone())?;
@@ -303,7 +296,7 @@ pub(crate) fn supersede(ctx: &CliContext, args: SupersedeArgs) -> Result<()> {
     )
 }
 
-pub(crate) fn delete(ctx: &CliContext, args: DeleteArgs) -> Result<()> {
+pub(super) fn delete(ctx: &CliContext, args: DeleteArgs) -> Result<()> {
     let scope = MemoryScope::from(args.scope);
     let store = Store::open(ctx.paths.clone())?;
     store.delete(scope, &args.slug)?;
@@ -318,7 +311,7 @@ pub(crate) fn delete(ctx: &CliContext, args: DeleteArgs) -> Result<()> {
     )
 }
 
-pub(crate) fn search(ctx: &CliContext, args: SearchArgs) -> Result<()> {
+pub(super) fn search(ctx: &CliContext, args: SearchArgs) -> Result<()> {
     let mut index = MemoryIndex::open(&ctx.paths.cache_db)?;
     index.sync(&ctx.paths)?;
 
@@ -338,7 +331,7 @@ pub(crate) fn search(ctx: &CliContext, args: SearchArgs) -> Result<()> {
     output::print_search(&hits, ctx.json)
 }
 
-pub(crate) fn verify(ctx: &CliContext, args: VerifyArgs) -> Result<()> {
+pub(super) fn verify(ctx: &CliContext, args: VerifyArgs) -> Result<()> {
     let store = open_store(&ctx.paths, args.dry_run)?;
     let repo_root = resolve_repo_root(&ctx.cwd);
     let report = verify_store(
@@ -356,7 +349,7 @@ pub(crate) fn verify(ctx: &CliContext, args: VerifyArgs) -> Result<()> {
     output::print_verify(&report, ctx.json)
 }
 
-pub(crate) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
+pub(super) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
     let mut memory_md_paths = Vec::new();
     if args.memory_md {
         let store = Store::open(ctx.paths.clone())?;
@@ -380,7 +373,7 @@ pub(crate) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
     )
 }
 
-pub(crate) fn gc(ctx: &CliContext, args: &GcArgs) -> Result<()> {
+pub(super) fn gc(ctx: &CliContext, args: &GcArgs) -> Result<()> {
     let older_than = args.older_than.as_deref().map(parse_ttl).transpose()?;
     let store = open_store(&ctx.paths, args.dry_run)?;
     let report = run_gc(
@@ -398,7 +391,7 @@ pub(crate) fn gc(ctx: &CliContext, args: &GcArgs) -> Result<()> {
     output::print_gc(&report, ctx.json)
 }
 
-pub(crate) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
+pub(super) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
     if args.complete {
         let store = Store::open(ctx.paths.clone())?;
         let state = complete_dream(&store, Timestamp::now())?;
@@ -427,7 +420,7 @@ pub(crate) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
     output::print_dream_preflight(&report, ctx.json)
 }
 
-pub(crate) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
+pub(super) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
     let event = if let Some(event) = args.event {
         HookEvent::from(event)
     } else {
@@ -449,7 +442,7 @@ pub(crate) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
     output::print_hook(&outcome, ctx.json)
 }
 
-pub(crate) fn status(ctx: &CliContext) -> Result<()> {
+pub(super) fn status(ctx: &CliContext) -> Result<()> {
     let now = Timestamp::now();
     let project = inspect_scope_readonly(&ctx.paths, MemoryScope::Project, now)?;
     let user = inspect_scope_readonly(&ctx.paths, MemoryScope::User, now)?;
@@ -467,7 +460,7 @@ pub(crate) fn status(ctx: &CliContext) -> Result<()> {
     output::print_status(&status_out, ctx.json)
 }
 
-pub(crate) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {
+pub(super) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {
     match (args.mcp, args.ox_plugin) {
         (true, false) => {
             mcp::serve(&ctx.cwd, &ctx.env)?;
@@ -531,12 +524,7 @@ fn inspect_scope_readonly(
         if memory.frontmatter.status == MemoryStatus::Active && eff == MemoryStatus::Expired {
             expired_unmarked += 1;
         }
-        match eff {
-            MemoryStatus::Active => by_status.active += 1,
-            MemoryStatus::Stale => by_status.stale += 1,
-            MemoryStatus::Superseded => by_status.superseded += 1,
-            MemoryStatus::Expired => by_status.expired += 1,
-        }
+        by_status.record(eff);
     }
 
     let md_path = paths.memory_md(scope);

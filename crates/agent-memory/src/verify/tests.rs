@@ -4,7 +4,7 @@ use std::os::unix::fs::symlink;
 
 use super::*;
 use crate::model::{MemoryKind, NewMemory, VerifySpec};
-use crate::test_support::test_store;
+use crate::test_support::{init_git_repo, run_git, test_store};
 
 #[test]
 fn verify_store_marks_clean_refreshes_commit_and_skips_unchecked() {
@@ -270,26 +270,12 @@ fn drift_reason_display_and_format_cover_all_variants() {
     }
 }
 
-fn run_git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .expect("git command should spawn");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "git {args:?} failed: {stderr}");
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
-
 fn init_repo(dir: &Path) -> String {
-    run_git(dir, &["init", "-b", "main"]);
-    run_git(dir, &["config", "user.name", "Test User"]);
-    run_git(dir, &["config", "user.email", "test@example.com"]);
+    _ = init_git_repo(dir);
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(dir.join("src/lib.rs"), "pub fn stable_symbol() {}\n").unwrap();
-    run_git(dir, &["add", "."]);
-    run_git(dir, &["commit", "-m", "initial"]);
+    run_git(dir, &["add", "src/lib.rs"]);
+    run_git(dir, &["commit", "-m", "add src"]);
     run_git(dir, &["rev-parse", "HEAD"])
 }
 
