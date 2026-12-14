@@ -21,7 +21,8 @@ pub(crate) fn print_resolve(paths: &StorePaths, json: bool) -> Result<()> {
         return print_json(paths);
     }
 
-    print!("{}", format_resolve(paths));
+    let formatted = format_resolve(paths);
+    print!("{formatted}");
     Ok(())
 }
 
@@ -51,11 +52,13 @@ pub(crate) fn print_list(memories: &[Memory], now: Timestamp, json: bool) -> Res
 
     for memory in memories {
         let fm = &memory.frontmatter;
+        let slug = &memory.slug;
+        let scope = fm.scope;
+        let kind = fm.kind;
         let eff = memory.effective_status(now);
-        println!(
-            "{}  [{}|{}|{}]  {} - {}",
-            memory.slug, fm.scope, fm.kind, eff, fm.name, fm.description
-        );
+        let name = &fm.name;
+        let description = &fm.description;
+        println!("{slug}  [{scope}|{kind}|{eff}]  {name} - {description}");
     }
     Ok(())
 }
@@ -65,7 +68,8 @@ pub(crate) fn print_read(memory: &Memory, now: Timestamp, json: bool) -> Result<
         return print_json(memory);
     }
 
-    print!("{}", format_read(memory, now));
+    let formatted = format_read(memory, now);
+    print!("{formatted}");
     Ok(())
 }
 
@@ -110,10 +114,10 @@ pub(crate) fn print_write(memory: &Memory, json: bool) -> Result<()> {
         return print_json(memory);
     }
 
-    println!(
-        "wrote {} ({}, {})",
-        memory.slug, memory.frontmatter.scope, memory.frontmatter.id
-    );
+    let slug = &memory.slug;
+    let scope = memory.frontmatter.scope;
+    let id = &memory.frontmatter.id;
+    println!("wrote {slug} ({scope}, {id})");
     Ok(())
 }
 
@@ -122,10 +126,10 @@ pub(crate) fn print_supersede(out: &SupersedeOutput, json: bool) -> Result<()> {
         return print_json(out);
     }
 
-    println!(
-        "superseded {} -> {} ({})",
-        out.superseded.slug, out.replacement.slug, out.replacement.frontmatter.scope
-    );
+    let old_slug = &out.superseded.slug;
+    let new_slug = &out.replacement.slug;
+    let scope = out.replacement.frontmatter.scope;
+    println!("superseded {old_slug} -> {new_slug} ({scope})");
     Ok(())
 }
 
@@ -134,7 +138,9 @@ pub(crate) fn print_delete(out: &DeleteOutput, json: bool) -> Result<()> {
         return print_json(out);
     }
 
-    println!("deleted {} ({})", out.slug, out.scope);
+    let slug = &out.slug;
+    let scope = out.scope;
+    println!("deleted {slug} ({scope})");
     Ok(())
 }
 
@@ -149,10 +155,14 @@ pub(crate) fn print_search(hits: &[SearchHit], json: bool) -> Result<()> {
     }
 
     for hit in hits {
-        println!(
-            "{}  [{}|{}|{}]  ({:.2})  {} - {}",
-            hit.slug, hit.scope, hit.kind, hit.status, hit.score, hit.name, hit.description
-        );
+        let slug = &hit.slug;
+        let scope = hit.scope;
+        let kind = hit.kind;
+        let status = hit.status;
+        let hit_score = hit.score;
+        let name = &hit.name;
+        let description = &hit.description;
+        println!("{slug}  [{scope}|{kind}|{status}]  ({hit_score:.2})  {name} - {description}");
         if let Some(snippet) = &hit.snippet {
             println!("  {snippet}");
         }
@@ -165,9 +175,13 @@ pub(crate) fn print_verify(report: &VerifyReport, json: bool) -> Result<()> {
         return print_json(report);
     }
 
+    let checked = report.checked;
+    let clean = report.clean;
+    let drifted = report.drifted;
+    let skipped = report.skipped;
+    let applied = report.applied;
     println!(
-        "verified: checked={} clean={} drifted={} skipped={} applied={}",
-        report.checked, report.clean, report.drifted, report.skipped, report.applied
+        "verified: checked={checked} clean={clean} drifted={drifted} skipped={skipped} applied={applied}"
     );
     for entry in &report.entries {
         if entry.outcome == VerifyOutcome::Skipped {
@@ -178,9 +192,12 @@ pub(crate) fn print_verify(report: &VerifyReport, json: bool) -> Result<()> {
             VerifyOutcome::Drifted => "drifted",
             VerifyOutcome::Skipped => "skipped",
         };
-        println!("  {} ({}): {label}", entry.slug, entry.scope);
+        let slug = &entry.slug;
+        let scope = entry.scope;
+        println!("  {slug} ({scope}): {label}");
         for reason in &entry.reasons {
-            println!("    - {}", format_drift_reason(reason));
+            let detail = format_drift_reason(reason);
+            println!("    - {detail}");
         }
     }
     Ok(())
@@ -191,19 +208,20 @@ pub(crate) fn print_index(out: &IndexOutput, json: bool) -> Result<()> {
         return print_json(out);
     }
 
+    let added = out.sync.added;
+    let updated = out.sync.updated;
+    let removed = out.sync.removed;
+    let unchanged = out.sync.unchanged;
+    let warnings = out.sync.warnings.len();
     println!(
-        "index: added={} updated={} removed={} unchanged={} warnings={}",
-        out.sync.added,
-        out.sync.updated,
-        out.sync.removed,
-        out.sync.unchanged,
-        out.sync.warnings.len()
+        "index: added={added} updated={updated} removed={removed} unchanged={unchanged} warnings={warnings}"
     );
     for warning in &out.sync.warnings {
         println!("  warning: {warning}");
     }
     for path in &out.memory_md_paths {
-        println!("  rebuilt: {}", path.display());
+        let display = path.display();
+        println!("  rebuilt: {display}");
     }
     Ok(())
 }
@@ -213,16 +231,18 @@ pub(crate) fn print_gc(report: &GcReport, json: bool) -> Result<()> {
         return print_json(report);
     }
 
-    println!(
-        "gc: marked_expired={} deleted={} dry_run={}",
-        report.marked_expired, report.deleted, report.dry_run
-    );
+    let marked_expired = report.marked_expired;
+    let deleted = report.deleted;
+    let dry_run = report.dry_run;
+    println!("gc: marked_expired={marked_expired} deleted={deleted} dry_run={dry_run}");
     for entry in &report.entries {
         let action = match entry.action {
             GcAction::MarkedExpired => "marked_expired",
             GcAction::Deleted => "deleted",
         };
-        println!("  {} ({}): {action}", entry.slug, entry.scope);
+        let slug = &entry.slug;
+        let scope = entry.scope;
+        println!("  {slug} ({scope}): {action}");
     }
     Ok(())
 }
@@ -232,21 +252,23 @@ pub(crate) fn print_dream_preflight(report: &DreamPreflightReport, json: bool) -
         return print_json(report);
     }
 
+    let dry_run = report.dry_run;
+    let lock_acquired = report.lock_acquired;
+    let verify_drifted = report.verify.drifted;
+    let gc_expired = report.gc.marked_expired;
     println!(
-        "dream-preflight: dry_run={} lock_acquired={} verify_drifted={} gc_expired={}",
-        report.dry_run, report.lock_acquired, report.verify.drifted, report.gc.marked_expired
+        "dream-preflight: dry_run={dry_run} lock_acquired={lock_acquired} verify_drifted={verify_drifted} gc_expired={gc_expired}"
     );
     if let Some(backup) = &report.backup {
-        println!(
-            "backup: {} (files_copied={} pruned_backups={})",
-            backup.backup_dir.display(),
-            backup.files_copied,
-            backup.pruned_backups
-        );
+        let dir = backup.backup_dir.display();
+        let files_copied = backup.files_copied;
+        let pruned_backups = backup.pruned_backups;
+        println!("backup: {dir} (files_copied={files_copied} pruned_backups={pruned_backups})");
     }
     println!();
-    print!("{}", report.prompt);
-    if !report.prompt.ends_with('\n') {
+    let prompt = &report.prompt;
+    print!("{prompt}");
+    if !prompt.ends_with('\n') {
         println!();
     }
     Ok(())
@@ -285,7 +307,8 @@ pub(crate) fn print_status(status: &StatusOutput, json: bool) -> Result<()> {
         return print_json(status);
     }
 
-    print!("{}", format_status(status));
+    let formatted = format_status(status);
+    print!("{formatted}");
     Ok(())
 }
 
@@ -316,40 +339,40 @@ fn format_status(status: &StatusOutput) -> String {
     out
 }
 
+fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
+    let total = scope.total;
+    let active = scope.by_status.active;
+    let stale = scope.by_status.stale;
+    let superseded = scope.by_status.superseded;
+    let expired = scope.by_status.expired;
+    let unmarked_expired = scope.expired_unmarked;
+    _ = writeln!(
+        out,
+        "{label}: total={total} (active={active} stale={stale} superseded={superseded} expired={expired} unmarked_expired={unmarked_expired})"
+    );
+    let semantic = scope.by_kind.semantic;
+    let episodic = scope.by_kind.episodic;
+    let feedback = scope.by_kind.feedback;
+    let reference = scope.by_kind.reference;
+    _ = writeln!(
+        out,
+        "  kinds: semantic={semantic} episodic={episodic} feedback={feedback} reference={reference}"
+    );
+    let exists = scope.memory_md.exists;
+    let lines = scope.memory_md.lines;
+    let max_lines = scope.memory_md.max_lines;
+    let bytes = scope.memory_md.bytes;
+    let max_bytes = scope.memory_md.max_bytes;
+    _ = writeln!(
+        out,
+        "  MEMORY.md: exists={exists} lines={lines}/{max_lines} bytes={bytes}/{max_bytes}"
+    );
+}
+
 fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     let rendered = serde_json::to_string_pretty(value)?;
     println!("{rendered}");
     Ok(())
-}
-
-fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
-    _ = writeln!(
-        out,
-        "{label}: total={} (active={} stale={} superseded={} expired={} unmarked_expired={})",
-        scope.total,
-        scope.by_status.active,
-        scope.by_status.stale,
-        scope.by_status.superseded,
-        scope.by_status.expired,
-        scope.expired_unmarked
-    );
-    _ = writeln!(
-        out,
-        "  kinds: semantic={} episodic={} feedback={} reference={}",
-        scope.by_kind.semantic,
-        scope.by_kind.episodic,
-        scope.by_kind.feedback,
-        scope.by_kind.reference
-    );
-    _ = writeln!(
-        out,
-        "  MEMORY.md: exists={} lines={}/{} bytes={}/{}",
-        scope.memory_md.exists,
-        scope.memory_md.lines,
-        scope.memory_md.max_lines,
-        scope.memory_md.bytes,
-        scope.memory_md.max_bytes
-    );
 }
 
 #[cfg(test)]

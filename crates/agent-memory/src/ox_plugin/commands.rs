@@ -214,7 +214,7 @@ fn build_dream_status(
     let counts = count_all_memories(store, now)?;
     let dream = store.load_dream_state()?;
     let gates = evaluate_gates(store, &dream, config, now);
-    let lock_status = if gates.lock_free {
+    let lock_status = if gates.checks.lock_free {
         "unlocked"
     } else {
         "locked"

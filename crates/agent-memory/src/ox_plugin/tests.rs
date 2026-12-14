@@ -13,7 +13,7 @@ use tempfile::TempDir;
 use super::commands::render_verify_report;
 use super::prompts::format_due_reason;
 use super::serve;
-use crate::hooks::GateStatus;
+use crate::hooks::{GateChecks, GateStatus};
 use crate::jsonrpc::{self, Response, read_line};
 use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory};
 use crate::paths::{PathEnv, StorePaths};
@@ -661,9 +661,11 @@ fn format_due_reason_formats_ready_gates_and_omits_when_not_due() {
         (
             "not due",
             GateStatus {
-                time_ready: true,
-                sessions_ready: false,
-                lock_free: true,
+                checks: GateChecks {
+                    time_ready: true,
+                    sessions_ready: false,
+                    lock_free: true,
+                },
                 should_dream: false,
                 hours_since_last: Some(24),
                 sessions_since_last: 2,
@@ -675,9 +677,11 @@ fn format_due_reason_formats_ready_gates_and_omits_when_not_due() {
         (
             "first consolidation without prior timestamp",
             GateStatus {
-                time_ready: true,
-                sessions_ready: true,
-                lock_free: true,
+                checks: GateChecks {
+                    time_ready: true,
+                    sessions_ready: true,
+                    lock_free: true,
+                },
                 should_dream: true,
                 hours_since_last: None,
                 sessions_since_last: 5,
@@ -689,9 +693,11 @@ fn format_due_reason_formats_ready_gates_and_omits_when_not_due() {
         (
             "subsequent consolidation with elapsed hours",
             GateStatus {
-                time_ready: true,
-                sessions_ready: true,
-                lock_free: true,
+                checks: GateChecks {
+                    time_ready: true,
+                    sessions_ready: true,
+                    lock_free: true,
+                },
                 should_dream: true,
                 hours_since_last: Some(24),
                 sessions_since_last: 5,

@@ -76,7 +76,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
                 match parse_request(&line) {
                     Ok(req) => req,
                     Err(error_response) => {
-                        write_message(&mut self.writer, &error_response)?;
+                        write_message(&mut self.writer, error_response.as_ref())?;
                         continue;
                     }
                 }
@@ -294,7 +294,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
                     }
                     Ok(_) => {}
                     Err(error_response) => {
-                        write_message(&mut self.writer, &error_response)?;
+                        write_message(&mut self.writer, error_response.as_ref())?;
                     }
                 }
                 continue;

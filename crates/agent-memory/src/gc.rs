@@ -65,7 +65,32 @@ pub fn run_gc(store: &Store, options: &GcOptions) -> Result<GcReport> {
     };
     let mut dirty_scopes = HashSet::new();
 
-    for memory in &mut memories {
+    mark_expired_memories(
+        store,
+        options,
+        &mut memories,
+        &mut report,
+        &mut dirty_scopes,
+    )?;
+    if should_prune {
+        prune_inactive_memories(store, options, &memories, &mut report, &mut dirty_scopes)?;
+    }
+
+    for scope in dirty_scopes {
+        store.rebuild_memory_md(scope)?;
+    }
+
+    Ok(report)
+}
+
+fn mark_expired_memories(
+    store: &Store,
+    options: &GcOptions,
+    memories: &mut [Memory],
+    report: &mut GcReport,
+    dirty_scopes: &mut HashSet<MemoryScope>,
+) -> Result<()> {
+    for memory in memories {
         if memory.frontmatter.status == MemoryStatus::Active && memory.is_expired(options.now) {
             if options.dry_run {
                 memory.frontmatter.status = MemoryStatus::Expired;
@@ -87,43 +112,45 @@ pub fn run_gc(store: &Store, options: &GcOptions) -> Result<GcReport> {
             });
         }
     }
+    Ok(())
+}
 
-    if should_prune {
-        let min_age = options.older_than.unwrap_or(SignedDuration::ZERO);
-        for memory in &memories {
-            if !is_prune_candidate(memory, options.include_stale) {
-                continue;
-            }
-
-            let reference_ts = memory
-                .frontmatter
-                .invalidated_at
-                .or(memory.frontmatter.expires)
-                .unwrap_or(memory.frontmatter.updated_at);
-            let eligible = min_age <= SignedDuration::ZERO
-                || options.now.duration_since(reference_ts) >= min_age;
-            if !eligible {
-                continue;
-            }
-
-            if !options.dry_run {
-                store.delete_without_rebuild(memory.frontmatter.scope, &memory.slug)?;
-                dirty_scopes.insert(memory.frontmatter.scope);
-            }
-            report.deleted += 1;
-            report.entries.push(GcEntry {
-                slug: memory.slug.clone(),
-                scope: memory.frontmatter.scope,
-                action: GcAction::Deleted,
-            });
+fn prune_inactive_memories(
+    store: &Store,
+    options: &GcOptions,
+    memories: &[Memory],
+    report: &mut GcReport,
+    dirty_scopes: &mut HashSet<MemoryScope>,
+) -> Result<()> {
+    let min_age = options.older_than.unwrap_or(SignedDuration::ZERO);
+    for memory in memories {
+        if !is_prune_candidate(memory, options.include_stale) {
+            continue;
         }
-    }
 
-    for scope in dirty_scopes {
-        store.rebuild_memory_md(scope)?;
-    }
+        let reference_ts = memory
+            .frontmatter
+            .invalidated_at
+            .or(memory.frontmatter.expires)
+            .unwrap_or(memory.frontmatter.updated_at);
+        let eligible =
+            min_age <= SignedDuration::ZERO || options.now.duration_since(reference_ts) >= min_age;
+        if !eligible {
+            continue;
+        }
 
-    Ok(report)
+        if !options.dry_run {
+            store.delete_without_rebuild(memory.frontmatter.scope, &memory.slug)?;
+            dirty_scopes.insert(memory.frontmatter.scope);
+        }
+        report.deleted += 1;
+        report.entries.push(GcEntry {
+            slug: memory.slug.clone(),
+            scope: memory.frontmatter.scope,
+            action: GcAction::Deleted,
+        });
+    }
+    Ok(())
 }
 
 fn is_prune_candidate(memory: &Memory, include_stale: bool) -> bool {

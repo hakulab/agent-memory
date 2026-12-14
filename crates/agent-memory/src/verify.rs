@@ -62,27 +62,6 @@ pub enum DriftReason {
     },
 }
 
-/// Formats a [`DriftReason`] into a human-readable single-line explanation.
-pub fn format_drift_reason(reason: &DriftReason) -> String {
-    match reason {
-        DriftReason::InvalidPath { path, detail } => format!("invalid path `{path}`: {detail}"),
-        DriftReason::MissingPath { path } => format!("missing path `{path}`"),
-        DriftReason::InvalidCommit { commit, detail } => {
-            format!("invalid commit `{commit}`: {detail}")
-        }
-        DriftReason::CommitDrift {
-            commit,
-            commits_behind,
-            paths,
-            ..
-        } => {
-            let joined_paths = paths.join(", ");
-            format!("commit `{commit}` is {commits_behind} commit(s) behind HEAD on {joined_paths}")
-        }
-        DriftReason::MissingSymbol { symbol } => format!("missing symbol `{symbol}`"),
-    }
-}
-
 /// Verification outcome for a single memory entry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct VerifyEntry {
@@ -248,6 +227,27 @@ pub fn verify_memory(
         scope: fm.scope,
         outcome,
         reasons,
+    }
+}
+
+/// Formats a [`DriftReason`] into a human-readable single-line explanation.
+pub fn format_drift_reason(reason: &DriftReason) -> String {
+    match reason {
+        DriftReason::InvalidPath { path, detail } => format!("invalid path `{path}`: {detail}"),
+        DriftReason::MissingPath { path } => format!("missing path `{path}`"),
+        DriftReason::InvalidCommit { commit, detail } => {
+            format!("invalid commit `{commit}`: {detail}")
+        }
+        DriftReason::CommitDrift {
+            commit,
+            commits_behind,
+            paths,
+            ..
+        } => {
+            let joined_paths = paths.join(", ");
+            format!("commit `{commit}` is {commits_behind} commit(s) behind HEAD on {joined_paths}")
+        }
+        DriftReason::MissingSymbol { symbol } => format!("missing symbol `{symbol}`"),
     }
 }
 
@@ -550,11 +550,8 @@ mod tests {
             .args(args)
             .output()
             .expect("git command should spawn");
-        assert!(
-            output.status.success(),
-            "git {args:?} failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "git {args:?} failed: {stderr}");
         String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
