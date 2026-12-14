@@ -233,12 +233,8 @@ pub(crate) fn print_dream_preflight(report: &DreamPreflightReport, json: bool) -
     }
 
     println!(
-        "dream-preflight: dry_run={} lock_acquired={} verify_drifted={} gc_expired={} transcripts={}",
-        report.dry_run,
-        report.lock_acquired,
-        report.verify.drifted,
-        report.gc.marked_expired,
-        report.transcripts.transcripts.len()
+        "dream-preflight: dry_run={} lock_acquired={} verify_drifted={} gc_expired={}",
+        report.dry_run, report.lock_acquired, report.verify.drifted, report.gc.marked_expired
     );
     if let Some(backup) = &report.backup {
         println!(

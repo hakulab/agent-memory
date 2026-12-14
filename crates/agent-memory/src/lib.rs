@@ -17,7 +17,6 @@ pub mod paths;
 pub mod state;
 pub mod store;
 pub mod tools;
-pub mod transcripts;
 pub mod verify;
 
 pub use cli::Cli;
@@ -47,10 +46,6 @@ pub use model::{
 pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git_remote};
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
 pub use store::Store;
-pub use transcripts::{
-    SkippedSource, TranscriptEnv, TranscriptScanOptions, TranscriptScanReport, TranscriptSource,
-    TranscriptSummary, scan_transcripts,
-};
 pub use verify::{
     DriftReason, VerifyEntry, VerifyOptions, VerifyOutcome, VerifyReport, format_drift_reason,
     verify_memory, verify_store,

@@ -35,7 +35,7 @@ Check user-global and project-local `ox` directories for legacy memory files:
 
 - **Skip or leave in place**:
 
-  - `${XDG_DATA_HOME:-~/.local/share}/ox/sessions.db`: `agent-memory dream --preflight` reads `sessions.db` (or `$OX_SESSION_DB`) directly in read-only mode.
+  - `${XDG_DATA_HOME:-~/.local/share}/ox/sessions.db`: inspect `sessions.db` read-only during Auto-Dream via the `memory-dream` skill, and do not import raw session transcripts as memories.
   - `ox` configuration (`config.toml`, `config.d/*.toml`, `mcp.toml`, `trusted.toml`), skills, and checked-in `.ox/prompts/*.md` or `AGENTS.md`.
   - Any `api_key_file` targets or credential files.
 

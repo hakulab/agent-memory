@@ -45,7 +45,7 @@ Claude Code memory files under `memory/*.md` use optional YAML frontmatter with 
 
   - `MEMORY.md` inside `memory/`: skip the generated index file unless it contains standalone unlinked notes that do not appear in any topic file.
   - Checked-in `<repo>/CLAUDE.md`: leave repository-wide team rules in place so version-controlled instructions stay the single source of truth.
-  - Session transcripts under `~/.claude/projects/<encoded-cwd>/*.jsonl`: `agent-memory dream --preflight` scans these read-only automatically, so do not import raw transcripts as memories.
+  - Session transcripts under `~/.claude/projects/<encoded-cwd>/*.jsonl`: inspect these read-only during Auto-Dream via the `memory-dream` skill, and do not import raw transcripts as memories.
 
 ## Provenance
 

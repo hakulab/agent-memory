@@ -15,7 +15,7 @@ Every migrated memory receives `--tag migrated-from-ox-legacy` and `--source ox-
 ## What to Migrate and What to Leave in Place
 
 - **Migrate**: durable memory notes from legacy `${XDG_DATA_HOME:-~/.local/share}/ox/`, `${XDG_CONFIG_HOME:-~/.config}/ox/`, and `<repo>/.ox/` memory directories.
-- **Leave in place**: `${XDG_DATA_HOME:-~/.local/share}/ox/sessions.db` (scanned read-only by `agent-memory dream --preflight`), `ox` configuration (`config.toml`, `config.d/*.toml`, `mcp.toml`, `trusted.toml`), skills, checked-in `.ox/prompts/*.md`, `AGENTS.md`, and any `api_key_file` targets.
+- **Leave in place**: `${XDG_DATA_HOME:-~/.local/share}/ox/sessions.db` (inspected read-only during Auto-Dream via the `memory-dream` skill), `ox` configuration (`config.toml`, `config.d/*.toml`, `mcp.toml`, `trusted.toml`), skills, checked-in `.ox/prompts/*.md`, `AGENTS.md`, and any `api_key_file` targets.
 
 ## Running the Migration
 

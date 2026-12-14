@@ -16,7 +16,7 @@ Every migrated memory receives `--tag migrated-from-pi-omp` and `--source pi-omp
 ## What to Migrate and What to Leave in Place
 
 - **Migrate**: durable personal rules and project-local memory notes under `~/.omp/agent/`, `~/.pi/agent/`, `.omp/`, `.pi/`, and `.agents/`.
-- **Leave in place**: `~/.omp/agent/sessions/` transcripts (scanned read-only by `agent-memory dream --preflight`), checked-in repository `AGENTS.md`, reusable `.agents/skills/`, extension code, and provider credentials.
+- **Leave in place**: `~/.omp/agent/sessions/` transcripts (inspected read-only during Auto-Dream via the `memory-dream` skill), checked-in repository `AGENTS.md`, reusable `.agents/skills/`, extension code, and provider credentials.
 
 ## Running the Migration
 

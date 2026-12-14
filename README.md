@@ -10,9 +10,9 @@ Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding ag
 
 - **Markdown-First Storage & Bounded Prompt Index**: Stores project and user memories as plain Markdown files with YAML frontmatter, maintains a bounded `MEMORY.md` index (150 lines / 8 KiB) for prompt injection, and backs search with a rebuildable SQLite FTS5 cache using BM25 ranking (see [Storage]).
 - **Zero-Token Drift Verification**: Checks recorded file paths, symbols, and Git commits against the working tree and marks drifted entries stale without LLM calls (see [Storage]).
-- **Auto-Dream Consolidation**: Runs backup snapshots, drift verification, expiry marking, and read-only multi-harness transcript scanning (`oxide-code`, Claude Code, Codex, and OMP) before rendering a consolidation prompt with configurable graduation targets (see [Configuration]).
+- **Auto-Dream Consolidation**: Runs deterministic zero-token preflight (backup snapshots, drift verification, expiry marking, and store health checks) paired with the bundled `skills/memory-dream/` skill for read-only transcript inspection, shrink-or-hold consolidation, and configurable graduation targets (see [Configuration]).
 - **Harness-Agnostic Integrations**: Ships a stdio MCP server (`serve --mcp`), a native `oxide-code` plugin (`ox-plugin-memory` / `serve --ox-plugin`), and CLI lifecycle hooks (`hook`) over the same seven memory tools (see [Integrations]).
-- **Bundled Model-Driven Migration Skill**: Includes a self-contained `skills/memory-migrate/` skill for incrementally migrating durable memories from Claude Code, Pi / OMP, Codex, OpenCode, DeepSeek Harness (DSH), and legacy `ox` stores (see [Migrating Memories]).
+- **Bundled Model-Driven Skills**: Ships self-contained `skills/memory-migrate/` (incremental migration from Claude Code, Pi / OMP, Codex, OpenCode, DeepSeek Harness, and legacy `ox` stores) and `skills/memory-dream/` (three-layer Auto-Dream consolidation) skills (see [Integrations] and [Migrating Memories]).
 
 ## Installation
 
@@ -22,7 +22,7 @@ Run directly with Nix:
 nix run github:hakulab/agent-memory -- status
 ```
 
-Or add the flake as an input to consume `packages.${system}.default` (`agent-memory`), `packages.${system}.ox-plugin-memory` (zero-argument `agent-memory serve --ox-plugin` wrapper), `packages.${system}.skills` (bundled `memory-migrate` skill), or `overlays.default`:
+Or add the flake as an input to consume `packages.${system}.default` (`agent-memory`), `packages.${system}.ox-plugin-memory` (zero-argument `agent-memory serve --ox-plugin` wrapper), `packages.${system}.skills` (bundled `memory-migrate` and `memory-dream` skills), or `overlays.default`:
 
 ```nix
 {

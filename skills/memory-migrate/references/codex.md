@@ -36,7 +36,7 @@ Check both user-global and project-local locations:
 - **Skip or leave in place**:
 
   - Checked-in `<repo>/AGENTS.md`: keep shared repository instructions in place as the version-controlled source of truth.
-  - `~/.codex/sessions/`: `agent-memory dream --preflight` scans Codex session transcripts read-only automatically, so do not import raw transcripts.
+  - `~/.codex/sessions/`: inspect Codex session transcripts read-only during Auto-Dream via the `memory-dream` skill, and do not import raw transcripts as memories.
   - `~/.codex/auth.json`, `~/.codex/config.toml`, and any token or credential files.
 
 ## Provenance

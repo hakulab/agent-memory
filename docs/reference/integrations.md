@@ -1,6 +1,6 @@
 # Integrations Reference
 
-`agent-memory` connects to coding agents through a stdio MCP server, a native `oxide-code` (`ox-protocol` v1) plugin, CLI lifecycle hooks, and read-only transcript scanners.
+`agent-memory` connects to coding agents through a stdio MCP server, a native `oxide-code` (`ox-protocol` v1) plugin, CLI lifecycle hooks, and bundled skills.
 
 ## Shared Memory Tools
 
@@ -77,13 +77,11 @@ Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--ev
 - **Supported events**: `session-start`, `session-end`, `stop` (when `--event` is omitted, the event name is read from stdin JSON).
 - **Three-gate auto-dream evaluation**: `time_ready` (`hours_since_last >= min_interval_hours`), `sessions_ready` (`sessions_since_last >= min_sessions`), and `lock_free` (`consolidate.lock` is not held). When all three pass, the hook emits a consolidation nudge.
 
-## Read-Only Transcript Scanners
+## Bundled Skills
 
-During `agent-memory dream --preflight`, the scanner in [`transcripts.rs`](../../crates/agent-memory/src/transcripts.rs) reads recent session summaries in read-only mode (capped at `dream.max_transcripts`, default `20`) from:
+`agent-memory` ships two self-contained, harness-agnostic skills packaged under `packages.<system>.skills` (and `$out/share/agent-memory/skills/` in the full package and release archives):
 
-| Harness      | Source Path                                                    |
-| ------------ | -------------------------------------------------------------- |
-| `oxide-code` | `$OX_SESSION_DB` (defaults to `$XDG_DATA_HOME/ox/sessions.db`) |
-| Claude Code  | `$HOME/.claude/projects/`                                      |
-| Codex        | `$HOME/.codex/sessions/`                                       |
-| OMP          | `$HOME/.omp/agent/sessions/`                                   |
+| Skill            | Path                             | Purpose                                                                                                                                                             |
+| ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memory-dream`   | `skills/memory-dream/SKILL.md`   | Runs three-layer Auto-Dream consolidation: `dream --preflight`, model-driven read-only transcript inspection, shrink-or-hold consolidation, and `dream --complete`. |
+| `memory-migrate` | `skills/memory-migrate/SKILL.md` | Incrementally migrates durable memories from Claude Code, Pi / OMP, Codex, OpenCode, DeepSeek Harness (DSH), and legacy `ox` stores.                                |

@@ -194,12 +194,12 @@ agent-memory gc --prune --older-than 30d --include-stale
 
 Run zero-token consolidation preflight or record a completed consolidation run. Exactly one of `--preflight` or `--complete` is required.
 
-| Flag              | Description                                                                                         |
-| ----------------- | --------------------------------------------------------------------------------------------------- |
-| `--preflight`     | Run backup, verification, expiry checks, and transcript scan, then emit the consolidation prompt.   |
-| `--complete`      | Record consolidation completion and advance dream state (conflicts with `--dry-run` and `--scope`). |
-| `--dry-run`       | Skip locking, backups, and on-disk mutations during preflight.                                      |
-| `--scope <SCOPE>` | Limit preflight verification and GC checks to one scope.                                            |
+| Flag              | Description                                                                                           |
+| ----------------- | ----------------------------------------------------------------------------------------------------- |
+| `--preflight`     | Run backup, verification, expiry checks, and store health checks, then emit the consolidation prompt. |
+| `--complete`      | Record consolidation completion and advance dream state (conflicts with `--dry-run` and `--scope`).   |
+| `--dry-run`       | Skip locking, backups, and on-disk mutations during preflight.                                        |
+| `--scope <SCOPE>` | Limit preflight verification and GC checks to one scope.                                              |
 
 ```bash
 agent-memory dream --preflight --dry-run

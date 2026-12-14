@@ -18,7 +18,7 @@ Claude Code encodes `<cwd>` into `<encoded-cwd>` by keeping ASCII alphanumeric c
 ## What to Migrate and What to Leave in Place
 
 - **Migrate**: topic files under `~/.claude/projects/<encoded-cwd>/memory/*.md` and durable personal notes in `~/.claude/CLAUDE.md` or `<repo>/CLAUDE.local.md`.
-- **Leave in place**: checked-in `<repo>/CLAUDE.md` team instructions, generated `MEMORY.md` indexes (unless they contain standalone unlinked notes), and raw `~/.claude/projects/<encoded-cwd>/*.jsonl` transcripts (which `agent-memory dream --preflight` already scans read-only).
+- **Leave in place**: checked-in `<repo>/CLAUDE.md` team instructions, generated `MEMORY.md` indexes (unless they contain standalone unlinked notes), and raw `~/.claude/projects/<encoded-cwd>/*.jsonl` transcripts (inspected read-only during Auto-Dream via the `memory-dream` skill).
 
 ## Running the Migration
 
