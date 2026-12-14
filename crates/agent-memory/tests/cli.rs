@@ -49,8 +49,7 @@ impl TestEnv {
             .env("XDG_CACHE_HOME", self.temp.path().join("xdg-cache"))
             .env("XDG_CONFIG_HOME", self.temp.path().join("config"))
             .env("AGENT_MEMORY_DIR", self.project_store())
-            .env("AGENT_MEMORY_CACHE_DIR", self.cache_dir())
-            .env_remove("OX_SESSION_DB");
+            .env("AGENT_MEMORY_CACHE_DIR", self.cache_dir());
         command
     }
 
@@ -511,8 +510,7 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
         {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"status"}}
         {"jsonrpc":"2.0","id":5,"method":"hook/invoke","params":{"event":"SessionEnd"}}
         {"jsonrpc":"2.0","id":6,"method":"shutdown"}
-        "#
-    };
+    "#};
 
     let output = env.cmd_with_stdin(&["serve", "--ox-plugin"], Some(session));
 
@@ -542,7 +540,7 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
 }
 
 #[test]
-fn dream_preflight_runs_backup_verify_transcripts_and_renders_graduation_targets() {
+fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
     let env = TestEnv::new();
     let repo = env.work_dir();
 
@@ -558,20 +556,7 @@ fn dream_preflight_runs_backup_verify_transcripts_and_renders_graduation_targets
             when = "Stable repository conventions."
             destination = "AGENTS.md"
             delivery = "pr"
-            "#
-        },
-    )
-    .unwrap();
-
-    let codex_dir = env.temp.path().join("home/.codex/sessions/2026");
-    fs::create_dir_all(&codex_dir).unwrap();
-    fs::write(
-        codex_dir.join("session-1.jsonl"),
-        format!(
-            "{}\n{}\n",
-            serde_json::json!({ "type": "session_meta", "payload": { "cwd": repo.display().to_string() } }),
-            r#"{"content":"Investigated dream preflight backup flow"}"#,
-        ),
+        "#},
     )
     .unwrap();
 
@@ -593,10 +578,6 @@ fn dream_preflight_runs_backup_verify_transcripts_and_renders_graduation_targets
     assert_eq!(dry["lock_acquired"], false);
     assert!(dry.get("backup").is_none());
     assert_eq!(dry["verify"]["drifted"], 1);
-    assert_eq!(
-        dry["transcripts"]["transcripts"].as_array().unwrap().len(),
-        1
-    );
     assert_eq!(dry["graduation_targets"][0]["name"], "docs");
 
     let applied = parse_json(&env.cmd(&["--json", "dream", "--preflight"]));
@@ -633,8 +614,7 @@ fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
             [dream]
             min_interval_hours = 0
             min_sessions = 2
-            "
-        },
+        "},
     )
     .unwrap();
 

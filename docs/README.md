@@ -24,7 +24,7 @@ Documentation for `agent-memory` is organized into migration guides and exact re
 | [CLI]           | Subcommands, global flags, filtering, verification, dream preflight, and serve |
 | [Configuration] | Layered TOML precedence, `[dream]`, `[[graduation.targets]]`, and env vars     |
 | [Storage]       | Project keys, directory layout, frontmatter schema, `MEMORY.md`, and FTS5      |
-| [Integrations]  | MCP server, `oxide-code` plugin, lifecycle hooks, and transcript scanners      |
+| [Integrations]  | MCP server, `oxide-code` plugin, lifecycle hooks, and bundled skills           |
 
 [CLI]: reference/cli.md
 [Configuration]: reference/configuration.md

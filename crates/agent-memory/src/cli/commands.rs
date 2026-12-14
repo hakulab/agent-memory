@@ -31,7 +31,6 @@ use crate::ox_plugin;
 use crate::paths::StorePaths;
 use crate::state::DreamState;
 use crate::store::Store;
-use crate::transcripts::TranscriptEnv;
 use crate::verify::{VerifyOptions, verify_store};
 
 #[derive(Debug, Serialize)]
@@ -398,11 +397,9 @@ pub(crate) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
 
     let config = load_config(&ctx.cwd, &ctx.paths, &ctx.env)?;
     let store = open_store(&ctx.paths, args.dry_run)?;
-    let transcript_env = TranscriptEnv::from_path_env_with_process_ox(&ctx.env);
     let report = run_preflight(
         &store,
         &config,
-        &transcript_env,
         &DreamPreflightOptions {
             cwd: ctx.cwd.clone(),
             scope: args.scope.map(MemoryScope::from),

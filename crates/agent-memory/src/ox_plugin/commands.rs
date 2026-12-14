@@ -21,7 +21,6 @@ use crate::model::{Memory, MemoryScope, MemoryStatus};
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
 use crate::store::Store;
-use crate::transcripts::TranscriptEnv;
 use crate::verify::{
     VerifyOptions, VerifyOutcome, VerifyReport, format_drift_reason, verify_store,
 };
@@ -257,11 +256,9 @@ fn run_dream(
     now: Timestamp,
 ) -> Result<PluginCommandOutput> {
     let config = load_config(cwd, store.paths(), env)?;
-    let transcript_env = TranscriptEnv::from_path_env_with_process_ox(env);
     let report = match run_preflight(
         store,
         &config,
-        &transcript_env,
         &DreamPreflightOptions {
             cwd: cwd.to_path_buf(),
             scope: None,

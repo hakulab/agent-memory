@@ -18,9 +18,6 @@ pub(crate) const DEFAULT_MIN_INTERVAL_HOURS: u64 = 24;
 /// Default minimum completed sessions before an automatic dream nudge.
 pub(crate) const DEFAULT_MIN_SESSIONS: u64 = 5;
 
-/// Default maximum recent transcripts included in a dream preflight report.
-pub const DEFAULT_MAX_TRANSCRIPTS: usize = 20;
-
 /// Default number of pre-consolidation backup snapshots retained on disk.
 pub const DEFAULT_BACKUP_KEEP: usize = 5;
 
@@ -93,12 +90,11 @@ impl Default for GraduationConfig {
     }
 }
 
-/// Gate thresholds, backup retention, and transcript limits for dream consolidation.
+/// Gate thresholds and backup retention for dream consolidation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DreamConfig {
     pub min_interval_hours: u64,
     pub min_sessions: u64,
-    pub max_transcripts: usize,
     pub backup_keep: usize,
 }
 
@@ -107,7 +103,6 @@ impl Default for DreamConfig {
         Self {
             min_interval_hours: DEFAULT_MIN_INTERVAL_HOURS,
             min_sessions: DEFAULT_MIN_SESSIONS,
-            max_transcripts: DEFAULT_MAX_TRANSCRIPTS,
             backup_keep: DEFAULT_BACKUP_KEEP,
         }
     }
@@ -162,7 +157,6 @@ struct PartialConfig {
 struct PartialDreamConfig {
     min_interval_hours: Option<u64>,
     min_sessions: Option<u64>,
-    max_transcripts: Option<usize>,
     backup_keep: Option<usize>,
 }
 
@@ -214,9 +208,6 @@ fn merge_overlay(config: &mut Config, overlay: PartialConfig) {
         if let Some(min_sessions) = dream.min_sessions {
             config.dream.min_sessions = min_sessions;
         }
-        if let Some(max_transcripts) = dream.max_transcripts {
-            config.dream.max_transcripts = max_transcripts;
-        }
         if let Some(backup_keep) = dream.backup_keep {
             config.dream.backup_keep = backup_keep;
         }
@@ -244,7 +235,6 @@ mod tests {
         assert!(config.validate().is_ok());
         assert_eq!(config.dream.min_interval_hours, 24);
         assert_eq!(config.dream.min_sessions, 5);
-        assert_eq!(config.dream.max_transcripts, 20);
         assert_eq!(config.dream.backup_keep, 5);
         assert_eq!(config.graduation.targets.len(), 2);
         assert_eq!(config.graduation.targets[0].name, "repo");
@@ -276,8 +266,7 @@ mod tests {
                 min_interval_hours = 12
                 min_sessions = 3
                 backup_keep = 8
-                "
-            },
+            "},
         )
         .unwrap();
 
@@ -288,8 +277,7 @@ mod tests {
             indoc! {"
                 [dream]
                 min_sessions = 7
-                "
-            },
+            "},
         )
         .unwrap();
 
@@ -298,7 +286,7 @@ mod tests {
             &repo_path,
             indoc! {r#"
                 [dream]
-                max_transcripts = 10
+                backup_keep = 10
 
                 [[graduation.targets]]
                 name = "docs"
@@ -311,8 +299,7 @@ mod tests {
                 when = "Shared engineering conventions."
                 destination = "team-handbook/rules.md"
                 delivery = "direct"
-                "#
-            },
+            "#},
         )
         .unwrap();
 
@@ -320,8 +307,7 @@ mod tests {
 
         assert_eq!(config.dream.min_interval_hours, 12);
         assert_eq!(config.dream.min_sessions, 7);
-        assert_eq!(config.dream.max_transcripts, 10);
-        assert_eq!(config.dream.backup_keep, 8);
+        assert_eq!(config.dream.backup_keep, 10);
         assert_eq!(config.graduation.targets.len(), 2);
         assert_eq!(config.graduation.targets[0].name, "docs");
         assert_eq!(config.graduation.targets[0].delivery, DeliveryPolicy::Pr);

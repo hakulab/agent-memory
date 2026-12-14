@@ -15,7 +15,7 @@ Every migrated memory receives `--tag migrated-from-codex` and `--source codex:<
 ## What to Migrate and What to Leave in Place
 
 - **Migrate**: durable notes from `~/.codex/memories/` and personal guidance in `~/.codex/AGENTS.md`, `~/.codex/AGENTS.override.md`, and `<repo>/AGENTS.override.md`.
-- **Leave in place**: shared checked-in `<repo>/AGENTS.md` team rules, `~/.codex/sessions/` transcripts (scanned read-only by `agent-memory dream --preflight`), `~/.codex/config.toml`, and `~/.codex/auth.json`.
+- **Leave in place**: shared checked-in `<repo>/AGENTS.md` team rules, `~/.codex/sessions/` transcripts (inspected read-only during Auto-Dream via the `memory-dream` skill), `~/.codex/config.toml`, and `~/.codex/auth.json`.
 
 ## Running the Migration
 

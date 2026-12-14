@@ -17,14 +17,9 @@ use crate::markdown::{MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES};
 use crate::model::{MemoryScope, MemoryStatus};
 use crate::state::DreamState;
 use crate::store::Store;
-use crate::transcripts::{
-    TranscriptEnv, TranscriptScanOptions, TranscriptScanReport, scan_transcripts,
-};
 use crate::verify::{
     VerifyOptions, VerifyOutcome, VerifyReport, format_drift_reason, verify_store,
 };
-
-const DEFAULT_PREFLIGHT_EXCERPT_CHARS: usize = 240;
 
 /// Summary of a pre-consolidation backup snapshot and retention pruning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -76,19 +71,17 @@ pub struct DreamPreflightReport {
     pub verify: VerifyReport,
     pub gc: GcReport,
     pub health: StoreHealthSnapshot,
-    pub transcripts: TranscriptScanReport,
     pub graduation_targets: Vec<GraduationTarget>,
     pub dream_state: DreamState,
     pub prompt: String,
 }
 
 /// Runs the zero-token dream preflight: locks consolidation, backs up selected scope memories,
-/// verifies drifted entries, marks expired entries, computes store health, scans recent
-/// transcripts, and renders a consolidation prompt without advancing [`DreamState`].
+/// verifies drifted entries, marks expired entries, computes store health, and renders a
+/// consolidation prompt without advancing [`DreamState`].
 pub fn run_preflight(
     store: &Store,
     config: &Config,
-    transcript_env: &TranscriptEnv,
     opts: &DreamPreflightOptions,
 ) -> Result<DreamPreflightReport> {
     let lock = if opts.dry_run {
@@ -137,21 +130,10 @@ pub fn run_preflight(
 
     let health = compute_health(store, opts.now)?;
 
-    let transcripts = scan_transcripts(
-        transcript_env,
-        &TranscriptScanOptions {
-            since: dream_state.last_consolidated_at,
-            max_transcripts: config.dream.max_transcripts,
-            max_excerpt_chars: DEFAULT_PREFLIGHT_EXCERPT_CHARS,
-            cwd: Some(opts.cwd.clone()),
-        },
-    );
-
     let prompt = render_consolidation_prompt(
         &health,
         &verify,
         &gc,
-        &transcripts,
         &config.graduation.targets,
         &dream_state,
     );
@@ -165,7 +147,6 @@ pub fn run_preflight(
         verify,
         gc,
         health,
-        transcripts,
         graduation_targets: config.graduation.targets.clone(),
         dream_state,
         prompt,
@@ -234,6 +215,123 @@ pub fn create_backup(
     })
 }
 
+/// Renders the natural-language consolidation prompt from preflight results and graduation rules.
+pub fn render_consolidation_prompt(
+    health: &StoreHealthSnapshot,
+    verify: &VerifyReport,
+    gc: &GcReport,
+    graduation_targets: &[GraduationTarget],
+    dream_state: &DreamState,
+) -> String {
+    let project_total = health.project_total;
+    let project_active = health.project_active;
+    let project_stale = health.project_stale;
+    let project_expired = health.project_expired;
+    let project_superseded = health.project_superseded;
+    let user_total = health.user_total;
+    let md_lines = health.project_memory_md.lines;
+    let md_max_lines = health.project_memory_md.max_lines;
+    let md_bytes = health.project_memory_md.bytes;
+    let md_max_bytes = health.project_memory_md.max_bytes;
+    let verify_checked = verify.checked;
+    let verify_drifted = verify.drifted;
+    let gc_marked = gc.marked_expired;
+    let sessions_since_last = dream_state.sessions_since_last;
+    let last_consolidated = dream_state
+        .last_consolidated_at
+        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+
+    let mut out = formatdoc! {"
+        # Memory Consolidation (Dream)
+
+        Perform periodic self-cleaning and refactoring of the memory store so it stays accurate and concise.
+
+        ## Store Health
+
+        - Project memories: {project_total} total ({project_active} active, {project_stale} stale, {project_expired} expired, {project_superseded} superseded)
+        - User memories: {user_total} total
+        - Project `MEMORY.md`: {md_lines}/{md_max_lines} lines, {md_bytes}/{md_max_bytes} bytes
+        - Preflight checks: {verify_checked} verified ({verify_drifted} drifted), {gc_marked} newly marked expired
+        - Dream state: {sessions_since_last} sessions since last consolidation (last: {last_consolidated})
+
+        ## Self-Cleaning Objectives
+
+        1. Shrink and refactor existing memories so the store trends leaner over time.
+        2. Merge overlapping or duplicate notes into one clear entry.
+        3. Supersede outdated or contradicted memories so conflicting guidance does not remain active.
+        4. Prune expired, stale, and one-off session notes that no longer earn their keep.
+        5. Keep `MEMORY.md` under {md_max_lines} lines and {md_max_bytes} bytes with crisp one-line descriptions.
+    "};
+
+    append_drifted_and_expired_sections(&mut out, verify, gc);
+    append_graduation_targets_section(&mut out, graduation_targets);
+
+    out.push_str(
+        "\n## Completion\n\n\
+         After applying consolidation edits, run `agent-memory dream --complete` to record the \
+         completed run and reset the session counter.\n",
+    );
+
+    out
+}
+
+pub(crate) fn inspect_memory_md(path: &Path) -> Result<MemoryMdHealth> {
+    match fs::read_to_string(path) {
+        Ok(content) => {
+            let lines = content.lines().count();
+            let bytes = content.len();
+            Ok(MemoryMdHealth {
+                exists: true,
+                lines,
+                max_lines: MAX_MEMORY_MD_LINES,
+                bytes,
+                max_bytes: MAX_MEMORY_MD_BYTES,
+                over_budget: lines > MAX_MEMORY_MD_LINES || bytes > MAX_MEMORY_MD_BYTES,
+            })
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(MemoryMdHealth {
+            exists: false,
+            lines: 0,
+            max_lines: MAX_MEMORY_MD_LINES,
+            bytes: 0,
+            max_bytes: MAX_MEMORY_MD_BYTES,
+            over_budget: false,
+        }),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn compute_health(store: &Store, now: Timestamp) -> Result<StoreHealthSnapshot> {
+    let project_memories = store.list(MemoryScope::Project)?;
+    let user_memories = store.list(MemoryScope::User)?;
+
+    let mut project_active = 0usize;
+    let mut project_stale = 0usize;
+    let mut project_expired = 0usize;
+    let mut project_superseded = 0usize;
+
+    for memory in &project_memories {
+        match memory.effective_status(now) {
+            MemoryStatus::Active => project_active += 1,
+            MemoryStatus::Stale => project_stale += 1,
+            MemoryStatus::Expired => project_expired += 1,
+            MemoryStatus::Superseded => project_superseded += 1,
+        }
+    }
+
+    let project_memory_md = inspect_memory_md(&store.paths().memory_md(MemoryScope::Project))?;
+
+    Ok(StoreHealthSnapshot {
+        project_total: project_memories.len(),
+        project_active,
+        project_stale,
+        project_expired,
+        project_superseded,
+        user_total: user_memories.len(),
+        project_memory_md,
+    })
+}
+
 fn allocate_backup_dir(backups_root: &Path, now: Timestamp) -> Result<PathBuf> {
     fs::create_dir_all(backups_root)?;
     let base = now.strftime("%Y%m%dT%H%M%SZ").to_string();
@@ -256,69 +354,26 @@ fn allocate_backup_dir(backups_root: &Path, now: Timestamp) -> Result<PathBuf> {
     unreachable!("backup directory counter exhausted")
 }
 
-/// Renders the natural-language consolidation prompt from preflight results and graduation rules.
-pub fn render_consolidation_prompt(
-    health: &StoreHealthSnapshot,
-    verify: &VerifyReport,
-    gc: &GcReport,
-    transcripts: &TranscriptScanReport,
-    graduation_targets: &[GraduationTarget],
-    dream_state: &DreamState,
-) -> String {
-    let project_total = health.project_total;
-    let project_active = health.project_active;
-    let project_stale = health.project_stale;
-    let project_expired = health.project_expired;
-    let project_superseded = health.project_superseded;
-    let user_total = health.user_total;
-    let md_lines = health.project_memory_md.lines;
-    let md_max_lines = health.project_memory_md.max_lines;
-    let md_bytes = health.project_memory_md.bytes;
-    let md_max_bytes = health.project_memory_md.max_bytes;
-    let verify_checked = verify.checked;
-    let verify_drifted = verify.drifted;
-    let gc_marked = gc.marked_expired;
-    let sessions_since_last = dream_state.sessions_since_last;
-    let last_consolidated = dream_state
-        .last_consolidated_at
-        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
-    let transcript_count = transcripts.transcripts.len();
+fn prune_old_backups(backups_root: &Path, keep: usize) -> Result<usize> {
+    let mut dirs = Vec::new();
+    for entry in fs::read_dir(backups_root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            dirs.push(entry.path());
+        }
+    }
+    dirs.sort();
 
-    let mut out = formatdoc! {"
-        # Memory Consolidation (Dream)
+    if dirs.len() <= keep {
+        return Ok(0);
+    }
 
-        Perform periodic self-cleaning and refactoring of the memory store so it stays accurate and concise.
+    let remove_count = dirs.len() - keep;
+    for dir in dirs.into_iter().take(remove_count) {
+        fs::remove_dir_all(dir)?;
+    }
 
-        ## Store Health
-
-        - Project memories: {project_total} total ({project_active} active, {project_stale} stale, {project_expired} expired, {project_superseded} superseded)
-        - User memories: {user_total} total
-        - Project `MEMORY.md`: {md_lines}/{md_max_lines} lines, {md_bytes}/{md_max_bytes} bytes
-        - Preflight checks: {verify_checked} verified ({verify_drifted} drifted), {gc_marked} newly marked expired
-        - Dream state: {sessions_since_last} sessions since last consolidation (last: {last_consolidated})
-        - Recent transcripts discovered: {transcript_count}
-
-        ## Self-Cleaning Objectives
-
-        1. Shrink and refactor existing memories so the store trends leaner over time.
-        2. Merge overlapping or duplicate notes into one clear entry.
-        3. Supersede outdated or contradicted memories so conflicting guidance does not remain active.
-        4. Prune expired, stale, and one-off session notes that no longer earn their keep.
-        5. Keep `MEMORY.md` under {md_max_lines} lines and {md_max_bytes} bytes with crisp one-line descriptions.
-        "
-    };
-
-    append_drifted_and_expired_sections(&mut out, verify, gc);
-    append_transcripts_section(&mut out, transcripts);
-    append_graduation_targets_section(&mut out, graduation_targets);
-
-    out.push_str(
-        "\n## Completion\n\n\
-         After applying consolidation edits, run `agent-memory dream --complete` to record the \
-         completed run and reset the session counter.\n",
-    );
-
-    out
+    Ok(remove_count)
 }
 
 fn append_drifted_and_expired_sections(out: &mut String, verify: &VerifyReport, gc: &GcReport) {
@@ -355,32 +410,6 @@ fn append_drifted_and_expired_sections(out: &mut String, verify: &VerifyReport, 
     }
 }
 
-fn append_transcripts_section(out: &mut String, transcripts: &TranscriptScanReport) {
-    if transcripts.transcripts.is_empty() {
-        return;
-    }
-
-    out.push_str("\n## Recent Transcripts\n\n");
-    for item in &transcripts.transcripts {
-        let source = item.source;
-        let session_id = &item.session_id;
-        let modified_at = item.modified_at;
-        let message_count = item.message_count;
-        let excerpt = &item.excerpt;
-        if excerpt.is_empty() {
-            _ = writeln!(
-                out,
-                "- [{source}] `{session_id}` ({modified_at}, {message_count} messages)"
-            );
-        } else {
-            _ = writeln!(
-                out,
-                "- [{source}] `{session_id}` ({modified_at}, {message_count} messages): {excerpt}"
-            );
-        }
-    }
-}
-
 fn append_graduation_targets_section(out: &mut String, graduation_targets: &[GraduationTarget]) {
     if graduation_targets.is_empty() {
         return;
@@ -401,85 +430,6 @@ fn append_graduation_targets_section(out: &mut String, graduation_targets: &[Gra
             "- **{name}** (destination: `{destination}`, delivery: `{delivery}`): {when}"
         );
     }
-}
-
-fn compute_health(store: &Store, now: Timestamp) -> Result<StoreHealthSnapshot> {
-    let project_memories = store.list(MemoryScope::Project)?;
-    let user_memories = store.list(MemoryScope::User)?;
-
-    let mut project_active = 0usize;
-    let mut project_stale = 0usize;
-    let mut project_expired = 0usize;
-    let mut project_superseded = 0usize;
-
-    for memory in &project_memories {
-        match memory.effective_status(now) {
-            MemoryStatus::Active => project_active += 1,
-            MemoryStatus::Stale => project_stale += 1,
-            MemoryStatus::Expired => project_expired += 1,
-            MemoryStatus::Superseded => project_superseded += 1,
-        }
-    }
-
-    let project_memory_md = inspect_memory_md(&store.paths().memory_md(MemoryScope::Project))?;
-
-    Ok(StoreHealthSnapshot {
-        project_total: project_memories.len(),
-        project_active,
-        project_stale,
-        project_expired,
-        project_superseded,
-        user_total: user_memories.len(),
-        project_memory_md,
-    })
-}
-
-pub(crate) fn inspect_memory_md(path: &Path) -> Result<MemoryMdHealth> {
-    match fs::read_to_string(path) {
-        Ok(content) => {
-            let lines = content.lines().count();
-            let bytes = content.len();
-            Ok(MemoryMdHealth {
-                exists: true,
-                lines,
-                max_lines: MAX_MEMORY_MD_LINES,
-                bytes,
-                max_bytes: MAX_MEMORY_MD_BYTES,
-                over_budget: lines > MAX_MEMORY_MD_LINES || bytes > MAX_MEMORY_MD_BYTES,
-            })
-        }
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(MemoryMdHealth {
-            exists: false,
-            lines: 0,
-            max_lines: MAX_MEMORY_MD_LINES,
-            bytes: 0,
-            max_bytes: MAX_MEMORY_MD_BYTES,
-            over_budget: false,
-        }),
-        Err(err) => Err(err.into()),
-    }
-}
-
-fn prune_old_backups(backups_root: &Path, keep: usize) -> Result<usize> {
-    let mut dirs = Vec::new();
-    for entry in fs::read_dir(backups_root)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            dirs.push(entry.path());
-        }
-    }
-    dirs.sort();
-
-    if dirs.len() <= keep {
-        return Ok(0);
-    }
-
-    let remove_count = dirs.len() - keep;
-    for dir in dirs.into_iter().take(remove_count) {
-        fs::remove_dir_all(dir)?;
-    }
-
-    Ok(remove_count)
 }
 
 #[cfg(test)]
@@ -598,12 +548,10 @@ mod tests {
             .checked_add(SignedDuration::from_secs(7_200))
             .unwrap();
         let config = Config::default();
-        let transcript_env = TranscriptEnv::default();
 
         let report = run_preflight(
             &store,
             &config,
-            &transcript_env,
             &DreamPreflightOptions {
                 cwd: work,
                 scope: None,
@@ -646,7 +594,6 @@ mod tests {
         let report = run_preflight(
             &store,
             &Config::default(),
-            &TranscriptEnv::default(),
             &DreamPreflightOptions {
                 cwd: work.clone(),
                 scope: None,
@@ -671,7 +618,6 @@ mod tests {
         let contended = run_preflight(
             &store,
             &Config::default(),
-            &TranscriptEnv::default(),
             &DreamPreflightOptions {
                 cwd: work,
                 scope: None,
@@ -712,7 +658,6 @@ mod tests {
             &health,
             &VerifyReport::default(),
             &GcReport::default(),
-            &TranscriptScanReport::default(),
             &targets,
             &DreamState::default(),
         );

@@ -33,7 +33,7 @@ Check both user-global and project-local locations:
 
 - **Skip or leave in place**:
 
-  - `~/.omp/agent/sessions/`: these are session transcripts that `agent-memory dream --preflight` scans read-only automatically. Do not import transcripts directly as memories.
+  - `~/.omp/agent/sessions/`: inspect these session transcripts read-only during Auto-Dream via the `memory-dream` skill, and do not import raw transcripts directly as memories.
   - Checked-in repository `AGENTS.md`, `.agents/skills/`, and shared team configuration files.
   - Extension source code, `node_modules/`, and provider credential files.
 
