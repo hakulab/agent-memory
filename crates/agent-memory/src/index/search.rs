@@ -29,28 +29,25 @@ const SEARCH_FTS_SELECT_SQL: &str = indoc! {"
            snippet(memories_fts, -1, '[', ']', '...', 16) AS snippet
     FROM memories_fts
     JOIN memories m ON m.id = memories_fts.rowid
-    WHERE memories_fts MATCH ?"
-};
+"};
 
 const SEARCH_BROWSE_SELECT_SQL: &str = indoc! {"
     SELECT m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires_at,
            0.0 AS score, NULL AS snippet
     FROM memories m
-    WHERE 1 = 1"
-};
+"};
 
 const SEARCH_LIKE_SELECT_PREFIX_SQL: &str = indoc! {"
     SELECT m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires_at,
-           ("
-};
+           (
+"};
 
 const SEARCH_LIKE_FROM_SQL: &str = indoc! {"
     ) AS score, NULL AS snippet
     FROM memories m
-    WHERE 1 = 1"
-};
+"};
 
 pub(super) fn search(conn: &Connection, query: &SearchQuery) -> Result<Vec<SearchHit>> {
     let limit = query.limit.unwrap_or(DEFAULT_SEARCH_LIMIT);
@@ -84,6 +81,7 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64, limit: usize) -> (String, 
     let has_text = !tokens.is_empty();
 
     let mut sql = String::new();
+    let mut conditions: Vec<String> = Vec::new();
     let mut values: Vec<Value> = Vec::new();
 
     if !has_text {
@@ -93,9 +91,10 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64, limit: usize) -> (String, 
         .all(|token| token.chars().count() >= MIN_TRIGRAM_CHARS)
     {
         sql.push_str(SEARCH_FTS_SELECT_SQL);
+        conditions.push("memories_fts MATCH ?".to_owned());
         values.push(Value::Text(sanitize_fts5_query(&tokens)));
     } else {
-        append_like_query(&mut sql, &mut values, &tokens);
+        append_like_query(&mut sql, &mut conditions, &mut values, &tokens);
     }
 
     let mut statuses = vec![MemoryStatus::Active.as_str()];
@@ -108,33 +107,39 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64, limit: usize) -> (String, 
     if query.include_expired {
         statuses.push(MemoryStatus::Expired.as_str());
     }
-    append_in_clause(&mut sql, &mut values, "m.status", &statuses);
+    push_in_condition(&mut conditions, &mut values, "m.status", &statuses);
 
     if !query.include_expired {
-        sql.push_str(
-            " AND (m.status != 'active' OR m.expires_at_ms IS NULL OR m.expires_at_ms >= ?)",
+        conditions.push(
+            "(m.status != 'active' OR m.expires_at_ms IS NULL OR m.expires_at_ms >= ?)".to_owned(),
         );
         values.push(Value::Integer(now_ms));
     }
 
     if !query.scopes.is_empty() {
         let scopes: Vec<&str> = query.scopes.iter().map(|s| s.as_str()).collect();
-        append_in_clause(&mut sql, &mut values, "m.scope", &scopes);
+        push_in_condition(&mut conditions, &mut values, "m.scope", &scopes);
     }
 
     if !query.kinds.is_empty() {
         let kinds: Vec<&str> = query.kinds.iter().map(|k| k.as_str()).collect();
-        append_in_clause(&mut sql, &mut values, "m.kind", &kinds);
+        push_in_condition(&mut conditions, &mut values, "m.kind", &kinds);
+    }
+
+    if !conditions.is_empty() {
+        sql.push_str("WHERE ");
+        sql.push_str(&conditions.join(" AND "));
+        sql.push('\n');
     }
 
     if has_text {
-        sql.push_str(" ORDER BY score DESC, m.updated_at_ms DESC, m.slug ASC");
+        sql.push_str("ORDER BY score DESC, m.updated_at_ms DESC, m.slug ASC");
     } else {
-        sql.push_str(" ORDER BY m.updated_at_ms DESC, m.slug ASC");
+        sql.push_str("ORDER BY m.updated_at_ms DESC, m.slug ASC");
     }
 
     if query.tags.is_empty() && query.include_expired {
-        sql.push_str(" LIMIT ?");
+        sql.push_str("\nLIMIT ?");
         values.push(Value::Integer(i64::try_from(limit).unwrap_or(i64::MAX)));
     }
 
@@ -152,7 +157,12 @@ fn sanitize_fts5_query(tokens: &[&str]) -> String {
         .join(" ")
 }
 
-fn append_like_query(sql: &mut String, values: &mut Vec<Value>, tokens: &[&str]) {
+fn append_like_query(
+    sql: &mut String,
+    conditions: &mut Vec<String>,
+    values: &mut Vec<Value>,
+    tokens: &[&str],
+) {
     let mut param_indices = Vec::with_capacity(tokens.len());
     for token in tokens {
         values.push(Value::Text(like_pattern(token)));
@@ -176,17 +186,16 @@ fn append_like_query(sql: &mut String, values: &mut Vec<Value>, tokens: &[&str])
         }
         sql.push(')');
     }
+    sql.push('\n');
     sql.push_str(SEARCH_LIKE_FROM_SQL);
 
     for &param_idx in &param_indices {
-        sql.push_str(" AND (");
-        for (col_idx, (column, _)) in INDEXED_COLUMNS.iter().enumerate() {
-            if col_idx > 0 {
-                sql.push_str(" OR ");
-            }
-            _ = write!(sql, "LOWER({column}) LIKE ?{param_idx} ESCAPE '\\'");
-        }
-        sql.push(')');
+        let predicates: Vec<String> = INDEXED_COLUMNS
+            .iter()
+            .map(|(column, _)| format!("LOWER({column}) LIKE ?{param_idx} ESCAPE '\\'"))
+            .collect();
+        let joined = predicates.join(" OR ");
+        conditions.push(format!("({joined})"));
     }
 }
 
@@ -204,18 +213,15 @@ fn like_pattern(token: &str) -> String {
     pattern
 }
 
-fn append_in_clause(sql: &mut String, values: &mut Vec<Value>, column: &str, items: &[&str]) {
-    sql.push_str(" AND ");
-    sql.push_str(column);
-    sql.push_str(" IN (");
-    for (idx, item) in items.iter().enumerate() {
-        if idx > 0 {
-            sql.push_str(", ");
-        }
-        sql.push('?');
-        values.push(Value::Text((*item).to_owned()));
-    }
-    sql.push(')');
+fn push_in_condition(
+    conditions: &mut Vec<String>,
+    values: &mut Vec<Value>,
+    column: &str,
+    items: &[&str],
+) {
+    let placeholders = vec!["?"; items.len()].join(", ");
+    conditions.push(format!("{column} IN ({placeholders})"));
+    values.extend(items.iter().map(|item| Value::Text((*item).to_owned())));
 }
 
 struct RawHit {

@@ -17,10 +17,10 @@ use crate::store::Store;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HookHarness {
+    Ox,
     Claude,
     Codex,
     Omp,
-    Ox,
     Generic,
 }
 
@@ -28,10 +28,10 @@ impl HookHarness {
     /// Returns the canonical snake-case string representation.
     pub const fn as_str(self) -> &'static str {
         match self {
+            Self::Ox => "ox",
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Omp => "omp",
-            Self::Ox => "ox",
             Self::Generic => "generic",
         }
     }
@@ -221,7 +221,7 @@ pub fn format_hook_output(outcome: &HookOutcome) -> Result<String> {
     };
 
     match outcome.harness {
-        HookHarness::Claude | HookHarness::Ox => Ok(serde_json::to_string(&json!({
+        HookHarness::Ox | HookHarness::Claude => Ok(serde_json::to_string(&json!({
             "systemMessage": message,
         }))?),
         HookHarness::Codex | HookHarness::Omp | HookHarness::Generic => Ok(message.clone()),

@@ -521,9 +521,12 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
     assert_eq!(dream_result["mode"], "prompt");
     let prompt = dream_result["content"].as_str().unwrap();
     assert!(prompt.contains("# Memory Consolidation (Dream)"));
+    assert!(prompt.contains("- Backup: `"));
     assert!(prompt.contains("`drifted-note` (project)"));
     assert!(prompt.contains("missing path `absent.rs`"));
-    assert!(prompt.contains("agent-memory dream --complete"));
+    assert!(prompt.contains("Follow the `memory-dream` skill"));
+    assert!(!prompt.contains("## Self-Cleaning Objectives"));
+    assert!(!prompt.contains("## Completion"));
     assert_eq!(store.load_dream_state().unwrap(), initial_state);
 }
 

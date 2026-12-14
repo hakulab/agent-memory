@@ -14,12 +14,12 @@ Real-world harness memory directories mix free-form Markdown notes, personal rul
 
 | Harness                | User-Global Skills Directory                                                | Project-Local Skills Directory                                 |
 | ---------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------- |
+| `oxide-code` (`ox`)    | `${XDG_CONFIG_HOME:-~/.config}/ox/skills/memory-migrate`                    | `.agents/skills/memory-migrate` or `.ox/skills/memory-migrate` |
 | Claude Code            | `~/.claude/skills/memory-migrate`                                           | `.claude/skills/memory-migrate`                                |
 | Codex                  | `~/.codex/skills/memory-migrate`                                            | `.agents/skills/memory-migrate`                                |
-| Pi / OMP               | `~/.omp/agent/skills/memory-migrate` or `~/.pi/agent/skills/memory-migrate` | `.agents/skills/memory-migrate`                                |
 | OpenCode               | `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/memory-migrate`              | `.opencode/skills/memory-migrate`                              |
+| Pi / OMP               | `~/.omp/agent/skills/memory-migrate` or `~/.pi/agent/skills/memory-migrate` | `.agents/skills/memory-migrate`                                |
 | DeepSeek Harness (DSH) | `${XDG_CONFIG_HOME:-~/.config}/deepseek-harness/skills/memory-migrate`      | `.agents/skills/memory-migrate`                                |
-| `oxide-code` (`ox`)    | `${XDG_CONFIG_HOME:-~/.config}/ox/skills/memory-migrate`                    | `.agents/skills/memory-migrate` or `.ox/skills/memory-migrate` |
 
 ### From Nix
 
@@ -54,11 +54,11 @@ in
 Homebrew installs the skill under `$(brew --prefix agent-memory)/share/agent-memory/skills/memory-migrate`, and extracted GitHub release tarballs contain `skills/memory-migrate/`. Symlink or copy it into your harness's skills directory:
 
 ```bash
-# Homebrew example (symlink into Claude Code and ox)
+# Homebrew example (symlink into ox and Claude Code)
 SKILL_SRC="$(brew --prefix agent-memory)/share/agent-memory/skills/memory-migrate"
-mkdir -p ~/.claude/skills "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills"
-ln -sfn "$SKILL_SRC" ~/.claude/skills/memory-migrate
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills" ~/.claude/skills
 ln -sfn "$SKILL_SRC" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills/memory-migrate"
+ln -sfn "$SKILL_SRC" ~/.claude/skills/memory-migrate
 
 # Extracted release tarball example (copy into Codex)
 mkdir -p ~/.codex/skills
@@ -72,6 +72,10 @@ Clone or use an existing checkout of `agent-memory` and symlink or copy `skills/
 ```bash
 REPO="/path/to/agent-memory"
 
+# oxide-code (ox)
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills"
+ln -sfn "$REPO/skills/memory-migrate" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills/memory-migrate"
+
 # Claude Code
 mkdir -p ~/.claude/skills
 ln -sfn "$REPO/skills/memory-migrate" ~/.claude/skills/memory-migrate
@@ -80,21 +84,17 @@ ln -sfn "$REPO/skills/memory-migrate" ~/.claude/skills/memory-migrate
 mkdir -p ~/.codex/skills
 ln -sfn "$REPO/skills/memory-migrate" ~/.codex/skills/memory-migrate
 
-# Pi / OMP
-mkdir -p ~/.omp/agent/skills
-ln -sfn "$REPO/skills/memory-migrate" ~/.omp/agent/skills/memory-migrate
-
 # OpenCode
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills"
 ln -sfn "$REPO/skills/memory-migrate" "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/memory-migrate"
 
+# Pi / OMP
+mkdir -p ~/.omp/agent/skills
+ln -sfn "$REPO/skills/memory-migrate" ~/.omp/agent/skills/memory-migrate
+
 # DeepSeek Harness (DSH)
 mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/deepseek-harness/skills"
 ln -sfn "$REPO/skills/memory-migrate" "${XDG_CONFIG_HOME:-$HOME/.config}/deepseek-harness/skills/memory-migrate"
-
-# oxide-code (ox)
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills"
-ln -sfn "$REPO/skills/memory-migrate" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills/memory-migrate"
 ```
 
 ## Quick Start
@@ -109,9 +109,9 @@ ln -sfn "$REPO/skills/memory-migrate" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skil
 Detailed source paths, kind and scope mappings, and skip boundaries live in the bundled `memory-migrate` skill references:
 
 - [Claude Code] — `~/.claude/projects/<encoded-cwd>/memory/`, path encoding, 1:1 `type` → `kind` mapping, and `CLAUDE.md`
-- [Pi / OMP] — `~/.omp/agent/`, `~/.pi/agent/`, `.agents/`, and transcript separation
 - [Codex] — `~/.codex/AGENTS.md`, `AGENTS.override.md`, and `~/.codex/memories/`
 - [OpenCode] — XDG OpenCode config and data directories, `.opencode/`, and `opencode.json`
+- [Pi / OMP] — `~/.omp/agent/`, `~/.pi/agent/`, `.agents/`, and transcript separation
 - [DeepSeek Harness (DSH)] — DSH config and data directories, `.dsh/`, `.deepseek-harness/`, and secret boundaries
 
 [Claude Code]: ../../skills/memory-migrate/references/claude-code.md
