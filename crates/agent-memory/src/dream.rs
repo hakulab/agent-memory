@@ -500,6 +500,37 @@ mod tests {
     use crate::test_support::test_store;
 
     #[test]
+    fn oversized_memory_cmp_by_size_orders_by_bytes_desc_then_slug_asc() {
+        let mut items = [
+            OversizedMemory {
+                slug: "beta".to_owned(),
+                scope: MemoryScope::Project,
+                bytes: 9_000,
+            },
+            OversizedMemory {
+                slug: "alpha".to_owned(),
+                scope: MemoryScope::User,
+                bytes: 9_000,
+            },
+            OversizedMemory {
+                slug: "largest".to_owned(),
+                scope: MemoryScope::Project,
+                bytes: 12_000,
+            },
+            OversizedMemory {
+                slug: "smallest".to_owned(),
+                scope: MemoryScope::User,
+                bytes: 8_500,
+            },
+        ];
+
+        items.sort_by(OversizedMemory::cmp_by_size);
+
+        let slugs: Vec<&str> = items.iter().map(|entry| entry.slug.as_str()).collect();
+        assert_eq!(slugs, ["largest", "alpha", "beta", "smallest"]);
+    }
+
+    #[test]
     fn run_preflight_runs_pipeline_and_leaves_dream_state_unchanged() {
         let (temp, store) = test_store();
         let work = temp.path().join("work");

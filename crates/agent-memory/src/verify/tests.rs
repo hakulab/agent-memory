@@ -225,7 +225,7 @@ fn verify_rejects_empty_and_whitespace_only_verify_symbols() {
 }
 
 #[test]
-fn drift_reason_display_and_format_cover_all_variants() {
+fn drift_reason_display_covers_all_variants() {
     let cases = [
         (
             DriftReason::InvalidPath {
