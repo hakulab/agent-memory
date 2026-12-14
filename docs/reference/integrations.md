@@ -140,11 +140,11 @@ in
 Extracted GitHub release archives (`agent-memory-<target>.tar.gz`) contain `skills/memory-dream/` and `skills/memory-migrate/`. Copy them into your harness's skills directory:
 
 ```bash
+mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills" ~/.claude/skills ~/.codex/skills
 for skill in memory-dream memory-migrate; do
-  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills" ~/.claude/skills ~/.codex/skills
-  cp -R "./skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills/$skill"
-  cp -R "./skills/$skill" "$HOME/.claude/skills/$skill"
-  cp -R "./skills/$skill" "$HOME/.codex/skills/$skill"
+  cp -R "./skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills/"
+  cp -R "./skills/$skill" "$HOME/.claude/skills/"
+  cp -R "./skills/$skill" "$HOME/.codex/skills/"
 done
 ```
 
