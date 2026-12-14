@@ -281,8 +281,7 @@ mod tests {
                 ---
 
                 Second paragraph after a horizontal rule.
-                "
-            }
+            "}
             .to_owned(),
         }
     }

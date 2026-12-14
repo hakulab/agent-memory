@@ -233,8 +233,7 @@ mod tests {
             {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}
             {"jsonrpc":"2.0","method":"notifications/unknown_event","params":{"extra":true}}
             {"jsonrpc":"2.0","id":2,"method":"ping"}
-            "#
-        };
+        "#};
 
         let responses = run_session(&temp, input);
 
@@ -252,8 +251,7 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let input = indoc! {r#"
             {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}
-            "#
-        };
+        "#};
 
         let responses = run_session(&temp, input);
 
@@ -354,8 +352,7 @@ mod tests {
             {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}
             {"jsonrpc":"2.0","method":"notifications/initialized"}
             {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":"next-page"}}
-            "#
-        };
+        "#};
 
         let responses = run_session(&temp, input);
 
@@ -378,8 +375,7 @@ mod tests {
             {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_read","arguments":{}}}
             {not valid json
             {"jsonrpc":"2.0","id":6,"method":"ping"}
-            "#
-        };
+        "#};
 
         let responses = run_session(&temp, input);
 

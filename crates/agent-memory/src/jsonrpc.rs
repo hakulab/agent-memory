@@ -123,7 +123,9 @@ impl RpcError {
 
 impl fmt::Display for RpcError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "JSON-RPC error {}: {}", self.code, self.message)
+        let code = self.code;
+        let message = &self.message;
+        write!(f, "JSON-RPC error {code}: {message}")
     }
 }
 
@@ -158,54 +160,50 @@ pub fn write_message<W: Write, T: Serialize + ?Sized>(
 }
 
 /// Parses and validates one JSON-RPC 2.0 request line, returning an error [`Response`] on failure.
-#[expect(
-    clippy::result_large_err,
-    reason = "Response embeds serde_json::Value fields and callers serialize it directly"
-)]
-pub fn parse_request(line: &str) -> Result<Request, Response> {
+pub fn parse_request(line: &str) -> Result<Request, Box<Response>> {
     let value: Value = serde_json::from_str(line).map_err(|err| {
-        Response::err(
+        Box::new(Response::err(
             Value::Null,
             RpcError::parse_error(format!("invalid JSON: {err}")),
-        )
+        ))
     })?;
 
     let Some(obj) = value.as_object() else {
-        return Err(Response::err(
+        return Err(Box::new(Response::err(
             Value::Null,
             RpcError::invalid_request("request must be a JSON object"),
-        ));
+        )));
     };
 
     let fallback_id = match obj.get("id") {
         None => Value::Null,
         Some(id @ (Value::String(_) | Value::Number(_))) => id.clone(),
         Some(_) => {
-            return Err(Response::err(
+            return Err(Box::new(Response::err(
                 Value::Null,
                 RpcError::invalid_request("id must be a string or number"),
-            ));
+            )));
         }
     };
     let request: Request = serde_json::from_value(value).map_err(|err| {
-        Response::err(
+        Box::new(Response::err(
             fallback_id.clone(),
             RpcError::invalid_request(format!("invalid JSON-RPC request: {err}")),
-        )
+        ))
     })?;
 
     if request.jsonrpc != JSONRPC_VERSION {
-        return Err(Response::err(
+        return Err(Box::new(Response::err(
             request.id.unwrap_or(Value::Null),
             RpcError::invalid_request("jsonrpc must be \"2.0\""),
-        ));
+        )));
     }
 
     if request.method.trim().is_empty() {
-        return Err(Response::err(
+        return Err(Box::new(Response::err(
             request.id.unwrap_or(Value::Null),
             RpcError::invalid_request("method must not be empty"),
-        ));
+        )));
     }
 
     Ok(request)

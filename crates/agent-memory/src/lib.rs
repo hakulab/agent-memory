@@ -31,8 +31,8 @@ pub use dream::{
 pub use error::{Error, Result};
 pub use gc::{GcAction, GcEntry, GcOptions, GcReport, run_gc};
 pub use hooks::{
-    GateStatus, HookEvent, HookHarness, HookOutcome, evaluate_gates, format_hook_output,
-    handle_hook, parse_event_from_stdin,
+    GateChecks, GateStatus, HookEvent, HookHarness, HookOutcome, evaluate_gates,
+    format_hook_output, handle_hook, parse_event_from_stdin,
 };
 pub use index::{MemoryIndex, SearchHit, SearchQuery, SyncReport};
 pub use markdown::{

@@ -179,7 +179,7 @@ pub(crate) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     output::print_read(&memory, Timestamp::now(), ctx.json)
 }
 
-pub(crate) fn write(ctx: &CliContext, args: WriteArgs) -> Result<()> {
+pub(crate) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
     let scope = MemoryScope::from(args.scope);
     let slug = match (&args.slug, &args.name) {
         (Some(slug), _) => slug.clone(),
@@ -192,69 +192,80 @@ pub(crate) fn write(ctx: &CliContext, args: WriteArgs) -> Result<()> {
     };
     validate_slug(&slug)?;
 
-    if !ctx.paths.memory_file(scope, &slug).exists() {
-        if args.name.is_none() {
-            return Err(Error::InvalidArgument(
-                "--name is required when creating a new memory".to_owned(),
-            ));
-        }
-        if args.description.is_none() {
-            return Err(Error::InvalidArgument(
-                "--description is required when creating a new memory".to_owned(),
-            ));
-        }
-    }
-
-    let body = load_body(args.body, args.body_file.as_deref())?;
-    let store = Store::open(ctx.paths.clone())?;
-
-    let memory = if store.paths().memory_file(scope, &slug).exists() {
-        let ttl = if args.clear_ttl {
-            Some(None)
-        } else {
-            args.ttl.map(Some)
-        };
-        let patch = MemoryPatch {
-            name: args.name,
-            description: args.description,
-            kind: args.kind.map(MemoryKind::from),
-            body,
-            ttl,
-            tags: (!args.tags.is_empty()).then_some(args.tags),
-            sources: (!args.sources.is_empty()).then_some(args.sources),
-            verify_paths: (!args.verify_paths.is_empty()).then_some(args.verify_paths),
-            verify_symbols: (!args.verify_symbols.is_empty()).then_some(args.verify_symbols),
-            verified_commit: args.verified_commit.map(Some),
-            ..MemoryPatch::default()
-        };
-        store.update(scope, &slug, patch)?
+    let exists = ctx.paths.memory_file(scope, &slug).exists();
+    let memory = if exists {
+        let body = load_body(args.body.take(), args.body_file.as_deref())?;
+        let store = Store::open(ctx.paths.clone())?;
+        write_update(&store, scope, &slug, args, body)?
     } else {
-        let name = args.name.ok_or_else(|| {
+        let name = args.name.take().ok_or_else(|| {
             Error::InvalidArgument("--name is required when creating a new memory".to_owned())
         })?;
-        let description = args.description.ok_or_else(|| {
+        let description = args.description.take().ok_or_else(|| {
             Error::InvalidArgument(
                 "--description is required when creating a new memory".to_owned(),
             )
         })?;
-        let input = NewMemory {
-            slug: Some(slug),
-            name,
-            description,
-            kind: args.kind.map_or(MemoryKind::Semantic, MemoryKind::from),
-            scope,
-            body: body.unwrap_or_default(),
-            ttl: args.ttl,
-            tags: args.tags,
-            sources: args.sources,
-            verify_paths: args.verify_paths,
-            verify_symbols: args.verify_symbols,
-            verified_commit: args.verified_commit,
-        };
-        store.create(input)?
+        let body = load_body(args.body.take(), args.body_file.as_deref())?;
+        let store = Store::open(ctx.paths.clone())?;
+        write_create(&store, scope, slug, name, description, args, body)?
     };
 
     output::print_write(&memory, ctx.json)
+}
+
+fn write_update(
+    store: &Store,
+    scope: MemoryScope,
+    slug: &str,
+    args: WriteArgs,
+    body: Option<String>,
+) -> Result<Memory> {
+    let ttl = if args.clear_ttl {
+        Some(None)
+    } else {
+        args.ttl.map(Some)
+    };
+    let patch = MemoryPatch {
+        name: args.name,
+        description: args.description,
+        kind: args.kind.map(MemoryKind::from),
+        body,
+        ttl,
+        tags: (!args.tags.is_empty()).then_some(args.tags),
+        sources: (!args.sources.is_empty()).then_some(args.sources),
+        verify_paths: (!args.verify_paths.is_empty()).then_some(args.verify_paths),
+        verify_symbols: (!args.verify_symbols.is_empty()).then_some(args.verify_symbols),
+        verified_commit: args.verified_commit.map(Some),
+        ..MemoryPatch::default()
+    };
+    store.update(scope, slug, patch)
+}
+
+fn write_create(
+    store: &Store,
+    scope: MemoryScope,
+    slug: String,
+    name: String,
+    description: String,
+    args: WriteArgs,
+    body: Option<String>,
+) -> Result<Memory> {
+    let input = NewMemory {
+        slug: Some(slug),
+        name,
+        description,
+        kind: args.kind.map_or(MemoryKind::Semantic, MemoryKind::from),
+        scope,
+        body: body.unwrap_or_default(),
+        ttl: args.ttl,
+        tags: args.tags,
+        sources: args.sources,
+        verify_paths: args.verify_paths,
+        verify_symbols: args.verify_symbols,
+        verified_commit: args.verified_commit,
+    };
+    store.create(input)
 }
 
 pub(crate) fn supersede(ctx: &CliContext, args: SupersedeArgs) -> Result<()> {

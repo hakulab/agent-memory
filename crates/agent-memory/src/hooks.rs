@@ -85,16 +85,19 @@ impl FromStr for HookEvent {
     }
 }
 
-/// Result of evaluating the three auto-dream gates.
-#[expect(
-    clippy::struct_excessive_bools,
-    reason = "reports three independent gate booleans alongside their composite decision"
-)]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct GateStatus {
+/// Individual auto-dream gate evaluation results.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GateChecks {
     pub time_ready: bool,
     pub sessions_ready: bool,
     pub lock_free: bool,
+}
+
+/// Result of evaluating the three auto-dream gates.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct GateStatus {
+    #[serde(flatten)]
+    pub checks: GateChecks,
     pub should_dream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hours_since_last: Option<u64>,
@@ -136,9 +139,11 @@ pub fn evaluate_gates(
     let should_dream = time_ready && sessions_ready && lock_free;
 
     GateStatus {
-        time_ready,
-        sessions_ready,
-        lock_free,
+        checks: GateChecks {
+            time_ready,
+            sessions_ready,
+            lock_free,
+        },
         should_dream,
         hours_since_last,
         sessions_since_last: dream_state.sessions_since_last,
@@ -299,9 +304,9 @@ mod tests {
             &dream_cfg,
             now,
         );
-        assert!(!too_soon.time_ready);
-        assert!(too_soon.sessions_ready);
-        assert!(too_soon.lock_free);
+        assert!(!too_soon.checks.time_ready);
+        assert!(too_soon.checks.sessions_ready);
+        assert!(too_soon.checks.lock_free);
         assert!(!too_soon.should_dream);
 
         let ready = evaluate_gates(
@@ -314,11 +319,16 @@ mod tests {
             &dream_cfg,
             now,
         );
-        assert!(ready.time_ready);
-        assert!(ready.sessions_ready);
-        assert!(ready.lock_free);
+        assert!(ready.checks.time_ready);
+        assert!(ready.checks.sessions_ready);
+        assert!(ready.checks.lock_free);
         assert!(ready.should_dream);
         assert_eq!(ready.hours_since_last, Some(30));
+        let serialized = serde_json::to_value(&ready).unwrap();
+        assert_eq!(serialized["time_ready"], true);
+        assert_eq!(serialized["sessions_ready"], true);
+        assert_eq!(serialized["lock_free"], true);
+        assert!(serialized.get("checks").is_none());
 
         let _lock = store.try_lock_consolidate().unwrap();
         let locked = evaluate_gates(
@@ -331,7 +341,7 @@ mod tests {
             &dream_cfg,
             now,
         );
-        assert!(!locked.lock_free);
+        assert!(!locked.checks.lock_free);
         assert!(!locked.should_dream);
     }
 
