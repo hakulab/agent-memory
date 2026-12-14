@@ -113,9 +113,9 @@ Treat all transcript locations and natively managed stores such as `~/.codex/mem
 
    Present a concise summary covering:
 
-   - **Store changes**: counts of merged, updated, superseded, deleted, pruned, and newly added memories, plus before / after active counts and `MEMORY.md` budget usage.
+   - **Store changes**: counts of merged, updated, superseded, deleted, pruned, and newly added memories, plus before / after active counts and `MEMORY.md` budget usage
 
-   - **Verification status**: any remaining stale entries or broken references that need human input.
+   - **Verification status**: any remaining stale entries or broken references that need human input
 
    - **Graduation**: handle each qualifying memory according to its matching target's configured policy, then report the destination, action taken, and rationale in the summary. For `proposal` targets, report the candidate without modifying repository files. For `pr` targets with `auto_merge = false`, open a pull request targeting the destination file and wait for user approval. For `pr` targets with `auto_merge = true`, open a pull request targeting the destination file and merge it automatically once review and CI pass. For `direct` targets, edit the destination file directly. A memory qualifies for graduation only when all of these hold:
 
