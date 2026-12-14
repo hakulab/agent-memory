@@ -380,7 +380,11 @@ fn render_verify_report_handles_zero_single_and_multiple_clean_memories() {
                 skipped: 2,
                 ..VerifyReport::default()
             },
-            "## Memory Verification\n\nNo memories with verification targets (2 skipped).\n",
+            indoc! {"
+                ## Memory Verification
+
+                No memories with verification targets (2 skipped).
+            "},
         ),
         (
             "single",
@@ -392,7 +396,11 @@ fn render_verify_report_handles_zero_single_and_multiple_clean_memories() {
                 applied: true,
                 ..VerifyReport::default()
             },
-            "## Memory Verification\n\n1 verified memory is clean (0 skipped).\n",
+            indoc! {"
+                ## Memory Verification
+
+                1 verified memory is clean (0 skipped).
+            "},
         ),
         (
             "multiple",
@@ -404,7 +412,11 @@ fn render_verify_report_handles_zero_single_and_multiple_clean_memories() {
                 applied: true,
                 ..VerifyReport::default()
             },
-            "## Memory Verification\n\nAll 3 verified memories are clean (1 skipped).\n",
+            indoc! {"
+                ## Memory Verification
+
+                All 3 verified memories are clean (1 skipped).
+            "},
         ),
     ];
 

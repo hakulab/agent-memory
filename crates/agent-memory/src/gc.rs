@@ -336,7 +336,7 @@ mod tests {
         assert!(matches!(err, Error::InvalidArgument(_)));
     }
 
-    fn seed(store: &Store, slug: &str, ttl: Option<&str>) -> Memory {
+    fn seed(store: &Store, slug: &str, ttl: Option<&str>) {
         store
             .create(NewMemory {
                 slug: Some(slug.to_owned()),
@@ -349,6 +349,6 @@ mod tests {
                 tags: Vec::new(),
                 verify: VerifySpec::default(),
             })
-            .unwrap()
+            .unwrap();
     }
 }

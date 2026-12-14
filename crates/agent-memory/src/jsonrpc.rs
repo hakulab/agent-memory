@@ -255,12 +255,6 @@ mod tests {
 
     use super::*;
 
-    #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
-    struct SampleParams {
-        #[serde(default)]
-        flag: bool,
-    }
-
     #[test]
     fn read_line_skips_blank_lines_and_returns_none_at_eof() {
         let mut cursor = Cursor::new(b"\n  \r\n{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}\n\n");
@@ -361,16 +355,22 @@ mod tests {
     }
 
     #[test]
-    fn parse_required_params_rejects_missing_or_invalid_and_accepts_valid() {
-        let missing = parse_required_params::<SampleParams>("demo", None);
-        let invalid = parse_required_params::<SampleParams>("demo", Some(json!({ "flag": 123 })));
+    fn parse_required_params_accepts_valid_and_rejects_missing_or_invalid() {
         let valid: SampleParams =
             parse_required_params("demo", Some(json!({ "flag": true }))).unwrap();
+        let missing = parse_required_params::<SampleParams>("demo", None);
+        let invalid = parse_required_params::<SampleParams>("demo", Some(json!({ "flag": 123 })));
 
+        assert_eq!(valid, SampleParams { flag: true });
         let missing_err = missing.unwrap_err();
         assert_eq!(missing_err.code, INVALID_PARAMS);
         assert!(missing_err.message.contains("missing params for `demo`"));
         assert_eq!(invalid.unwrap_err().code, INVALID_PARAMS);
-        assert_eq!(valid, SampleParams { flag: true });
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+    struct SampleParams {
+        #[serde(default)]
+        flag: bool,
     }
 }

@@ -47,8 +47,8 @@ pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
 pub use store::Store;
 pub use verify::{
-    DriftReason, VerifyEntry, VerifyOptions, VerifyOutcome, VerifyReport, format_drift_reason,
-    verify_memory, verify_store,
+    DriftReason, VerifyEntry, VerifyOptions, VerifyOutcome, VerifyReport, verify_memory,
+    verify_store,
 };
 
 #[cfg(test)]
@@ -83,6 +83,8 @@ pub(crate) mod test_support {
 
     pub(crate) fn run_git(dir: &Path, args: &[&str]) -> String {
         let output = Command::new("git")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
             .arg("-C")
             .arg(dir)
             .args(args)

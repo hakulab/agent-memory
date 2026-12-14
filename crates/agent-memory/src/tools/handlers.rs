@@ -199,45 +199,6 @@ pub(super) fn handle_write(
     Ok(wrap_runtime(write_create(&paths, input)))
 }
 
-fn write_update(
-    paths: &StorePaths,
-    scope: MemoryScope,
-    slug: &str,
-    args: WriteToolArgs,
-) -> Result<ToolResult> {
-    let store = Store::open(paths.clone())?;
-    let ttl = if args.clear_ttl {
-        Some(None)
-    } else {
-        args.ttl.map(Some)
-    };
-    let patch = MemoryPatch {
-        name: args.name,
-        description: args.description,
-        kind: args.kind,
-        body: args.body,
-        ttl,
-        tags: args.tags,
-        verify_paths: args.verify_paths,
-        verify_symbols: args.verify_symbols,
-        verified_commit: args.verified_commit.map(Some),
-        ..MemoryPatch::default()
-    };
-    let memory = store.update(scope, slug, patch)?;
-    sync_search_index(paths)?;
-    let updated_slug = &memory.slug;
-    ToolResult::json(&memory, format!("updated {scope}/{updated_slug}"))
-}
-
-fn write_create(paths: &StorePaths, input: NewMemory) -> Result<ToolResult> {
-    let store = Store::open(paths.clone())?;
-    let memory = store.create(input)?;
-    sync_search_index(paths)?;
-    let scope = memory.scope;
-    let slug = &memory.slug;
-    ToolResult::json(&memory, format!("wrote {scope}/{slug}"))
-}
-
 pub(super) fn handle_supersede(
     ctx: &ToolContext<'_>,
     args: SupersedeToolArgs,
@@ -341,6 +302,51 @@ pub(super) fn handle_index(ctx: &ToolContext<'_>, args: &IndexToolArgs) -> Resul
     }
 }
 
+fn write_update(
+    paths: &StorePaths,
+    scope: MemoryScope,
+    slug: &str,
+    args: WriteToolArgs,
+) -> Result<ToolResult> {
+    let store = Store::open(paths.clone())?;
+    let ttl = if args.clear_ttl {
+        Some(None)
+    } else {
+        args.ttl.map(Some)
+    };
+    let patch = MemoryPatch {
+        name: args.name,
+        description: args.description,
+        kind: args.kind,
+        body: args.body,
+        ttl,
+        tags: args.tags,
+        verify_paths: args.verify_paths,
+        verify_symbols: args.verify_symbols,
+        verified_commit: args.verified_commit.map(Some),
+        ..MemoryPatch::default()
+    };
+    let memory = store.update(scope, slug, patch)?;
+    sync_search_index(paths)?;
+    let updated_slug = &memory.slug;
+    ToolResult::json(&memory, format!("updated {scope}/{updated_slug}"))
+}
+
+fn write_create(paths: &StorePaths, input: NewMemory) -> Result<ToolResult> {
+    let store = Store::open(paths.clone())?;
+    let memory = store.create(input)?;
+    sync_search_index(paths)?;
+    let scope = memory.scope;
+    let slug = &memory.slug;
+    ToolResult::json(&memory, format!("wrote {scope}/{slug}"))
+}
+
+fn sync_search_index(paths: &StorePaths) -> Result<()> {
+    let mut index = MemoryIndex::open(&paths.cache_db)?;
+    index.sync(paths)?;
+    Ok(())
+}
+
 fn handle_index_read(paths: &StorePaths, scopes: &[MemoryScope]) -> Result<ToolResult> {
     let mut entries = Vec::with_capacity(scopes.len());
     for &scope in scopes {
@@ -392,10 +398,4 @@ fn handle_index_sync(
         },
         format!("index {action}"),
     )
-}
-
-fn sync_search_index(paths: &StorePaths) -> Result<()> {
-    let mut index = MemoryIndex::open(&paths.cache_db)?;
-    index.sync(paths)?;
-    Ok(())
 }

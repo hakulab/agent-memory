@@ -236,6 +236,39 @@ mod tests {
     use crate::test_support::test_env;
 
     #[test]
+    fn graduation_target_auto_merge_defaults_to_false_and_skips_serializing_when_false() {
+        let omitted_toml = indoc! {r#"
+            name = "docs"
+            when = "Stable API contracts."
+            destination = "docs/architecture.md"
+            delivery = "pr"
+        "#};
+
+        let omitted: GraduationTarget = toml::from_str(omitted_toml).unwrap();
+        let serialized_false = serde_json::to_value(&omitted).unwrap();
+
+        assert!(!omitted.auto_merge);
+        assert!(serialized_false.get("auto_merge").is_none());
+
+        let enabled_toml = indoc! {r#"
+            name = "docs"
+            when = "Stable API contracts."
+            destination = "docs/architecture.md"
+            delivery = "pr"
+            auto_merge = true
+        "#};
+
+        let enabled: GraduationTarget = toml::from_str(enabled_toml).unwrap();
+        let serialized_true = serde_json::to_value(&enabled).unwrap();
+
+        assert!(enabled.auto_merge);
+        assert_eq!(
+            serialized_true.get("auto_merge"),
+            Some(&serde_json::json!(true))
+        );
+    }
+
+    #[test]
     fn default_config_uses_generic_two_tier_graduation_and_validates() {
         let config = Config::default();
 
@@ -256,91 +289,6 @@ mod tests {
             DeliveryPolicy::Proposal
         );
         assert!(!config.graduation.targets[1].auto_merge);
-    }
-
-    #[test]
-    fn load_config_merges_partial_overlays_in_precedence_order() {
-        let temp = TempDir::new().unwrap();
-        let env = test_env(&temp);
-        let work = temp.path().join("workspace");
-        fs::create_dir_all(&work).unwrap();
-        let paths = StorePaths::resolve(&work, &env).unwrap();
-
-        let global_path = env.config_file().unwrap();
-        fs::create_dir_all(global_path.parent().unwrap()).unwrap();
-        fs::write(
-            &global_path,
-            indoc! {"
-                [dream]
-                min_interval_hours = 12
-                min_sessions = 3
-                backup_keep = 8
-            "},
-        )
-        .unwrap();
-
-        let project_path = paths.project_config_file();
-        fs::create_dir_all(project_path.parent().unwrap()).unwrap();
-        fs::write(
-            &project_path,
-            indoc! {"
-                [dream]
-                min_sessions = 7
-            "},
-        )
-        .unwrap();
-
-        let repo_path = work.join(".agent-memory.toml");
-        fs::write(
-            &repo_path,
-            indoc! {r#"
-                [dream]
-                backup_keep = 10
-
-                [[graduation.targets]]
-                name = "docs"
-                when = "Stable API contracts."
-                destination = "docs/architecture.md"
-                delivery = "pr"
-
-                [[graduation.targets]]
-                name = "team"
-                when = "Shared engineering conventions."
-                destination = "team-handbook/rules.md"
-                delivery = "direct"
-            "#},
-        )
-        .unwrap();
-
-        let config = load_config(&work, &paths, &env).unwrap();
-
-        assert_eq!(config.dream.min_interval_hours, 12);
-        assert_eq!(config.dream.min_sessions, 7);
-        assert_eq!(config.dream.backup_keep, 10);
-        assert_eq!(config.graduation.targets.len(), 2);
-        assert_eq!(config.graduation.targets[0].name, "docs");
-        assert_eq!(config.graduation.targets[0].delivery, DeliveryPolicy::Pr);
-        assert_eq!(config.graduation.targets[1].name, "team");
-        assert_eq!(
-            config.graduation.targets[1].delivery,
-            DeliveryPolicy::Direct
-        );
-    }
-
-    #[test]
-    fn load_config_from_paths_handles_missing_and_malformed_files() {
-        let temp = TempDir::new().unwrap();
-        let missing_a = temp.path().join("missing-a.toml");
-        let missing_b = temp.path().join("missing-b.toml");
-
-        let config = load_config_from_paths(Some(&missing_a), &[&missing_b]).unwrap();
-        assert_eq!(config, Config::default());
-
-        let bad_path = temp.path().join("bad.toml");
-        fs::write(&bad_path, "[dream\nmin_sessions = 'not-a-number'\n").unwrap();
-
-        let err = load_config_from_paths(Some(&bad_path), &[]);
-        assert!(matches!(err, Err(Error::Toml(_))));
     }
 
     #[test]
@@ -462,35 +410,94 @@ mod tests {
     }
 
     #[test]
-    fn graduation_target_auto_merge_defaults_to_false_and_skips_serializing_when_false() {
-        let omitted_toml = indoc! {r#"
-            name = "docs"
-            when = "Stable API contracts."
-            destination = "docs/architecture.md"
-            delivery = "pr"
-        "#};
+    fn load_config_merges_partial_overlays_in_precedence_order() {
+        let temp = TempDir::new().unwrap();
+        let env = test_env(&temp);
+        let work = temp.path().join("workspace");
+        fs::create_dir_all(&work).unwrap();
+        let paths = StorePaths::resolve(&work, &env).unwrap();
 
-        let omitted: GraduationTarget = toml::from_str(omitted_toml).unwrap();
-        let serialized_false = serde_json::to_value(&omitted).unwrap();
+        let global_path = env.config_file().unwrap();
+        fs::create_dir_all(global_path.parent().unwrap()).unwrap();
+        fs::write(
+            &global_path,
+            indoc! {"
+                [dream]
+                min_interval_hours = 12
+                min_sessions = 3
+                backup_keep = 8
+            "},
+        )
+        .unwrap();
 
-        assert!(!omitted.auto_merge);
-        assert!(serialized_false.get("auto_merge").is_none());
+        let project_path = paths.project_config_file();
+        fs::create_dir_all(project_path.parent().unwrap()).unwrap();
+        fs::write(
+            &project_path,
+            indoc! {"
+                [dream]
+                min_sessions = 7
+            "},
+        )
+        .unwrap();
 
-        let enabled_toml = indoc! {r#"
-            name = "docs"
-            when = "Stable API contracts."
-            destination = "docs/architecture.md"
-            delivery = "pr"
-            auto_merge = true
-        "#};
+        let repo_path = work.join(".agent-memory.toml");
+        fs::write(
+            &repo_path,
+            indoc! {r#"
+                [dream]
+                backup_keep = 10
 
-        let enabled: GraduationTarget = toml::from_str(enabled_toml).unwrap();
-        let serialized_true = serde_json::to_value(&enabled).unwrap();
+                [[graduation.targets]]
+                name = "docs"
+                when = "Stable API contracts."
+                destination = "docs/architecture.md"
+                delivery = "pr"
 
-        assert!(enabled.auto_merge);
+                [[graduation.targets]]
+                name = "team"
+                when = "Shared engineering conventions."
+                destination = "team-handbook/rules.md"
+                delivery = "direct"
+            "#},
+        )
+        .unwrap();
+
+        let config = load_config(&work, &paths, &env).unwrap();
+
+        assert_eq!(config.dream.min_interval_hours, 12);
+        assert_eq!(config.dream.min_sessions, 7);
+        assert_eq!(config.dream.backup_keep, 10);
+        assert_eq!(config.graduation.targets.len(), 2);
+        assert_eq!(config.graduation.targets[0].name, "docs");
+        assert_eq!(config.graduation.targets[0].delivery, DeliveryPolicy::Pr);
+        assert_eq!(config.graduation.targets[1].name, "team");
         assert_eq!(
-            serialized_true.get("auto_merge"),
-            Some(&serde_json::json!(true))
+            config.graduation.targets[1].delivery,
+            DeliveryPolicy::Direct
         );
+    }
+
+    #[test]
+    fn load_config_from_paths_handles_missing_and_malformed_files() {
+        let temp = TempDir::new().unwrap();
+        let missing_a = temp.path().join("missing-a.toml");
+        let missing_b = temp.path().join("missing-b.toml");
+
+        let config = load_config_from_paths(Some(&missing_a), &[&missing_b]).unwrap();
+        assert_eq!(config, Config::default());
+
+        let bad_path = temp.path().join("bad.toml");
+        fs::write(
+            &bad_path,
+            indoc! {"
+                [dream
+                min_sessions = 'not-a-number'
+            "},
+        )
+        .unwrap();
+
+        let err = load_config_from_paths(Some(&bad_path), &[]);
+        assert!(matches!(err, Err(Error::Toml(_))));
     }
 }

@@ -266,7 +266,6 @@ fn drift_reason_display_and_format_cover_all_variants() {
 
     for (reason, expected) in cases {
         assert_eq!(reason.to_string(), expected);
-        assert_eq!(format_drift_reason(&reason), expected);
     }
 }
 

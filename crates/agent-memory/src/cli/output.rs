@@ -317,7 +317,7 @@ fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
             })
             .collect();
         let joined = items.join(", ");
-        _ = writeln!(out, "  oversized (>8KiB): {joined}");
+        _ = writeln!(out, "  oversized (> 8 KiB): {joined}");
     }
 }
 

@@ -148,7 +148,15 @@ fn sync_removes_previously_indexed_row_when_file_becomes_corrupt() {
     assert_eq!(initial.added, 1);
 
     let path = store.paths().memory_file(MemoryScope::Project, "fragile");
-    fs::write(&path, "---\nnot: valid: yaml\n---\n").unwrap();
+    fs::write(
+        &path,
+        indoc! {"
+            ---
+            not: valid: yaml
+            ---
+        "},
+    )
+    .unwrap();
 
     let report = index.sync(store.paths()).unwrap();
     let hits = index

@@ -128,16 +128,6 @@ mod tests {
     use crate::test_support::test_env;
 
     #[test]
-    fn empty_eof_before_initialize_exits_cleanly() {
-        let temp = TempDir::new().unwrap();
-
-        block_on_test(async {
-            let session = McpSession::start(&temp);
-            session.finish().await;
-        });
-    }
-
-    #[test]
     fn get_info_list_tools_and_call_tool_execute_memory_workflow() {
         let temp = TempDir::new().unwrap();
 
@@ -221,6 +211,16 @@ mod tests {
                     .contains("memory not found")
             );
 
+            session.finish().await;
+        });
+    }
+
+    #[test]
+    fn empty_eof_before_initialize_exits_cleanly() {
+        let temp = TempDir::new().unwrap();
+
+        block_on_test(async {
+            let session = McpSession::start(&temp);
             session.finish().await;
         });
     }
