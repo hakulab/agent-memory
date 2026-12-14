@@ -16,7 +16,11 @@ Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding ag
 
 ## Installation
 
-- **Nix**: run directly with `nix run github:hakulab/agent-memory -- status`, or install from the flake's `packages.${system}.default` (`agent-memory`), `packages.${system}.ox-plugin-memory`, `packages.${system}.skills`, and `overlays.default`.
+- **Nix**: run directly from the flake, or install `packages.${system}.default` (`agent-memory`), `packages.${system}.ox-plugin-memory`, `packages.${system}.skills`, and `overlays.default`:
+
+  ```bash
+  nix run github:hakulab/agent-memory -- status
+  ```
 
 - **GitHub Releases**: download `agent-memory-<target>.tar.gz` (`x86_64-unknown-linux-gnu` or `aarch64-apple-darwin`) from [GitHub Releases], which bundles `agent-memory` alongside `skills/`.
 
