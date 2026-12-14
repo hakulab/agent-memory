@@ -23,7 +23,7 @@ agent-memory resolve --json
 
 ### `status`
 
-Show store health, memory counts by status and kind, `MEMORY.md` budget usage, oversized (`> 8 KiB`) topic file advisories, index size, and dream state without mutating disk.
+Show store health, memory counts by status and kind, `MEMORY.md` budget usage, oversized topic file advisories, index size, and dream state without mutating disk.
 
 ```bash
 agent-memory status --json
@@ -36,8 +36,8 @@ List memories with optional filters.
 | Flag                | Description                                                           |
 | ------------------- | --------------------------------------------------------------------- |
 | `--scope <SCOPE>`   | Filter by `project` or `user`.                                        |
-| `--kind <KIND>`     | Filter by `user`, `feedback`, `project`, or `reference`.              |
-| `--status <STATUS>` | Filter by `active`, `stale`, `superseded`, or `expired`.              |
+| `--kind <KIND>`     | Filter by memory kind (see [Storage]).                                |
+| `--status <STATUS>` | Filter by memory status (see [Storage]).                              |
 | `--include-expired` | Include expired memories when no explicit `--status` filter is given. |
 | `--tag <TAG>`       | Require every specified tag (repeatable).                             |
 
@@ -67,7 +67,7 @@ Create a new memory or update an existing one. `--name` and `--description` are 
 | `--slug <SLUG>`           | Explicit slug (derived from `--name` when omitted).                                                     |
 | `--name <NAME>`           | Human-readable title.                                                                                   |
 | `--description <TEXT>`    | Short one-line summary for index and search listings.                                                   |
-| `--kind <KIND>`           | `user`, `feedback`, `project` (default), or `reference`.                                                |
+| `--kind <KIND>`           | Memory kind, defaulting to `project` (see [Storage]).                                                   |
 | `--scope <SCOPE>`         | `project` (default) or `user`.                                                                          |
 | `--ttl <TTL>`             | Relative expiration duration (`24h`, `7d`, `2w`) computing `expires_at` (conflicts with `--clear-ttl`). |
 | `--clear-ttl`             | Remove any existing `expires_at` when updating a memory.                                                |
@@ -98,7 +98,7 @@ Mark an existing memory `superseded` and create its linked replacement in the sa
 | `--slug <SLUG>`           | Explicit replacement slug (derived from `--name` if omitted). |
 | `--name <NAME>`           | Title for the replacement memory (required).                  |
 | `--description <TEXT>`    | One-line summary for the replacement memory (required).       |
-| `--kind <KIND>`           | `user`, `feedback`, `project` (default), or `reference`.      |
+| `--kind <KIND>`           | Memory kind, defaulting to `project` (see [Storage]).         |
 | `--ttl <TTL>`             | Relative expiration duration computing `expires_at`.          |
 | `--tag <TAG>`             | Repeatable tag.                                               |
 | `--verify-path <PATH>`    | Repeatable repository-relative path for `verify.paths`.       |
@@ -231,3 +231,4 @@ agent-memory serve --ox-plugin
 ```
 
 [cli-rs]: ../../crates/agent-memory/src/cli.rs
+[Storage]: storage.md

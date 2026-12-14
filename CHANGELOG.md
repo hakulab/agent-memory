@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog], and this project adheres to [Semantic
 
 ### Added
 
-- Local-first Markdown memory store with minimal YAML frontmatter (`user`, `feedback`, `project`, and `reference` kinds), project and user scopes, bounded `MEMORY.md` index generation (150 lines / 8 KiB), soft `> 8 KiB` oversized topic file advisories, advisory file locking, and stable Git-based project-key resolution shared across worktrees.
+- Local-first Markdown memory store with minimal YAML frontmatter, project and user scopes, bounded `MEMORY.md` index generation, oversized topic file advisories, advisory file locking, and stable Git-based project-key resolution shared across worktrees.
 - Rebuildable SQLite FTS5 trigram search index with BM25 ranking, incremental sync, and scope, kind, tag, and status filters.
 - Deterministic zero-token drift verification (`verify`) for recorded file paths, symbols, and Git commits, plus expiry marking and pruning (`gc`).
 - Periodic consolidation (`dream --preflight` and `dream --complete`) with pre-consolidation backups, lock management, layered TOML graduation tiers, and three-gate lifecycle hooks (`hook`).

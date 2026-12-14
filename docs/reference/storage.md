@@ -2,7 +2,7 @@
 
 `agent-memory` persists memories as human-readable Markdown files with minimal YAML frontmatter, pairs each scope with a bounded `MEMORY.md` index, and maintains a rebuildable SQLite FTS5 cache. Path resolution lives in [`paths.rs`][paths-rs] and the data model lives in [`model.rs`][model-rs].
 
-## Project Key Resolution
+## Project Keys
 
 Every workspace resolves to a stable `<slug>-<sha256_12>` project key in the following priority order:
 
@@ -37,7 +37,7 @@ Scope is derived from the directory (`projects/<project-key>/` for `project` sco
 
 - **SQLite FTS5 cache**: `$XDG_CACHE_HOME/agent-memory/<project-key>/index.sqlite` (falling back to `$HOME/.cache/agent-memory/<project-key>/index.sqlite`, or `$AGENT_MEMORY_CACHE_DIR/<project-key>/index.sqlite` when set)
 
-## Memory Document Schema
+## Document Schema
 
 Each memory file is `<slug>.md` where `<slug>` is non-empty lowercase ASCII `[a-z0-9-]` with no leading or trailing hyphen. YAML frontmatter precedes the Markdown body:
 
@@ -62,7 +62,7 @@ verify:
 Run `nix develop -c run-hooks` before pushing.
 ```
 
-### Frontmatter Fields
+### Frontmatter
 
 | Field           | Type           | Default   | Description                                                                                       |
 | --------------- | -------------- | --------- | ------------------------------------------------------------------------------------------------- |
@@ -85,17 +85,17 @@ When present, the `verify` block carries up to four optional subfields:
 | `verify.commit`      | `string`       | Git commit hash at which the memory was last verified                                      |
 | `verify.verified_at` | `timestamp`    | RFC 3339 timestamp of the last clean verification run                                      |
 
-## `MEMORY.md` Index Bounds and Topic File Size Advisory
+## Size Bounds
 
 `MEMORY.md` lists active memories ordered by `updated_at DESC` (breaking ties by `slug ASC`). Rendering enforces hard bounds of **150 lines** and **8 KiB** (`8192` UTF-8 bytes) so prompt injection stays predictable across harnesses. Run `agent-memory index --memory-md` to regenerate both scope indexes.
 
-Individual topic files under `memories/<slug>.md` have no hard size cap on writes. Instead, `agent-memory status`, `agent-memory dream --preflight`, and the `oxide-code` plugin's `/memory status` command surface a soft advisory whenever a topic file exceeds **8 KiB** (`OVERSIZED_MEMORY_BYTES = 8192` bytes) so consolidation (`/memory-dream`) can prune or split it naturally.
+`agent-memory status`, `agent-memory dream --preflight`, and the `oxide-code` plugin's `/memory status` command flag individual topic files under `memories/<slug>.md` exceeding **8 KiB** (`8192` UTF-8 bytes) as advisories to prune or split during consolidation.
 
-## SQLite FTS5 Search Index
+## Search Index
 
 The search cache at `index.sqlite` indexes active and historical memories with SQLite FTS5 and BM25 ranking. Because all canonical state lives in Markdown files, `index.sqlite` can be deleted or rebuilt at any time with `agent-memory index --rebuild`.
 
-## Deterministic Verification
+## Verification
 
 `agent-memory verify` checks each verifiable memory against the repository root with zero LLM tokens:
 
@@ -105,13 +105,13 @@ The search cache at `index.sqlite` indexes active and historical memories with S
 
 Drifted entries are marked `stale` on disk unless `--dry-run` is passed. Passing `--refresh-commit` advances `verify.commit` to `HEAD` and updates `verify.verified_at` on clean entries.
 
-## Dream Preflight, Locks, and Backups
+## Dream Preflight
 
 `agent-memory dream --preflight` coordinates safe consolidation:
 
 1. Acquires `consolidate.lock` so concurrent sessions do not overwrite each other's work (skipped under `--dry-run`).
 2. Writes a pre-consolidation snapshot into `backups/` and prunes older snapshots beyond `dream.backup_keep`.
-3. Runs deterministic drift verification, expiry marking, oversized topic file detection (`> 8 KiB`), and store health checks.
+3. Runs deterministic drift verification, expiry marking, oversized topic file detection, and store health checks.
 4. Emits deterministic preflight telemetry summarizing store health, backup location, drifted and expired entries, oversized topic files, and `[[graduation.targets]]`, followed by a one-line pointer to the bundled `memory-dream` skill. The skill owns the consolidation workflow, read-only transcript inspection, shrink-or-hold pruning rules, and `dream --complete` completion step.
 
 After consolidation finishes, `agent-memory dream --complete` updates `dream-state.json` (resetting `sessions_since_last` and recording `last_consolidated_at`) and releases the consolidation cycle.

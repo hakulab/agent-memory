@@ -8,7 +8,7 @@ Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding ag
 
 ## Highlights
 
-- **Markdown-First Storage & Bounded Prompt Index**: Stores project and user memories as plain Markdown files with minimal YAML frontmatter, maintains a bounded `MEMORY.md` index (150 lines / 8 KiB) for prompt injection, and backs search with a rebuildable SQLite FTS5 cache using BM25 ranking (see [Storage]).
+- **Markdown-First Storage & Bounded Prompt Index**: Stores project and user memories as plain Markdown files with minimal YAML frontmatter, maintains a bounded `MEMORY.md` index for prompt injection, and backs search with a rebuildable SQLite FTS5 cache using BM25 ranking (see [Storage]).
 - **Zero-Token Drift Verification**: Checks recorded file paths, symbols, and Git commits against the working tree and marks drifted entries stale without LLM calls (see [Storage]).
 - **Auto-Dream Consolidation**: Runs deterministic zero-token preflight (backup snapshots, drift verification, expiry marking, oversized topic advisories, and store health checks) paired with the bundled `memory-dream` skill for read-only transcript inspection, shrink-or-hold consolidation, and configurable graduation targets (see [Configuration] and [Storage]).
 - **Harness-Agnostic Integrations**: Ships a stdio MCP server (`serve --mcp`), a native `oxide-code` plugin (`ox-plugin-memory` / `serve --ox-plugin`), and CLI lifecycle hooks (`hook`) over the same seven memory tools (see [Integrations]).

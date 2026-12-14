@@ -1,16 +1,16 @@
-# Migrating Memories into `agent-memory`
+# Migrating Memories
 
 `agent-memory` ships a self-contained, harness-agnostic migration skill (`skills/memory-migrate/`) so any coding agent can inspect existing memory stores, separate durable memories from checked-in team instructions and secrets, deduplicate against existing entries, and write confirmed memories through the `agent-memory` CLI or MCP tools.
 
-## Why Model-Driven Migration
+## Model-Driven Migration
 
-Real-world harness memory directories mix free-form Markdown notes, personal rules, project-local overrides, stale reminders, and overlapping entries across multiple tools. A coding agent running `memory-migrate` classifies each note into `user`, `feedback`, `project`, or `reference`, assigns `project` or `user` scope, extracts `--verify-path` and `--verify-symbol` targets from repository references, filters out secrets and checked-in team rules, and presents a confirmation plan before mutating disk. Re-running the skill skips already-migrated entries and merges net-new updates incrementally.
+Real-world harness memory directories mix free-form Markdown notes, personal rules, project-local overrides, stale reminders, and overlapping entries across multiple tools. A coding agent running `memory-migrate` assigns each note a [memory kind][Storage] and scope, extracts `--verify-path` and `--verify-symbol` targets from repository references, filters out secrets and checked-in team rules, and presents a confirmation plan before mutating disk. Re-running the skill skips already-migrated entries and merges net-new updates incrementally.
 
-## Installing the Bundled `memory-migrate` Skill
+## Installation
 
 `skills/memory-migrate/` is self-contained (all links stay inside the directory), so copying or symlinking it into any harness's skills directory works from any workspace.
 
-### Harness Skill Directories
+### Skill Directories
 
 | Harness                | User-Global Skills Directory                                                | Project-Local Skills Directory                                 |
 | ---------------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------- |
@@ -21,7 +21,7 @@ Real-world harness memory directories mix free-form Markdown notes, personal rul
 | Pi / OMP               | `~/.omp/agent/skills/memory-migrate` or `~/.pi/agent/skills/memory-migrate` | `.agents/skills/memory-migrate`                                |
 | DeepSeek Harness (DSH) | `${XDG_CONFIG_HOME:-~/.config}/deepseek-harness/skills/memory-migrate`      | `.agents/skills/memory-migrate`                                |
 
-### From Nix
+### Nix
 
 Both `packages.${system}.default` (full `agent-memory` package) and `packages.${system}.skills` (skills-only derivation) install the skill at `$out/share/agent-memory/skills/memory-migrate`.
 
@@ -49,7 +49,7 @@ in
 }
 ```
 
-### From Homebrew or a Release Tarball
+### Homebrew and Release Tarballs
 
 Homebrew installs the skill under `$(brew --prefix agent-memory)/share/agent-memory/skills/memory-migrate`, and extracted GitHub release tarballs contain `skills/memory-migrate/`. Symlink or copy it into your harness's skills directory:
 
@@ -65,7 +65,7 @@ mkdir -p ~/.codex/skills
 cp -R ./skills/memory-migrate ~/.codex/skills/memory-migrate
 ```
 
-### From a Git Checkout
+### Git Checkout
 
 Clone or use an existing checkout of `agent-memory` and symlink or copy `skills/memory-migrate`:
 
@@ -104,7 +104,7 @@ ln -sfn "$REPO/skills/memory-migrate" "${XDG_CONFIG_HOME:-$HOME/.config}/deepsee
 3. Review the **Create**, **Update / Supersede**, **Skip**, and **Manual follow-up** plan, then confirm to write the memories.
 4. Inspect the post-migration `agent-memory verify` and `agent-memory status` summary (or filter imported entries with `agent-memory list --tag migrated-from-<harness>`). Source files are left untouched for you to archive or delete when ready.
 
-## Per-Harness Source References
+## Harness References
 
 Detailed source paths, kind and scope mappings, and skip boundaries live in the bundled `memory-migrate` skill references:
 
@@ -119,3 +119,4 @@ Detailed source paths, kind and scope mappings, and skip boundaries live in the 
 [DeepSeek Harness (DSH)]: ../../skills/memory-migrate/references/dsh.md
 [OpenCode]: ../../skills/memory-migrate/references/opencode.md
 [Pi / OMP]: ../../skills/memory-migrate/references/pi.md
+[Storage]: ../reference/storage.md

@@ -2,7 +2,7 @@
 
 `agent-memory` connects to coding agents through a stdio MCP server, a native `oxide-code` (`ox-protocol` v1) plugin, CLI lifecycle hooks, and bundled skills.
 
-## Shared Memory Tools
+## Memory Tools
 
 Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same seven tools over newline-delimited JSON-RPC on stdio (implemented in [`tools.rs`][tools-rs]):
 
@@ -33,7 +33,7 @@ Start the Model Context Protocol server with `agent-memory serve --mcp` over std
 
 Pass `--cwd <PATH>` in `args` when the client does not spawn the server in the target workspace directory.
 
-## `oxide-code` Plugin (`ox-plugin-memory`)
+## `oxide-code` Plugin
 
 `oxide-code` auto-enables `ox-plugin-memory` under `name = "memory"` when the binary is on `PATH`. To customize plugin settings or configure the binary explicitly, add a `[[plugins]]` entry in `oxide-code` configuration:
 
@@ -43,13 +43,13 @@ name = "memory"
 command = ["ox-plugin-memory"]
 
 [plugins.config]
-auto_dream_sessions = 5
-auto_dream_hours = 24
+auto_dream_sessions = 10
+auto_dream_hours = 48
 ```
 
 You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to override `[plugins.config]`. When installing only the `agent-memory` binary, set `command = ["agent-memory", "serve", "--ox-plugin"]`.
 
-### Plugin Capabilities
+### Capabilities
 
 - **Prompt sections (`prompt/sections`)**: injects bounded project and user `MEMORY.md` indexes into the system prompt. Untrusted workspaces receive user-scope memories only.
 
@@ -57,25 +57,21 @@ You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to
 
 - **Slash commands (`command/invoke`)**:
 
-  - `/memory [status | list | search <query> | verify]` (defaults to `status`): inspect counts, oversized (`> 8 KiB`) topic advisories, and dream state, list active memories, search via FTS5, or verify tracked targets.
+  - `/memory [status | list | search <query> | verify]` (defaults to `status`): inspect counts, oversized topic advisories, and dream state, list active memories, search via FTS5, or verify tracked targets.
   - `/dream [status | run]` (defaults to `status`): check auto-dream gate readiness and lock state, or run zero-token preflight and return the preflight telemetry report.
 
-### `[plugins.config]` Keys
+### `[plugins.config]`
 
 Supported keys in `initialize` `params.config` (defined in [`ox_plugin/protocol.rs`][ox-plugin-protocol-rs]):
 
-| Key                   | Type      | Description                                              |
-| --------------------- | --------- | -------------------------------------------------------- |
-| `auto_dream_sessions` | `integer` | Overrides `dream.min_sessions` for gate evaluation       |
-| `auto_dream_hours`    | `integer` | Overrides `dream.min_interval_hours` for gate evaluation |
+| Key                   | Type      | Description                                                                    |
+| --------------------- | --------- | ------------------------------------------------------------------------------ |
+| `auto_dream_sessions` | `integer` | Overrides `dream.min_sessions` for gate evaluation (see [Configuration])       |
+| `auto_dream_hours`    | `integer` | Overrides `dream.min_interval_hours` for gate evaluation (see [Configuration]) |
 
-## Lifecycle Hooks (`agent-memory hook`)
+## Lifecycle Hooks
 
-Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--event <event>]` directly:
-
-- **Supported harnesses**: `ox`, `claude`, `codex`, `omp`, `generic`.
-- **Supported events**: `session-start`, `session-end`, `stop` (when `--event` is omitted, the event name is read from stdin JSON).
-- **Three-gate auto-dream evaluation**: `time_ready` (`hours_since_last >= min_interval_hours`), `sessions_ready` (`sessions_since_last >= min_sessions`), and `lock_free` (`consolidate.lock` is not held). When all three pass, the hook emits a consolidation nudge.
+Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--event <event>]` directly (see [CLI] for supported harnesses and events). When all three auto-dream gates pass (`time_ready`, `sessions_ready`, and `lock_free`, evaluated against the configured `[dream]` thresholds in [Configuration]), the hook emits a consolidation nudge.
 
 ## Bundled Skills
 
@@ -86,5 +82,7 @@ Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--ev
 | `memory-dream`   | `skills/memory-dream/SKILL.md`   | Runs three-layer Auto-Dream consolidation: `dream --preflight`, model-driven read-only transcript inspection, shrink-or-hold consolidation, and `dream --complete`. |
 | `memory-migrate` | `skills/memory-migrate/SKILL.md` | Incrementally migrates durable memories from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness (DSH) stores.                                             |
 
+[CLI]: cli.md
+[Configuration]: configuration.md
 [ox-plugin-protocol-rs]: ../../crates/agent-memory/src/ox_plugin/protocol.rs
 [tools-rs]: ../../crates/agent-memory/src/tools.rs
