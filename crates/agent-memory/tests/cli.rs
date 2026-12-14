@@ -351,16 +351,14 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
 #[test]
 fn serve_ox_plugin_handles_stdio_session_end_to_end() {
     let env = TestEnv::new();
-    let session = indoc! {
-        r#"
+    let session = indoc! {r#"
         {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1}}
         {"jsonrpc":"2.0","id":2,"method":"tool/call","params":{"name":"memory_write","arguments":{"name":"Plugin Note","description":"Created via ox-plugin","body":"Persisted through ox-plugin.\n"}}}
         {"jsonrpc":"2.0","id":3,"method":"prompt/sections","params":{"trusted":true}}
         {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"status"}}
         {"jsonrpc":"2.0","id":5,"method":"hook/invoke","params":{"event":"SessionEnd"}}
         {"jsonrpc":"2.0","id":6,"method":"shutdown"}
-        "#
-    };
+    "#};
 
     let output = env.cmd_with_stdin(&["serve", "--ox-plugin"], Some(session));
 
@@ -413,8 +411,7 @@ fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
 
     fs::write(
         repo.join(".agent-memory.toml"),
-        indoc! {
-            r#"
+        indoc! {r#"
             [dream]
             min_sessions = 2
             backup_keep = 3
@@ -424,8 +421,7 @@ fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
             when = "Stable repository conventions."
             destination = "AGENTS.md"
             delivery = "pr"
-            "#
-        },
+        "#},
     )
     .unwrap();
 
@@ -500,13 +496,11 @@ fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
     let repo = env.work_dir();
     fs::write(
         repo.join(".agent-memory.toml"),
-        indoc! {
-            "
+        indoc! {"
             [dream]
             min_interval_hours = 0
             min_sessions = 2
-            "
-        },
+        "},
     )
     .unwrap();
 
@@ -664,21 +658,6 @@ impl TestEnv {
     }
 }
 
-fn mcp_request(stdin: &mut impl Write, stdout: &mut impl BufRead, line: &str) -> Value {
-    send_mcp_line(stdin, line);
-    let mut reply = String::new();
-    let bytes = stdout
-        .read_line(&mut reply)
-        .expect("stdout read should succeed");
-    assert!(bytes > 0, "unexpected EOF waiting for reply to: {line}");
-    serde_json::from_str(reply.trim_end()).expect("reply should be valid JSON")
-}
-
-fn send_mcp_line(stdin: &mut impl Write, line: &str) {
-    writeln!(stdin, "{line}").expect("stdin write should succeed");
-    stdin.flush().expect("stdin flush should succeed");
-}
-
 fn parse_json(output: &Output) -> Value {
     let code = output.status.code();
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -699,4 +678,19 @@ fn run_git(dir: &Path, args: &[&str]) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "git {args:?} failed: {stderr}");
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+fn mcp_request(stdin: &mut impl Write, stdout: &mut impl BufRead, line: &str) -> Value {
+    send_mcp_line(stdin, line);
+    let mut reply = String::new();
+    let bytes = stdout
+        .read_line(&mut reply)
+        .expect("stdout read should succeed");
+    assert!(bytes > 0, "unexpected EOF waiting for reply to: {line}");
+    serde_json::from_str(reply.trim_end()).expect("reply should be valid JSON")
+}
+
+fn send_mcp_line(stdin: &mut impl Write, line: &str) {
+    writeln!(stdin, "{line}").expect("stdin write should succeed");
+    stdin.flush().expect("stdin flush should succeed");
 }

@@ -36,71 +36,71 @@ use crate::verify::{VerifyOptions, verify_store};
 
 #[derive(Debug, Serialize)]
 pub(super) struct SupersedeOutput {
-    pub superseded: Memory,
-    pub replacement: Memory,
+    pub(super) superseded: Memory,
+    pub(super) replacement: Memory,
 }
 
 #[derive(Debug, Serialize)]
 pub(super) struct DeleteOutput {
-    pub deleted: bool,
-    pub scope: MemoryScope,
-    pub slug: String,
+    pub(super) deleted: bool,
+    pub(super) scope: MemoryScope,
+    pub(super) slug: String,
 }
 
 #[derive(Debug, Serialize)]
 pub(super) struct IndexOutput {
-    pub sync: SyncReport,
+    pub(super) sync: SyncReport,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub memory_md_paths: Vec<PathBuf>,
+    pub(super) memory_md_paths: Vec<PathBuf>,
 }
 
 #[derive(Debug, Default, Serialize)]
 pub(super) struct KindCounts {
-    pub user: usize,
-    pub feedback: usize,
-    pub project: usize,
-    pub reference: usize,
+    pub(super) user: usize,
+    pub(super) feedback: usize,
+    pub(super) project: usize,
+    pub(super) reference: usize,
 }
 
 #[derive(Debug, Serialize)]
 pub(super) struct MemoryMdStatus {
-    pub path: PathBuf,
-    pub exists: bool,
-    pub lines: usize,
-    pub max_lines: usize,
-    pub bytes: usize,
-    pub max_bytes: usize,
+    pub(super) path: PathBuf,
+    pub(super) exists: bool,
+    pub(super) lines: usize,
+    pub(super) max_lines: usize,
+    pub(super) bytes: usize,
+    pub(super) max_bytes: usize,
 }
 
 #[derive(Debug, Serialize)]
 pub(super) struct ScopeStatus {
-    pub total: usize,
-    pub by_kind: KindCounts,
-    pub by_status: StatusCounts,
-    pub expired_unmarked: usize,
-    pub memory_md: MemoryMdStatus,
+    pub(super) total: usize,
+    pub(super) by_kind: KindCounts,
+    pub(super) by_status: StatusCounts,
+    pub(super) expired_unmarked: usize,
+    pub(super) memory_md: MemoryMdStatus,
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub oversized: Vec<OversizedMemory>,
+    pub(super) oversized: Vec<OversizedMemory>,
 }
 
 #[derive(Debug, Serialize)]
 pub(super) struct CacheDbStatus {
-    pub path: PathBuf,
-    pub exists: bool,
-    pub size_bytes: u64,
+    pub(super) path: PathBuf,
+    pub(super) exists: bool,
+    pub(super) size_bytes: u64,
 }
 
 #[derive(Debug, Serialize)]
 pub(super) struct StatusOutput {
-    pub paths: StorePaths,
-    pub project: ScopeStatus,
-    pub user: ScopeStatus,
-    pub cache_db: CacheDbStatus,
-    pub dream_state: DreamState,
+    pub(super) paths: StorePaths,
+    pub(super) project: ScopeStatus,
+    pub(super) user: ScopeStatus,
+    pub(super) cache_db: CacheDbStatus,
+    pub(super) dream_state: DreamState,
 }
 
 pub(super) fn resolve(ctx: &CliContext) -> Result<()> {
-    output::print_resolve(&ctx.paths, ctx.json)
+    output::print_or_json(&ctx.paths, ctx.json, output::format_resolve)
 }
 
 pub(super) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
@@ -137,7 +137,7 @@ pub(super) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
         })
         .collect();
 
-    output::print_list(&filtered, now, ctx.json)
+    output::print_or_json(&filtered, ctx.json, |items| output::format_list(items, now))
 }
 
 pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
@@ -171,7 +171,8 @@ pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     }
 
     let memory = parse_memory(scope, &args.slug, &raw)?;
-    output::print_read(&memory, Timestamp::now(), ctx.json)
+    let now = Timestamp::now();
+    output::print_or_json(&memory, ctx.json, |item| output::format_read(item, now))
 }
 
 pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
@@ -206,7 +207,7 @@ pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
         write_create(&store, scope, slug, name, description, args, body)?
     };
 
-    output::print_write(&memory, ctx.json)
+    output::print_or_json(&memory, ctx.json, output::format_write)
 }
 
 fn write_update(
@@ -287,12 +288,13 @@ pub(super) fn supersede(ctx: &CliContext, args: SupersedeArgs) -> Result<()> {
     };
 
     let (superseded, replacement) = store.supersede(scope, &args.old_slug, replacement)?;
-    output::print_supersede(
+    output::print_or_json(
         &SupersedeOutput {
             superseded,
             replacement,
         },
         ctx.json,
+        output::format_supersede,
     )
 }
 
@@ -301,13 +303,14 @@ pub(super) fn delete(ctx: &CliContext, args: DeleteArgs) -> Result<()> {
     let store = Store::open(ctx.paths.clone())?;
     store.delete(scope, &args.slug)?;
 
-    output::print_delete(
+    output::print_or_json(
         &DeleteOutput {
             deleted: true,
             scope,
             slug: args.slug,
         },
         ctx.json,
+        output::format_delete,
     )
 }
 
@@ -328,7 +331,7 @@ pub(super) fn search(ctx: &CliContext, args: SearchArgs) -> Result<()> {
     };
     let hits = index.search(&query)?;
 
-    output::print_search(&hits, ctx.json)
+    output::print_or_json(hits.as_slice(), ctx.json, output::format_search)
 }
 
 pub(super) fn verify(ctx: &CliContext, args: VerifyArgs) -> Result<()> {
@@ -346,7 +349,7 @@ pub(super) fn verify(ctx: &CliContext, args: VerifyArgs) -> Result<()> {
         },
     )?;
 
-    output::print_verify(&report, ctx.json)
+    output::print_or_json(&report, ctx.json, output::format_verify)
 }
 
 pub(super) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
@@ -364,12 +367,13 @@ pub(super) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
         index.sync(&ctx.paths)?
     };
 
-    output::print_index(
+    output::print_or_json(
         &IndexOutput {
             sync,
             memory_md_paths,
         },
         ctx.json,
+        output::format_index,
     )
 }
 
@@ -388,14 +392,14 @@ pub(super) fn gc(ctx: &CliContext, args: &GcArgs) -> Result<()> {
         },
     )?;
 
-    output::print_gc(&report, ctx.json)
+    output::print_or_json(&report, ctx.json, output::format_gc)
 }
 
 pub(super) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
     if args.complete {
         let store = Store::open(ctx.paths.clone())?;
         let state = complete_dream(&store, Timestamp::now())?;
-        return output::print_dream_complete(&state, ctx.json);
+        return output::print_or_json(&state, ctx.json, output::format_dream_complete);
     }
 
     if !args.preflight {
@@ -417,7 +421,7 @@ pub(super) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
         },
     )?;
 
-    output::print_dream_preflight(&report, ctx.json)
+    output::print_or_json(&report, ctx.json, output::format_dream_preflight)
 }
 
 pub(super) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
@@ -457,7 +461,7 @@ pub(super) fn status(ctx: &CliContext) -> Result<()> {
         dream_state,
     };
 
-    output::print_status(&status_out, ctx.json)
+    output::print_or_json(&status_out, ctx.json, output::format_status)
 }
 
 pub(super) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {

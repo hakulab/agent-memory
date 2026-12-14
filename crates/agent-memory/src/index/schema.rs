@@ -7,26 +7,21 @@ use crate::error::Result;
 
 pub(super) const SCHEMA_VERSION: i32 = 1;
 
-const PRAGMAS_SQL: &str = indoc! {
-    "
+const PRAGMAS_SQL: &str = indoc! {"
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
     PRAGMA busy_timeout = 5000;
-    "
-};
+"};
 
-const DROP_SCHEMA_SQL: &str = indoc! {
-    "
+const DROP_SCHEMA_SQL: &str = indoc! {"
     DROP TRIGGER IF EXISTS memories_ai;
     DROP TRIGGER IF EXISTS memories_ad;
     DROP TRIGGER IF EXISTS memories_au;
     DROP TABLE IF EXISTS memories_fts;
     DROP TABLE IF EXISTS memories;
-    "
-};
+"};
 
-const SCHEMA_SQL: &str = indoc! {
-    "
+const SCHEMA_SQL: &str = indoc! {"
     CREATE TABLE memories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         scope TEXT NOT NULL,
@@ -82,11 +77,9 @@ const SCHEMA_SQL: &str = indoc! {
         INSERT INTO memories_fts(rowid, name, description, tags, verify_symbols, body)
         VALUES (new.id, new.name, new.description, new.tags, new.verify_symbols, new.body);
     END;
-    "
-};
+"};
 
-pub(super) const UPSERT_ROW_SQL: &str = indoc! {
-    "
+pub(super) const UPSERT_ROW_SQL: &str = indoc! {"
     INSERT INTO memories (
         scope, slug, name, description, kind, status,
         tags, tags_json, verify_symbols, body,
@@ -114,16 +107,13 @@ pub(super) const UPSERT_ROW_SQL: &str = indoc! {
         file_mtime_ns = excluded.file_mtime_ns,
         file_size = excluded.file_size,
         content_sha256 = excluded.content_sha256
-    "
-};
+"};
 
-pub(super) const UPDATE_FILE_META_SQL: &str = indoc! {
-    "
+pub(super) const UPDATE_FILE_META_SQL: &str = indoc! {"
     UPDATE memories
     SET file_mtime_ns = ?1, file_size = ?2
     WHERE scope = ?3 AND slug = ?4
-    "
-};
+"};
 
 pub(super) fn apply_pragmas(conn: &Connection) -> Result<()> {
     conn.execute_batch(PRAGMAS_SQL)?;

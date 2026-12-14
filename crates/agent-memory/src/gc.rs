@@ -163,22 +163,6 @@ mod tests {
     use crate::model::{MemoryKind, NewMemory, VerifySpec};
     use crate::test_support::test_store;
 
-    fn seed(store: &Store, slug: &str, ttl: Option<&str>) -> Memory {
-        store
-            .create(NewMemory {
-                slug: Some(slug.to_owned()),
-                name: format!("Entry {slug}"),
-                description: "GC test entry".to_owned(),
-                kind: MemoryKind::Project,
-                scope: MemoryScope::Project,
-                body: "Body.\n".to_owned(),
-                ttl: ttl.map(str::to_owned),
-                tags: Vec::new(),
-                verify: VerifySpec::default(),
-            })
-            .unwrap()
-    }
-
     #[test]
     fn run_gc_marks_expired_memories_and_honors_dry_run() {
         let (_temp, store) = test_store();
@@ -350,5 +334,21 @@ mod tests {
         .unwrap_err();
 
         assert!(matches!(err, Error::InvalidArgument(_)));
+    }
+
+    fn seed(store: &Store, slug: &str, ttl: Option<&str>) -> Memory {
+        store
+            .create(NewMemory {
+                slug: Some(slug.to_owned()),
+                name: format!("Entry {slug}"),
+                description: "GC test entry".to_owned(),
+                kind: MemoryKind::Project,
+                scope: MemoryScope::Project,
+                body: "Body.\n".to_owned(),
+                ttl: ttl.map(str::to_owned),
+                tags: Vec::new(),
+                verify: VerifySpec::default(),
+            })
+            .unwrap()
     }
 }
