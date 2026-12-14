@@ -263,10 +263,6 @@ pub(super) struct IndexToolArgs {
     pub(super) scope: ScopeFilter,
 }
 
-const fn default_project_scope_filter() -> ScopeFilter {
-    ScopeFilter::Project
-}
-
 /// Returns the ordered specifications for all 7 shared memory tools.
 pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
@@ -355,6 +351,10 @@ pub fn dispatch(
         }
         _ => Err(ToolDispatchError::UnknownTool(name.to_owned())),
     }
+}
+
+const fn default_project_scope_filter() -> ScopeFilter {
+    ScopeFilter::Project
 }
 
 fn input_schema<T: JsonSchema>() -> Value {

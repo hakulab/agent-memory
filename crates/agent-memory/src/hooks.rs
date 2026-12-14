@@ -324,6 +324,11 @@ mod tests {
         assert!(ready.checks.lock_free);
         assert!(ready.should_dream);
         assert_eq!(ready.hours_since_last, Some(30));
+        let serialized = serde_json::to_value(&ready).unwrap();
+        assert_eq!(serialized["time_ready"], true);
+        assert_eq!(serialized["sessions_ready"], true);
+        assert_eq!(serialized["lock_free"], true);
+        assert!(serialized.get("checks").is_none());
 
         let _lock = store.try_lock_consolidate().unwrap();
         let locked = evaluate_gates(
