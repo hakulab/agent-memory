@@ -28,4 +28,6 @@ shfmt
 stdenv
 strftime
 substituters
+swatinem
+taiki
 taplo
