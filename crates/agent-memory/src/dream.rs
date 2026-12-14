@@ -9,7 +9,7 @@ use indoc::formatdoc;
 use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::config::{Config, GraduationTarget};
+use crate::config::{Config, DeliveryPolicy, GraduationTarget};
 use crate::error::Result;
 use crate::fs_util::{list_markdown_files, resolve_repo_root};
 use crate::gc::{GcAction, GcOptions, GcReport, run_gc};
@@ -479,9 +479,14 @@ fn append_graduation_targets_section(out: &mut String, graduation_targets: &[Gra
         let destination = &target.destination;
         let delivery = target.delivery;
         let when = &target.when;
+        let auto_merge = if target.delivery == DeliveryPolicy::Pr && target.auto_merge {
+            ", auto_merge: `true`"
+        } else {
+            ""
+        };
         _ = writeln!(
             out,
-            "- **{name}** (destination: `{destination}`, delivery: `{delivery}`): {when}"
+            "- **{name}** (destination: `{destination}`, delivery: `{delivery}`{auto_merge}): {when}"
         );
     }
 }
@@ -491,7 +496,6 @@ mod tests {
     use jiff::SignedDuration;
 
     use super::*;
-    use crate::config::DeliveryPolicy;
     use crate::error::Error;
     use crate::model::{MemoryKind, MemoryStatus, NewMemory, VerifySpec};
     use crate::test_support::test_store;
@@ -773,12 +777,36 @@ mod tests {
             },
             oversized_memories: Vec::new(),
         };
-        let targets = vec![GraduationTarget {
-            name: "handbook".to_owned(),
-            when: "Team-wide release procedures.".to_owned(),
-            destination: "docs/handbook.md".to_owned(),
-            delivery: DeliveryPolicy::Pr,
-        }];
+        let targets = vec![
+            GraduationTarget {
+                name: "handbook".to_owned(),
+                when: "Team-wide release procedures.".to_owned(),
+                destination: "docs/handbook.md".to_owned(),
+                delivery: DeliveryPolicy::Pr,
+                auto_merge: true,
+            },
+            GraduationTarget {
+                name: "architecture".to_owned(),
+                when: "Reviewed design decisions.".to_owned(),
+                destination: "docs/architecture.md".to_owned(),
+                delivery: DeliveryPolicy::Pr,
+                auto_merge: false,
+            },
+            GraduationTarget {
+                name: "repo".to_owned(),
+                when: "Repository conventions.".to_owned(),
+                destination: "AGENTS.md".to_owned(),
+                delivery: DeliveryPolicy::Proposal,
+                auto_merge: false,
+            },
+            GraduationTarget {
+                name: "notes".to_owned(),
+                when: "Local scratchpad rules.".to_owned(),
+                destination: "NOTES.md".to_owned(),
+                delivery: DeliveryPolicy::Direct,
+                auto_merge: false,
+            },
+        ];
 
         let prompt = render_consolidation_prompt(
             Some(&backup),
@@ -803,7 +831,10 @@ mod tests {
 
         ## Graduation Targets
 
-        - **handbook** (destination: `docs/handbook.md`, delivery: `pr`): Team-wide release procedures.
+        - **handbook** (destination: `docs/handbook.md`, delivery: `pr`, auto_merge: `true`): Team-wide release procedures.
+        - **architecture** (destination: `docs/architecture.md`, delivery: `pr`): Reviewed design decisions.
+        - **repo** (destination: `AGENTS.md`, delivery: `proposal`): Repository conventions.
+        - **notes** (destination: `NOTES.md`, delivery: `direct`): Local scratchpad rules.
 
         Follow the `memory-dream` skill to consolidate these findings and complete the pass.
         ");
