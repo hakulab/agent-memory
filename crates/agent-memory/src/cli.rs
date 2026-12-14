@@ -498,11 +498,11 @@ pub struct ServeArgs {
     pub ox_plugin: bool,
 }
 
-pub(crate) struct CliContext {
-    pub cwd: PathBuf,
-    pub env: PathEnv,
-    pub paths: StorePaths,
-    pub json: bool,
+struct CliContext {
+    cwd: PathBuf,
+    env: PathEnv,
+    paths: StorePaths,
+    json: bool,
 }
 
 /// Executes a parsed [`Cli`] command and writes its output to stdout.

@@ -41,7 +41,7 @@ pub struct ToolResult {
 }
 
 impl ToolResult {
-    pub(super) fn json<T: Serialize>(value: &T, display: impl Into<String>) -> Result<Self> {
+    fn json<T: Serialize>(value: &T, display: impl Into<String>) -> Result<Self> {
         let content = serde_json::to_string_pretty(value)?;
         Ok(Self {
             content,
@@ -50,7 +50,7 @@ impl ToolResult {
         })
     }
 
-    pub(super) fn runtime_error(err: &Error) -> Self {
+    fn runtime_error(err: &Error) -> Self {
         Self {
             content: err.to_string(),
             is_error: true,
@@ -80,7 +80,7 @@ pub struct ToolContext<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum ScopeFilter {
+enum ScopeFilter {
     Project,
     User,
     #[default]
@@ -88,7 +88,7 @@ pub(super) enum ScopeFilter {
 }
 
 impl ScopeFilter {
-    pub(super) fn scopes(self) -> Vec<MemoryScope> {
+    fn scopes(self) -> Vec<MemoryScope> {
         match self {
             Self::Project => vec![MemoryScope::Project],
             Self::User => vec![MemoryScope::User],
@@ -99,7 +99,7 @@ impl ScopeFilter {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
-pub(super) enum IndexAction {
+enum IndexAction {
     #[default]
     Read,
     Sync,
@@ -116,146 +116,146 @@ impl fmt::Display for IndexAction {
     }
 }
 
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-pub(super) struct ListToolArgs {
+#[derive(Debug, Deserialize, JsonSchema)]
+struct ListToolArgs {
     /// Scope to list: project, user, or all.
     #[serde(default)]
-    pub(super) scope: ScopeFilter,
+    scope: ScopeFilter,
     /// Filter by memory kind.
-    pub(super) kind: Option<MemoryKind>,
+    kind: Option<MemoryKind>,
     /// Filter by exact effective status.
-    pub(super) status: Option<MemoryStatus>,
+    status: Option<MemoryStatus>,
     /// Include stale memories when status is not specified.
     #[serde(default)]
-    pub(super) include_stale: bool,
+    include_stale: bool,
     /// Include superseded memories when status is not specified.
     #[serde(default)]
-    pub(super) include_superseded: bool,
+    include_superseded: bool,
     /// Include expired memories when status is not specified.
     #[serde(default)]
-    pub(super) include_expired: bool,
+    include_expired: bool,
     /// Maximum number of memories to return.
-    pub(super) limit: Option<usize>,
+    limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(super) struct ReadToolArgs {
+struct ReadToolArgs {
     /// Memory slug to read.
-    pub(super) slug: String,
+    slug: String,
     /// Optional scope when the slug exists in both scopes.
-    pub(super) scope: Option<MemoryScope>,
+    scope: Option<MemoryScope>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(super) struct WriteToolArgs {
+struct WriteToolArgs {
     /// Target memory slug. Derived from name when omitted.
-    pub(super) slug: Option<String>,
+    slug: Option<String>,
     /// Human-readable memory title. Required when creating.
-    pub(super) name: Option<String>,
+    name: Option<String>,
     /// Short summary for index and search. Required when creating.
-    pub(super) description: Option<String>,
+    description: Option<String>,
     /// Memory category. Defaults to `project` when creating, or keeps the existing kind.
-    pub(super) kind: Option<MemoryKind>,
+    kind: Option<MemoryKind>,
     /// Storage scope. Defaults to `project`.
-    pub(super) scope: Option<MemoryScope>,
+    scope: Option<MemoryScope>,
     /// Markdown body content.
-    pub(super) body: Option<String>,
+    body: Option<String>,
     /// Expiration duration such as 24h, 7d, or 2w.
-    pub(super) ttl: Option<String>,
+    ttl: Option<String>,
     /// Remove expiration when updating an existing memory.
     #[serde(default)]
-    pub(super) clear_ttl: bool,
+    clear_ttl: bool,
     /// Tags attached to the memory.
-    pub(super) tags: Option<Vec<String>>,
+    tags: Option<Vec<String>>,
     /// Repository-relative paths checked by `memory_verify`.
-    pub(super) verify_paths: Option<Vec<String>>,
+    verify_paths: Option<Vec<String>>,
     /// Fixed symbol strings checked by `memory_verify`.
-    pub(super) verify_symbols: Option<Vec<String>>,
+    verify_symbols: Option<Vec<String>>,
     /// Git commit SHA at which the memory was verified.
-    pub(super) verified_commit: Option<String>,
+    verified_commit: Option<String>,
     /// Update an existing memory with the same slug instead of failing.
     #[serde(default)]
-    pub(super) overwrite: bool,
+    overwrite: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(super) struct SupersedeToolArgs {
+struct SupersedeToolArgs {
     /// Slug of the existing memory to supersede.
-    pub(super) old_slug: String,
+    old_slug: String,
     /// Scope containing the memory to supersede. Defaults to `project`.
-    pub(super) scope: Option<MemoryScope>,
+    scope: Option<MemoryScope>,
     /// Replacement slug. Derived from name when omitted.
-    pub(super) slug: Option<String>,
+    slug: Option<String>,
     /// Title of the replacement memory.
-    pub(super) name: String,
+    name: String,
     /// Short summary of the replacement memory.
-    pub(super) description: String,
+    description: String,
     /// Category of the replacement memory. Defaults to `project`.
-    pub(super) kind: Option<MemoryKind>,
+    kind: Option<MemoryKind>,
     /// Markdown body of the replacement memory.
-    pub(super) body: Option<String>,
+    body: Option<String>,
     /// Optional expiration duration such as 7d or 2w.
-    pub(super) ttl: Option<String>,
+    ttl: Option<String>,
     /// Tags attached to the replacement memory.
     #[serde(default)]
-    pub(super) tags: Vec<String>,
+    tags: Vec<String>,
     /// Repository-relative paths checked by `memory_verify`.
     #[serde(default)]
-    pub(super) verify_paths: Vec<String>,
+    verify_paths: Vec<String>,
     /// Fixed symbol strings checked by `memory_verify`.
     #[serde(default)]
-    pub(super) verify_symbols: Vec<String>,
+    verify_symbols: Vec<String>,
     /// Git commit SHA at which the replacement was verified.
-    pub(super) verified_commit: Option<String>,
+    verified_commit: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(super) struct SearchToolArgs {
+struct SearchToolArgs {
     /// Search query string. Empty string browses by recency.
-    pub(super) query: String,
+    query: String,
     /// Scope to search: project, user, or all.
     #[serde(default)]
-    pub(super) scope: ScopeFilter,
+    scope: ScopeFilter,
     /// Filter by memory kind.
-    pub(super) kind: Option<MemoryKind>,
+    kind: Option<MemoryKind>,
     /// Require all listed tags to be present.
     #[serde(default)]
-    pub(super) tags: Vec<String>,
+    tags: Vec<String>,
     /// Include stale memories in results.
     #[serde(default)]
-    pub(super) include_stale: bool,
+    include_stale: bool,
     /// Include superseded memories in results.
     #[serde(default)]
-    pub(super) include_superseded: bool,
+    include_superseded: bool,
     /// Include expired memories in results.
     #[serde(default)]
-    pub(super) include_expired: bool,
+    include_expired: bool,
     /// Maximum number of hits to return.
-    pub(super) limit: Option<usize>,
-}
-
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-pub(super) struct VerifyToolArgs {
-    /// Verify a single memory by slug.
-    pub(super) slug: Option<String>,
-    /// Restrict verification to a single scope.
-    pub(super) scope: Option<MemoryScope>,
-    /// Persist stale status on drifted entries and update `verify.verified_at` on clean entries.
-    #[serde(default)]
-    pub(super) mark_stale: bool,
-    /// Update `verify.commit` to HEAD on clean entries when `mark_stale` is true.
-    #[serde(default)]
-    pub(super) refresh_commit: bool,
+    limit: Option<usize>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-pub(super) struct IndexToolArgs {
+struct VerifyToolArgs {
+    /// Verify a single memory by slug.
+    slug: Option<String>,
+    /// Restrict verification to a single scope.
+    scope: Option<MemoryScope>,
+    /// Persist stale status on drifted entries and update `verify.verified_at` on clean entries.
+    #[serde(default)]
+    mark_stale: bool,
+    /// Update `verify.commit` to HEAD on clean entries when `mark_stale` is true.
+    #[serde(default)]
+    refresh_commit: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+struct IndexToolArgs {
     /// Action to perform: read, sync, or rebuild.
     #[serde(default)]
-    pub(super) action: IndexAction,
+    action: IndexAction,
     /// Scope whose MEMORY.md is read or rebuilt.
     #[serde(default = "default_project_scope_filter")]
-    pub(super) scope: ScopeFilter,
+    scope: ScopeFilter,
 }
 
 /// Returns the ordered specifications for all 7 shared memory tools.
@@ -369,7 +369,7 @@ fn parse_args<T: DeserializeOwned>(args: Value) -> std::result::Result<T, ToolDi
         .map_err(|err| ToolDispatchError::InvalidArguments(err.to_string()))
 }
 
-pub(super) fn wrap_runtime(result: Result<ToolResult>) -> ToolResult {
+fn wrap_runtime(result: Result<ToolResult>) -> ToolResult {
     match result {
         Ok(res) => res,
         Err(err) => ToolResult::runtime_error(&err),

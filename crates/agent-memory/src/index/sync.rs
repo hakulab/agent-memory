@@ -121,12 +121,12 @@ fn sync_file_entry(
     };
 
     upsert_row(tx, scope, &memory, file_mtime, file_size, &sha)?;
-    seen.insert(key.clone());
     if existing.contains_key(&key) {
         report.updated += 1;
     } else {
         report.added += 1;
     }
+    seen.insert(key);
 
     Ok(())
 }

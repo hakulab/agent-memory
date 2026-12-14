@@ -187,7 +187,7 @@ pub fn parse_request(line: &str) -> Result<Request, Box<Response>> {
     };
     let request: Request = serde_json::from_value(value).map_err(|err| {
         Box::new(Response::err(
-            fallback_id.clone(),
+            fallback_id,
             RpcError::invalid_request(format!("invalid JSON-RPC request: {err}")),
         ))
     })?;
@@ -195,7 +195,7 @@ pub fn parse_request(line: &str) -> Result<Request, Box<Response>> {
     if request.jsonrpc != JSONRPC_VERSION {
         return Err(Box::new(Response::err(
             request.id.unwrap_or(Value::Null),
-            RpcError::invalid_request("jsonrpc must be \"2.0\""),
+            RpcError::invalid_request(r#"jsonrpc must be "2.0""#),
         )));
     }
 
@@ -270,7 +270,7 @@ mod tests {
 
         assert_eq!(
             first.as_deref(),
-            Some("{\"jsonrpc\":\"2.0\",\"method\":\"ping\"}")
+            Some(r#"{"jsonrpc":"2.0","method":"ping"}"#)
         );
         assert_eq!(second, None);
     }

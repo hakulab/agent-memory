@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use crate::config::{Config, DreamConfig};
 use crate::error::{Error, Result};
-use crate::model::MemoryStatus;
+use crate::model::StatusCounts;
 use crate::state::DreamState;
 use crate::store::Store;
 
@@ -129,7 +129,7 @@ pub fn evaluate_gates(
         None => (true, None),
         Some(last) => {
             let elapsed_secs = now.duration_since(last).as_secs();
-            let hours = u64::try_from(elapsed_secs.max(0)).unwrap_or(0) / 3_600;
+            let hours = elapsed_secs.max(0).cast_unsigned() / 3_600;
             (hours >= config.min_interval_hours, Some(hours))
         }
     };
@@ -236,16 +236,8 @@ fn is_consolidate_lock_free(store: &Store) -> bool {
 }
 
 fn count_stale_and_expired(store: &Store, now: Timestamp) -> Result<(usize, usize)> {
-    let mut stale = 0usize;
-    let mut expired = 0usize;
-    for memory in store.list_all()? {
-        match memory.effective_status(now) {
-            MemoryStatus::Stale => stale += 1,
-            MemoryStatus::Expired => expired += 1,
-            MemoryStatus::Active | MemoryStatus::Superseded => {}
-        }
-    }
-    Ok((stale, expired))
+    let counts = StatusCounts::from_memories(&store.list_all()?, now);
+    Ok((counts.stale, counts.expired))
 }
 
 fn build_nudge(
@@ -255,19 +247,16 @@ fn build_nudge(
     expired_count: usize,
 ) -> String {
     let sessions = gates.sessions_since_last;
-    if event == HookEvent::SessionStart && (stale_count > 0 || expired_count > 0) {
+    let detail = if event == HookEvent::SessionStart && (stale_count > 0 || expired_count > 0) {
         format!(
-            "Memory consolidation is due ({sessions} sessions since last dream, \
-             {stale_count} stale, {expired_count} expired). Run `agent-memory dream --preflight` \
-             to self-clean, merge duplicates, and prune outdated notes."
+            "{sessions} sessions since last dream, {stale_count} stale, {expired_count} expired"
         )
     } else {
-        format!(
-            "Memory consolidation is due ({sessions} sessions since last dream). \
-             Run `agent-memory dream --preflight` to self-clean, merge duplicates, and prune \
-             outdated notes."
-        )
-    }
+        format!("{sessions} sessions since last dream")
+    };
+    format!(
+        "Memory consolidation is due ({detail}). Run `agent-memory dream --preflight` to self-clean, merge duplicates, and prune outdated notes."
+    )
 }
 
 #[cfg(test)]
@@ -275,7 +264,7 @@ mod tests {
     use jiff::SignedDuration;
 
     use super::*;
-    use crate::model::{MemoryKind, MemoryScope, NewMemory, VerifySpec};
+    use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory, VerifySpec};
     use crate::test_support::test_store;
 
     #[test]
@@ -437,6 +426,37 @@ mod tests {
     }
 
     #[test]
+    fn parse_event_from_stdin_accepts_known_shapes_and_rejects_invalid() {
+        let cases = [
+            (
+                r#"{"hook_event_name":"SessionStart"}"#,
+                HookEvent::SessionStart,
+            ),
+            (r#"{"event":"session_end"}"#, HookEvent::SessionEnd),
+            (r#"{"event":"session-end"}"#, HookEvent::SessionEnd),
+            (r#"{"hook_event_name":"Stop"}"#, HookEvent::Stop),
+        ];
+
+        for (payload, expected) in cases {
+            let parsed = parse_event_from_stdin(payload).unwrap();
+            assert_eq!(parsed, expected, "unexpected result for {payload}");
+        }
+
+        assert!(matches!(
+            parse_event_from_stdin(""),
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            parse_event_from_stdin("{}"),
+            Err(Error::InvalidArgument(_))
+        ));
+        assert!(matches!(
+            parse_event_from_stdin(r#"{"event":"UnknownEvent"}"#),
+            Err(Error::InvalidArgument(_))
+        ));
+    }
+
+    #[test]
     fn format_hook_output_covers_all_harnesses_and_empty_nudge() {
         let base_gates = GateStatus {
             checks: GateChecks {
@@ -479,36 +499,5 @@ mod tests {
                 "unexpected output for harness `{harness}` (nudge={maybe_nudge:?})"
             );
         }
-    }
-
-    #[test]
-    fn parse_event_from_stdin_accepts_known_shapes_and_rejects_invalid() {
-        let cases = [
-            (
-                r#"{"hook_event_name":"SessionStart"}"#,
-                HookEvent::SessionStart,
-            ),
-            (r#"{"event":"session_end"}"#, HookEvent::SessionEnd),
-            (r#"{"event":"session-end"}"#, HookEvent::SessionEnd),
-            (r#"{"hook_event_name":"Stop"}"#, HookEvent::Stop),
-        ];
-
-        for (payload, expected) in cases {
-            let parsed = parse_event_from_stdin(payload).unwrap();
-            assert_eq!(parsed, expected, "unexpected result for {payload}");
-        }
-
-        assert!(matches!(
-            parse_event_from_stdin(""),
-            Err(Error::InvalidArgument(_))
-        ));
-        assert!(matches!(
-            parse_event_from_stdin("{}"),
-            Err(Error::InvalidArgument(_))
-        ));
-        assert!(matches!(
-            parse_event_from_stdin(r#"{"event":"UnknownEvent"}"#),
-            Err(Error::InvalidArgument(_))
-        ));
     }
 }

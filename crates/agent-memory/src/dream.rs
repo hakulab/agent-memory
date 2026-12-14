@@ -14,7 +14,7 @@ use crate::error::Result;
 use crate::fs_util::{list_markdown_files, resolve_repo_root};
 use crate::gc::{GcAction, GcOptions, GcReport, run_gc};
 use crate::markdown::{MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, OVERSIZED_MEMORY_BYTES};
-use crate::model::{MemoryScope, MemoryStatus};
+use crate::model::{MemoryScope, StatusCounts};
 use crate::paths::StorePaths;
 use crate::state::DreamState;
 use crate::store::Store;
@@ -258,7 +258,8 @@ pub fn render_consolidation_prompt(
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
 
-    let mut out = formatdoc! {"
+    let mut out = formatdoc! {
+        "
         # Memory Consolidation (Dream)
 
         ## Store Health
@@ -268,7 +269,8 @@ pub fn render_consolidation_prompt(
         - Project `MEMORY.md`: {md_lines}/{md_max_lines} lines, {md_bytes}/{md_max_bytes} bytes
         - Preflight checks: {verify_checked} verified ({verify_drifted} drifted), {gc_marked} newly marked expired
         - Dream state: {sessions_since_last} sessions since last consolidation (last: {last_consolidated})
-    "};
+        "
+    };
 
     if let Some(backup) = backup {
         let backup_dir = backup.backup_dir.display();
@@ -290,6 +292,26 @@ pub fn render_consolidation_prompt(
     );
 
     out
+}
+
+fn compute_health(store: &Store, now: Timestamp) -> Result<StoreHealthSnapshot> {
+    let project_memories = store.list(MemoryScope::Project)?;
+    let user_memories = store.list(MemoryScope::User)?;
+    let counts = StatusCounts::from_memories(&project_memories, now);
+
+    let project_memory_md = inspect_memory_md(&store.paths().memory_md(MemoryScope::Project))?;
+    let oversized_memories = find_all_oversized_memories(store.paths())?;
+
+    Ok(StoreHealthSnapshot {
+        project_total: project_memories.len(),
+        project_active: counts.active,
+        project_stale: counts.stale,
+        project_expired: counts.expired,
+        project_superseded: counts.superseded,
+        user_total: user_memories.len(),
+        project_memory_md,
+        oversized_memories,
+    })
 }
 
 pub(crate) fn inspect_memory_md(path: &Path) -> Result<MemoryMdHealth> {
@@ -318,6 +340,18 @@ pub(crate) fn inspect_memory_md(path: &Path) -> Result<MemoryMdHealth> {
     }
 }
 
+pub(crate) fn find_all_oversized_memories(paths: &StorePaths) -> Result<Vec<OversizedMemory>> {
+    let mut oversized = find_oversized_memories(paths, MemoryScope::Project)?;
+    oversized.extend(find_oversized_memories(paths, MemoryScope::User)?);
+    oversized.sort_by(|left, right| {
+        right
+            .bytes
+            .cmp(&left.bytes)
+            .then_with(|| left.slug.cmp(&right.slug))
+    });
+    Ok(oversized)
+}
+
 pub(crate) fn find_oversized_memories(
     paths: &StorePaths,
     scope: MemoryScope,
@@ -341,51 +375,6 @@ pub(crate) fn find_oversized_memories(
             .then_with(|| left.slug.cmp(&right.slug))
     });
     Ok(oversized)
-}
-
-pub(crate) fn find_all_oversized_memories(paths: &StorePaths) -> Result<Vec<OversizedMemory>> {
-    let mut oversized = find_oversized_memories(paths, MemoryScope::Project)?;
-    oversized.extend(find_oversized_memories(paths, MemoryScope::User)?);
-    oversized.sort_by(|left, right| {
-        right
-            .bytes
-            .cmp(&left.bytes)
-            .then_with(|| left.slug.cmp(&right.slug))
-    });
-    Ok(oversized)
-}
-
-fn compute_health(store: &Store, now: Timestamp) -> Result<StoreHealthSnapshot> {
-    let project_memories = store.list(MemoryScope::Project)?;
-    let user_memories = store.list(MemoryScope::User)?;
-
-    let mut project_active = 0usize;
-    let mut project_stale = 0usize;
-    let mut project_expired = 0usize;
-    let mut project_superseded = 0usize;
-
-    for memory in &project_memories {
-        match memory.effective_status(now) {
-            MemoryStatus::Active => project_active += 1,
-            MemoryStatus::Stale => project_stale += 1,
-            MemoryStatus::Expired => project_expired += 1,
-            MemoryStatus::Superseded => project_superseded += 1,
-        }
-    }
-
-    let project_memory_md = inspect_memory_md(&store.paths().memory_md(MemoryScope::Project))?;
-    let oversized_memories = find_all_oversized_memories(store.paths())?;
-
-    Ok(StoreHealthSnapshot {
-        project_total: project_memories.len(),
-        project_active,
-        project_stale,
-        project_expired,
-        project_superseded,
-        user_total: user_memories.len(),
-        project_memory_md,
-        oversized_memories,
-    })
 }
 
 fn allocate_backup_dir(backups_root: &Path, now: Timestamp) -> Result<PathBuf> {
@@ -504,7 +493,7 @@ mod tests {
     use super::*;
     use crate::config::DeliveryPolicy;
     use crate::error::Error;
-    use crate::model::{MemoryKind, NewMemory, VerifySpec};
+    use crate::model::{MemoryKind, MemoryStatus, NewMemory, VerifySpec};
     use crate::test_support::test_store;
 
     #[test]
@@ -622,6 +611,69 @@ mod tests {
         );
 
         assert!(matches!(contended, Err(Error::LockContended(_))));
+    }
+
+    #[test]
+    fn run_preflight_surfaces_oversized_memories_as_advisory() {
+        let (temp, store) = test_store();
+        let work = temp.path().join("work");
+        fs::create_dir_all(&work).unwrap();
+
+        store
+            .create(NewMemory {
+                slug: Some("big-topic".to_owned()),
+                name: "Big Topic".to_owned(),
+                description: "Exceeds 8 KiB soft threshold".to_owned(),
+                kind: MemoryKind::Project,
+                scope: MemoryScope::Project,
+                body: "a".repeat(OVERSIZED_MEMORY_BYTES + 128),
+                ttl: None,
+                tags: Vec::new(),
+                verify: VerifySpec::default(),
+            })
+            .unwrap();
+
+        let report = run_preflight(
+            &store,
+            &Config::default(),
+            &DreamPreflightOptions {
+                cwd: work,
+                scope: None,
+                dry_run: true,
+                now: Timestamp::now(),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(report.health.oversized_memories.len(), 1);
+        assert_eq!(report.health.oversized_memories[0].slug, "big-topic");
+        let bytes = report.health.oversized_memories[0].bytes;
+        let normalized = report
+            .prompt
+            .replace(&format!("{bytes} bytes"), "<BYTES> bytes");
+        insta::assert_snapshot!(normalized, @"
+        # Memory Consolidation (Dream)
+
+        ## Store Health
+
+        - Project memories: 1 total (1 active, 0 stale, 0 expired, 0 superseded)
+        - User memories: 0 total
+        - Project `MEMORY.md`: 3/150 lines, 99/8192 bytes
+        - Preflight checks: 0 verified (0 drifted), 0 newly marked expired
+        - Dream state: 0 sessions since last consolidation (last: never)
+        - Oversized topic files (> 8 KiB): 1
+
+        ## Oversized Memories
+
+        - `big-topic` (project, <BYTES> bytes)
+
+        ## Graduation Targets
+
+        - **repo** (destination: `AGENTS.md or project documentation in the current repository`, delivery: `proposal`): Project-specific conventions, build workflows, or architectural decisions that apply to every contributor in this repository.
+        - **global** (destination: `User-level agent instructions or shared configuration`, delivery: `proposal`): Cross-project habits, tool preferences, or workflow rules that apply across multiple repositories.
+
+        Follow the `memory-dream` skill to consolidate these findings and complete the pass.
+        ");
     }
 
     #[test]
@@ -757,67 +809,13 @@ mod tests {
         ");
     }
 
-    #[test]
-    fn run_preflight_surfaces_oversized_memories_as_advisory() {
-        let (temp, store) = test_store();
-        let work = temp.path().join("work");
-        fs::create_dir_all(&work).unwrap();
-
-        store
-            .create(NewMemory {
-                slug: Some("big-topic".to_owned()),
-                name: "Big Topic".to_owned(),
-                description: "Exceeds 8 KiB soft threshold".to_owned(),
-                kind: MemoryKind::Project,
-                scope: MemoryScope::Project,
-                body: "a".repeat(OVERSIZED_MEMORY_BYTES + 128),
-                ttl: None,
-                tags: Vec::new(),
-                verify: VerifySpec::default(),
-            })
-            .unwrap();
-
-        let report = run_preflight(
-            &store,
-            &Config::default(),
-            &DreamPreflightOptions {
-                cwd: work,
-                scope: None,
-                dry_run: true,
-                now: Timestamp::now(),
-            },
-        )
-        .unwrap();
-
-        assert_eq!(report.health.oversized_memories.len(), 1);
-        assert_eq!(report.health.oversized_memories[0].slug, "big-topic");
-        let bytes = report.health.oversized_memories[0].bytes;
-        let normalized = report
-            .prompt
-            .replace(&format!("{bytes} bytes"), "<BYTES> bytes");
-        insta::assert_snapshot!(normalized, @"
-        # Memory Consolidation (Dream)
-
-        ## Store Health
-
-        - Project memories: 1 total (1 active, 0 stale, 0 expired, 0 superseded)
-        - User memories: 0 total
-        - Project `MEMORY.md`: 3/150 lines, 99/8192 bytes
-        - Preflight checks: 0 verified (0 drifted), 0 newly marked expired
-        - Dream state: 0 sessions since last consolidation (last: never)
-        - Oversized topic files (> 8 KiB): 1
-
-        ## Oversized Memories
-
-        - `big-topic` (project, <BYTES> bytes)
-
-        ## Graduation Targets
-
-        - **repo** (destination: `AGENTS.md or project documentation in the current repository`, delivery: `proposal`): Project-specific conventions, build workflows, or architectural decisions that apply to every contributor in this repository.
-        - **global** (destination: `User-level agent instructions or shared configuration`, delivery: `proposal`): Cross-project habits, tool preferences, or workflow rules that apply across multiple repositories.
-
-        Follow the `memory-dream` skill to consolidate these findings and complete the pass.
-        ");
+    fn seed_memory(
+        store: &Store,
+        slug: &str,
+        ttl: Option<&str>,
+        verify_paths: Vec<&str>,
+    ) -> crate::model::Memory {
+        seed_memory_in_scope(store, MemoryScope::Project, slug, ttl, verify_paths)
     }
 
     fn seed_memory_in_scope(
@@ -843,14 +841,5 @@ mod tests {
                 },
             })
             .unwrap()
-    }
-
-    fn seed_memory(
-        store: &Store,
-        slug: &str,
-        ttl: Option<&str>,
-        verify_paths: Vec<&str>,
-    ) -> crate::model::Memory {
-        seed_memory_in_scope(store, MemoryScope::Project, slug, ttl, verify_paths)
     }
 }

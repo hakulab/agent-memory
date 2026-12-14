@@ -260,27 +260,12 @@ fn gc_include_stale_requires_prune_or_older_than() {
 
 #[test]
 fn serve_mcp_handles_stdio_session_end_to_end() {
-    fn send_line(stdin: &mut impl Write, line: &str) {
-        writeln!(stdin, "{line}").expect("stdin write should succeed");
-        stdin.flush().expect("stdin flush should succeed");
-    }
-
-    fn request(stdin: &mut impl Write, stdout: &mut impl BufRead, line: &str) -> Value {
-        send_line(stdin, line);
-        let mut reply = String::new();
-        let bytes = stdout
-            .read_line(&mut reply)
-            .expect("stdout read should succeed");
-        assert!(bytes > 0, "unexpected EOF waiting for reply to: {line}");
-        serde_json::from_str(reply.trim_end()).expect("reply should be valid JSON")
-    }
-
     let env = TestEnv::new();
     let mut child = env.spawn_piped(&["serve", "--mcp"]);
     let mut stdin = child.stdin.take().expect("stdin should be piped");
     let mut stdout = BufReader::new(child.stdout.take().expect("stdout should be piped"));
 
-    let init = request(
+    let init = mcp_request(
         &mut stdin,
         &mut stdout,
         r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}"#,
@@ -288,12 +273,12 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
     assert_eq!(init["id"], 1);
     assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
 
-    send_line(
+    send_mcp_line(
         &mut stdin,
         r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
     );
 
-    let list_tools = request(
+    let list_tools = mcp_request(
         &mut stdin,
         &mut stdout,
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
@@ -318,7 +303,7 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
         ]
     );
 
-    let write = request(
+    let write = mcp_request(
         &mut stdin,
         &mut stdout,
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_write","arguments":{"name":"Stdio Memory","description":"Stored through MCP","body":"Persisted over stdio.\n"}}}"#,
@@ -326,7 +311,7 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
     assert_eq!(write["id"], 3);
     assert_eq!(write["result"]["isError"], false);
 
-    let search = request(
+    let search = mcp_request(
         &mut stdin,
         &mut stdout,
         r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"Persisted"}}}"#,
@@ -337,7 +322,7 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
     assert_eq!(hits.as_array().unwrap().len(), 1);
     assert_eq!(hits[0]["slug"], "stdio-memory");
 
-    let ping = request(
+    let ping = mcp_request(
         &mut stdin,
         &mut stdout,
         r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#,
@@ -366,14 +351,16 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
 #[test]
 fn serve_ox_plugin_handles_stdio_session_end_to_end() {
     let env = TestEnv::new();
-    let session = indoc! {r#"
+    let session = indoc! {
+        r#"
         {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1}}
         {"jsonrpc":"2.0","id":2,"method":"tool/call","params":{"name":"memory_write","arguments":{"name":"Plugin Note","description":"Created via ox-plugin","body":"Persisted through ox-plugin.\n"}}}
         {"jsonrpc":"2.0","id":3,"method":"prompt/sections","params":{"trusted":true}}
         {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"status"}}
         {"jsonrpc":"2.0","id":5,"method":"hook/invoke","params":{"event":"SessionEnd"}}
         {"jsonrpc":"2.0","id":6,"method":"shutdown"}
-    "#};
+        "#
+    };
 
     let output = env.cmd_with_stdin(&["serve", "--ox-plugin"], Some(session));
 
@@ -426,7 +413,8 @@ fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
 
     fs::write(
         repo.join(".agent-memory.toml"),
-        indoc! {r#"
+        indoc! {
+            r#"
             [dream]
             min_sessions = 2
             backup_keep = 3
@@ -436,7 +424,8 @@ fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
             when = "Stable repository conventions."
             destination = "AGENTS.md"
             delivery = "pr"
-        "#},
+            "#
+        },
     )
     .unwrap();
 
@@ -511,11 +500,13 @@ fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
     let repo = env.work_dir();
     fs::write(
         repo.join(".agent-memory.toml"),
-        indoc! {"
+        indoc! {
+            "
             [dream]
             min_interval_hours = 0
             min_sessions = 2
-        "},
+            "
+        },
     )
     .unwrap();
 
@@ -625,30 +616,6 @@ impl TestEnv {
         self.cmd_with_stdin(args, None)
     }
 
-    fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(BIN);
-        command
-            .arg("--cwd")
-            .arg(self.work_dir())
-            .args(args)
-            .env("HOME", self.temp.path().join("home"))
-            .env("XDG_DATA_HOME", self.temp.path().join("data"))
-            .env("XDG_CACHE_HOME", self.temp.path().join("xdg-cache"))
-            .env("XDG_CONFIG_HOME", self.temp.path().join("config"))
-            .env("AGENT_MEMORY_DIR", self.project_store())
-            .env("AGENT_MEMORY_CACHE_DIR", self.cache_dir());
-        command
-    }
-
-    fn spawn_piped(&self, args: &[&str]) -> Child {
-        self.command(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("binary should spawn")
-    }
-
     fn cmd_with_stdin(&self, args: &[&str], stdin_data: Option<&str>) -> Output {
         let mut command = self.command(args);
 
@@ -671,6 +638,45 @@ impl TestEnv {
             .wait_with_output()
             .expect("binary should finish running")
     }
+
+    fn spawn_piped(&self, args: &[&str]) -> Child {
+        self.command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("binary should spawn")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(BIN);
+        command
+            .arg("--cwd")
+            .arg(self.work_dir())
+            .args(args)
+            .env("HOME", self.temp.path().join("home"))
+            .env("XDG_DATA_HOME", self.temp.path().join("data"))
+            .env("XDG_CACHE_HOME", self.temp.path().join("xdg-cache"))
+            .env("XDG_CONFIG_HOME", self.temp.path().join("config"))
+            .env("AGENT_MEMORY_DIR", self.project_store())
+            .env("AGENT_MEMORY_CACHE_DIR", self.cache_dir());
+        command
+    }
+}
+
+fn mcp_request(stdin: &mut impl Write, stdout: &mut impl BufRead, line: &str) -> Value {
+    send_mcp_line(stdin, line);
+    let mut reply = String::new();
+    let bytes = stdout
+        .read_line(&mut reply)
+        .expect("stdout read should succeed");
+    assert!(bytes > 0, "unexpected EOF waiting for reply to: {line}");
+    serde_json::from_str(reply.trim_end()).expect("reply should be valid JSON")
+}
+
+fn send_mcp_line(stdin: &mut impl Write, line: &str) {
+    writeln!(stdin, "{line}").expect("stdin write should succeed");
+    stdin.flush().expect("stdin flush should succeed");
 }
 
 fn parse_json(output: &Output) -> Value {

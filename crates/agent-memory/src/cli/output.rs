@@ -17,7 +17,7 @@ use crate::paths::StorePaths;
 use crate::state::DreamState;
 use crate::verify::{VerifyOutcome, VerifyReport};
 
-pub(crate) fn print_resolve(paths: &StorePaths, json: bool) -> Result<()> {
+pub(super) fn print_resolve(paths: &StorePaths, json: bool) -> Result<()> {
     print_or_json(paths, json, format_resolve)
 }
 
@@ -27,15 +27,17 @@ fn format_resolve(paths: &StorePaths) -> String {
     let project_dir = paths.project_dir.display();
     let global_dir = paths.global_dir.display();
     let cache_db = paths.cache_db.display();
-    formatdoc! {"
+    formatdoc! {
+        "
         project_key: {raw} ({source})
         project_dir: {project_dir}
         global_dir:  {global_dir}
         cache_db:    {cache_db}
-    "}
+        "
+    }
 }
 
-pub(crate) fn print_list(memories: &[Memory], now: Timestamp, json: bool) -> Result<()> {
+pub(super) fn print_list(memories: &[Memory], now: Timestamp, json: bool) -> Result<()> {
     print_or_json(memories, json, |items| format_list(items, now))
 }
 
@@ -61,7 +63,7 @@ fn format_list(memories: &[Memory], now: Timestamp) -> String {
     out
 }
 
-pub(crate) fn print_read(memory: &Memory, now: Timestamp, json: bool) -> Result<()> {
+pub(super) fn print_read(memory: &Memory, now: Timestamp, json: bool) -> Result<()> {
     print_or_json(memory, json, |item| format_read(item, now))
 }
 
@@ -74,7 +76,8 @@ fn format_read(memory: &Memory, now: Timestamp) -> String {
     let kind = fm.kind;
     let eff = memory.effective_status(now);
     let updated_at = fm.updated_at;
-    let mut out = formatdoc! {"
+    let mut out = formatdoc! {
+        "
         slug:        {slug}
         name:        {name}
         description: {description}
@@ -82,7 +85,8 @@ fn format_read(memory: &Memory, now: Timestamp) -> String {
         kind:        {kind}
         status:      {eff}
         updated_at:  {updated_at}
-    "};
+        "
+    };
     if !fm.tags.is_empty() {
         let tags = fm.tags.join(", ");
         _ = writeln!(out, "tags:        {tags}");
@@ -100,7 +104,7 @@ fn format_read(memory: &Memory, now: Timestamp) -> String {
     out
 }
 
-pub(crate) fn print_write(memory: &Memory, json: bool) -> Result<()> {
+pub(super) fn print_write(memory: &Memory, json: bool) -> Result<()> {
     print_or_json(memory, json, format_write)
 }
 
@@ -110,7 +114,7 @@ fn format_write(memory: &Memory) -> String {
     format!("wrote {slug} ({scope})\n")
 }
 
-pub(crate) fn print_supersede(out: &SupersedeOutput, json: bool) -> Result<()> {
+pub(super) fn print_supersede(out: &SupersedeOutput, json: bool) -> Result<()> {
     print_or_json(out, json, format_supersede)
 }
 
@@ -121,7 +125,7 @@ fn format_supersede(out: &SupersedeOutput) -> String {
     format!("superseded {old_slug} -> {new_slug} ({scope})\n")
 }
 
-pub(crate) fn print_delete(out: &DeleteOutput, json: bool) -> Result<()> {
+pub(super) fn print_delete(out: &DeleteOutput, json: bool) -> Result<()> {
     print_or_json(out, json, format_delete)
 }
 
@@ -131,7 +135,7 @@ fn format_delete(out: &DeleteOutput) -> String {
     format!("deleted {slug} ({scope})\n")
 }
 
-pub(crate) fn print_search(hits: &[SearchHit], json: bool) -> Result<()> {
+pub(super) fn print_search(hits: &[SearchHit], json: bool) -> Result<()> {
     print_or_json(hits, json, format_search)
 }
 
@@ -160,7 +164,7 @@ fn format_search(hits: &[SearchHit]) -> String {
     out
 }
 
-pub(crate) fn print_verify(report: &VerifyReport, json: bool) -> Result<()> {
+pub(super) fn print_verify(report: &VerifyReport, json: bool) -> Result<()> {
     print_or_json(report, json, format_verify)
 }
 
@@ -189,7 +193,7 @@ fn format_verify(report: &VerifyReport) -> String {
     out
 }
 
-pub(crate) fn print_index(out: &IndexOutput, json: bool) -> Result<()> {
+pub(super) fn print_index(out: &IndexOutput, json: bool) -> Result<()> {
     print_or_json(out, json, format_index)
 }
 
@@ -212,7 +216,7 @@ fn format_index(out: &IndexOutput) -> String {
     buf
 }
 
-pub(crate) fn print_gc(report: &GcReport, json: bool) -> Result<()> {
+pub(super) fn print_gc(report: &GcReport, json: bool) -> Result<()> {
     print_or_json(report, json, format_gc)
 }
 
@@ -234,7 +238,7 @@ fn format_gc(report: &GcReport) -> String {
     out
 }
 
-pub(crate) fn print_dream_preflight(report: &DreamPreflightReport, json: bool) -> Result<()> {
+pub(super) fn print_dream_preflight(report: &DreamPreflightReport, json: bool) -> Result<()> {
     print_or_json(report, json, format_dream_preflight)
 }
 
@@ -263,7 +267,7 @@ fn format_dream_preflight(report: &DreamPreflightReport) -> String {
     out
 }
 
-pub(crate) fn print_dream_complete(state: &DreamState, json: bool) -> Result<()> {
+pub(super) fn print_dream_complete(state: &DreamState, json: bool) -> Result<()> {
     print_or_json(state, json, format_dream_complete)
 }
 
@@ -278,7 +282,7 @@ fn format_dream_complete(state: &DreamState) -> String {
     )
 }
 
-pub(crate) fn print_hook(outcome: &HookOutcome, json: bool) -> Result<()> {
+pub(super) fn print_hook(outcome: &HookOutcome, json: bool) -> Result<()> {
     if json {
         return print_json(outcome);
     }
@@ -290,7 +294,7 @@ pub(crate) fn print_hook(outcome: &HookOutcome, json: bool) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn print_status(status: &StatusOutput, json: bool) -> Result<()> {
+pub(super) fn print_status(status: &StatusOutput, json: bool) -> Result<()> {
     print_or_json(status, json, format_status)
 }
 
@@ -386,11 +390,13 @@ mod tests {
     use jiff::SignedDuration;
 
     use super::*;
-    use crate::cli::commands::{CacheDbStatus, KindCounts, MemoryMdStatus, StatusCounts};
+    use crate::cli::commands::{CacheDbStatus, KindCounts, MemoryMdStatus};
     use crate::dream::{BackupReport, MemoryMdHealth, StoreHealthSnapshot};
     use crate::gc::GcEntry;
     use crate::index::SyncReport;
-    use crate::model::{Frontmatter, MemoryKind, MemoryScope, MemoryStatus, VerifySpec};
+    use crate::model::{
+        Frontmatter, MemoryKind, MemoryScope, MemoryStatus, StatusCounts, VerifySpec,
+    };
     use crate::paths::{ProjectKey, ProjectKeySource};
     use crate::verify::{DriftReason, VerifyEntry};
 

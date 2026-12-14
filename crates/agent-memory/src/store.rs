@@ -1,13 +1,13 @@
 //! Markdown single-source-of-truth memory store operations.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs;
 use std::io;
 use std::path::PathBuf;
 
 use jiff::Timestamp;
 
 use crate::error::{Error, Result};
-use crate::fs_util::{atomic_create_new, atomic_write, list_markdown_files};
+use crate::fs_util::{FileLock, atomic_create_new, atomic_write, list_markdown_files};
 use crate::markdown::{parse_memory, render_memory, render_memory_md, slugify, validate_slug};
 use crate::model::{
     Frontmatter, Memory, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, parse_ttl,
@@ -261,20 +261,8 @@ impl Store {
         ConsolidateLock::try_acquire(&self.paths.consolidate_lock_file())
     }
 
-    fn lock_scope(&self, scope: MemoryScope) -> Result<StoreLock> {
-        let path = self.paths.store_lock_file(scope);
-        if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)?;
-        }
-
-        let file = OpenOptions::new()
-            .create(true)
-            .read(true)
-            .write(true)
-            .truncate(false)
-            .open(&path)?;
-        file.lock()?;
-        Ok(StoreLock { file })
+    fn lock_scope(&self, scope: MemoryScope) -> Result<FileLock> {
+        FileLock::acquire_blocking(&self.paths.store_lock_file(scope))
     }
 
     fn create_unlocked(&self, input: NewMemory) -> Result<Memory> {
@@ -355,18 +343,6 @@ impl Store {
 
         memories.sort_by(Memory::cmp_by_recency);
         Ok(memories)
-    }
-}
-
-struct StoreLock {
-    file: File,
-}
-
-impl Drop for StoreLock {
-    fn drop(&mut self) {
-        // Explicitly unlock before closing so a concurrent `fork` before `exec` cannot keep the
-        // open file description locked past drop.
-        _ = self.file.unlock();
     }
 }
 

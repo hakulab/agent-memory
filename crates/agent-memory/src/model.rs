@@ -248,6 +248,38 @@ pub struct MemoryPatch {
     pub verified_at: Option<Option<Timestamp>>,
 }
 
+/// Aggregate counts of memories grouped by effective [`MemoryStatus`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize)]
+pub(crate) struct StatusCounts {
+    pub(crate) active: usize,
+    pub(crate) stale: usize,
+    pub(crate) superseded: usize,
+    pub(crate) expired: usize,
+}
+
+impl StatusCounts {
+    pub(crate) fn from_memories(memories: &[Memory], now: Timestamp) -> Self {
+        let mut counts = Self::default();
+        for memory in memories {
+            counts.record(memory.effective_status(now));
+        }
+        counts
+    }
+
+    pub(crate) const fn total(self) -> usize {
+        self.active + self.stale + self.superseded + self.expired
+    }
+
+    pub(crate) const fn record(&mut self, status: MemoryStatus) {
+        match status {
+            MemoryStatus::Active => self.active += 1,
+            MemoryStatus::Stale => self.stale += 1,
+            MemoryStatus::Superseded => self.superseded += 1,
+            MemoryStatus::Expired => self.expired += 1,
+        }
+    }
+}
+
 /// Parses a positive duration string in `<n>h`, `<n>d`, or `<n>w` format.
 pub fn parse_ttl(input: &str) -> Result<SignedDuration> {
     let trimmed = input.trim();

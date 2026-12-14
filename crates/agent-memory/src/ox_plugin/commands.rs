@@ -19,34 +19,11 @@ use crate::error::{Error, Result};
 use crate::fs_util::resolve_repo_root;
 use crate::hooks::evaluate_gates;
 use crate::index::{MemoryIndex, SearchHit, SearchQuery};
-use crate::model::{Memory, MemoryScope, MemoryStatus};
+use crate::model::{Memory, MemoryScope, MemoryStatus, StatusCounts};
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
 use crate::store::Store;
 use crate::verify::{VerifyOptions, VerifyOutcome, VerifyReport, verify_store};
-
-#[derive(Debug, Default, Clone, Copy)]
-pub(super) struct MemoryCounts {
-    pub(super) active: usize,
-    pub(super) stale: usize,
-    pub(super) superseded: usize,
-    pub(super) expired: usize,
-}
-
-impl MemoryCounts {
-    fn total(self) -> usize {
-        self.active + self.stale + self.superseded + self.expired
-    }
-
-    fn record(&mut self, status: MemoryStatus) {
-        match status {
-            MemoryStatus::Active => self.active += 1,
-            MemoryStatus::Stale => self.stale += 1,
-            MemoryStatus::Superseded => self.superseded += 1,
-            MemoryStatus::Expired => self.expired += 1,
-        }
-    }
-}
 
 pub(super) fn plugin_commands() -> Vec<PluginCommand> {
     vec![
@@ -233,7 +210,8 @@ fn build_dream_status(
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
 
-    let content = formatdoc! {"
+    let content = formatdoc! {
+        "
         ## Dream Status
 
         - **Readiness**: {readiness}
@@ -241,7 +219,8 @@ fn build_dream_status(
         - **Memories**: {active} active, {stale} stale, {expired} expired, {superseded} superseded
         - **Sessions since last**: {sessions_since_last} / {min_sessions}
         - **Last consolidated**: {last_consolidated} (total runs: {consolidated_count})
-    "};
+        "
+    };
 
     Ok(PluginCommandOutput {
         content,
@@ -293,25 +272,17 @@ fn split_first_word(input: &str) -> (&str, &str) {
     }
 }
 
-fn count_scope_memories(store: &Store, scope: MemoryScope, now: Timestamp) -> Result<MemoryCounts> {
-    let mut counts = MemoryCounts::default();
-    for memory in store.list(scope)? {
-        counts.record(memory.effective_status(now));
-    }
-    Ok(counts)
+fn count_scope_memories(store: &Store, scope: MemoryScope, now: Timestamp) -> Result<StatusCounts> {
+    Ok(StatusCounts::from_memories(&store.list(scope)?, now))
 }
 
-pub(super) fn count_all_memories(store: &Store, now: Timestamp) -> Result<MemoryCounts> {
-    let mut counts = MemoryCounts::default();
-    for memory in store.list_all()? {
-        counts.record(memory.effective_status(now));
-    }
-    Ok(counts)
+pub(super) fn count_all_memories(store: &Store, now: Timestamp) -> Result<StatusCounts> {
+    Ok(StatusCounts::from_memories(&store.list_all()?, now))
 }
 
 fn render_memory_status(
-    project: MemoryCounts,
-    user: MemoryCounts,
+    project: StatusCounts,
+    user: StatusCounts,
     dream: &DreamState,
     oversized: &[OversizedMemory],
 ) -> String {
@@ -331,13 +302,15 @@ fn render_memory_status(
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
 
-    let mut out = formatdoc! {"
+    let mut out = formatdoc! {
+        "
         ## Memory Status
 
         - **Project**: {project_total} total ({project_active} active, {project_stale} stale, {project_superseded} superseded, {project_expired} expired)
         - **User**: {user_total} total ({user_active} active, {user_stale} stale, {user_superseded} superseded, {user_expired} expired)
         - **Dream**: {sessions_since_last} sessions since last consolidation, {consolidated_count} completed (last: {last_consolidated})
-    "};
+        "
+    };
 
     if !oversized.is_empty() {
         let items: Vec<String> = oversized
