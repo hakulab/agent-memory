@@ -64,25 +64,126 @@ You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to
 
 Supported keys in `initialize` `params.config` (defined in [`ox_plugin/protocol.rs`][ox-plugin-protocol-rs]):
 
-| Key                   | Type      | Description                                                                    |
-| --------------------- | --------- | ------------------------------------------------------------------------------ |
-| `auto_dream_sessions` | `integer` | Overrides `dream.min_sessions` for gate evaluation (see [Configuration])       |
-| `auto_dream_hours`    | `integer` | Overrides `dream.min_interval_hours` for gate evaluation (see [Configuration]) |
+| Key                   | Type      | Description                                                                     |
+| --------------------- | --------- | ------------------------------------------------------------------------------- |
+| `auto_dream_sessions` | `integer` | Overrides `dream.min_sessions` for gate evaluation (see [Configuration]).       |
+| `auto_dream_hours`    | `integer` | Overrides `dream.min_interval_hours` for gate evaluation (see [Configuration]). |
 
 ## Lifecycle Hooks
 
-Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--event <event>]` directly (see [CLI] for supported harnesses and events). When all three auto-dream gates pass (`time_ready`, `sessions_ready`, and `lock_free`, evaluated against the configured `[dream]` thresholds in [Configuration]), the hook emits a consolidation nudge.
+Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--event <event>]` directly (implemented in [`hooks.rs`][hooks-rs], with supported harnesses and events listed in [CLI]).
+
+- **Stdin contract**: when `--event` is omitted, `hook` reads a JSON object from stdin containing a string `hook_event_name` or `event` field (normalized case-insensitively with `-` converted to `_`, accepting `SessionStart`, `SessionEnd`, or `Stop`). Passing `--event` skips reading stdin.
+- **State and gates**: `session_end` increments `sessions_since_last` in `dream-state.json`, while `session_start` also counts current `stale` and `expired` memories to enrich the nudge. Every event evaluates the three auto-dream gates (`time_ready`, `sessions_ready`, and `lock_free`) against the configured `[dream]` thresholds in [Configuration].
+- **Stdout contract**: when any gate does not pass, stdout is empty (unless global `--json` is passed, which always emits the structured `HookOutcome`). When all three gates pass, stdout depends on `<harness>`:
+
+| Harness        | Stdout on Trigger          | Notes                                                                                                     |
+| -------------- | -------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `ox`, `claude` | `{"systemMessage": "..."}` | JSON envelope for native hook ingestion.                                                                  |
+| `codex`, `omp` | Plain-text nudge           | Direct stdout message when all gates pass.                                                                |
+| `generic`      | Plain-text nudge           | Fallback adapter for custom shell wrappers, scheduled jobs, or harnesses without a dedicated integration. |
 
 ## Bundled Skills
 
-`agent-memory` ships two self-contained, harness-agnostic skills packaged at `$out/share/agent-memory/skills/` in `packages.<system>.skills` and the full Nix package, and under `skills/` in release archives:
+`agent-memory` ships two self-contained, harness-agnostic skills packaged at `$out/share/agent-memory/skills/` in `packages.${system}.skills` and `packages.${system}.default`, and under `skills/` in GitHub release archives:
 
 | Skill            | Path                             | Purpose                                                                                                                                                             |
 | ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `memory-dream`   | `skills/memory-dream/SKILL.md`   | Runs three-layer Auto-Dream consolidation: `dream --preflight`, model-driven read-only transcript inspection, shrink-or-hold consolidation, and `dream --complete`. |
 | `memory-migrate` | `skills/memory-migrate/SKILL.md` | Incrementally migrates durable memories from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness (DSH) stores.                                             |
 
+Each skill directory (`skills/memory-dream/` and `skills/memory-migrate/`) is self-contained (all links stay inside the directory), so copying or symlinking it into any harness's skills directory works from any workspace.
+
+### Skill Directories
+
+Replace `<skill>` with `memory-dream` or `memory-migrate`:
+
+| Harness                | User-Global Skills Directory                                    | Project-Local Skills Directory                   |
+| ---------------------- | --------------------------------------------------------------- | ------------------------------------------------ |
+| `oxide-code` (`ox`)    | `${XDG_CONFIG_HOME:-~/.config}/ox/skills/<skill>`               | `.agents/skills/<skill>` or `.ox/skills/<skill>` |
+| Claude Code            | `~/.claude/skills/<skill>`                                      | `.claude/skills/<skill>`                         |
+| Codex                  | `~/.codex/skills/<skill>`                                       | `.agents/skills/<skill>`                         |
+| OpenCode               | `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/<skill>`         | `.opencode/skills/<skill>`                       |
+| Pi / OMP               | `~/.omp/agent/skills/<skill>` or `~/.pi/agent/skills/<skill>`   | `.agents/skills/<skill>`                         |
+| DeepSeek Harness (DSH) | `${XDG_CONFIG_HOME:-~/.config}/deepseek-harness/skills/<skill>` | `.agents/skills/<skill>`                         |
+
+### Nix
+
+Both `packages.${system}.default` (full `agent-memory` package) and `packages.${system}.skills` (skills-only derivation) install both skills under `$out/share/agent-memory/skills/`. With Home Manager, link them declaratively into one or more harnesses:
+
+```nix
+{ inputs, pkgs, ... }:
+let
+  skillsDir = "${inputs.agent-memory.packages.${pkgs.stdenv.hostPlatform.system}.skills}/share/agent-memory/skills";
+in
+{
+  # XDG-based harnesses (oxide-code, OpenCode, DSH)
+  xdg.configFile."ox/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  xdg.configFile."ox/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+  xdg.configFile."opencode/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  xdg.configFile."opencode/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+  xdg.configFile."deepseek-harness/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  xdg.configFile."deepseek-harness/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+
+  # Home-directory harnesses (Claude Code, Codex, OMP)
+  home.file.".claude/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  home.file.".claude/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+  home.file.".codex/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  home.file.".codex/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+  home.file.".omp/agent/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  home.file.".omp/agent/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+}
+```
+
+### Release Tarballs
+
+Extracted GitHub release archives (`agent-memory-<target>.tar.gz`) contain `skills/memory-dream/` and `skills/memory-migrate/`. Copy them into your harness's skills directory:
+
+```bash
+for skill in memory-dream memory-migrate; do
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills" ~/.claude/skills ~/.codex/skills
+  cp -R "./skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills/$skill"
+  cp -R "./skills/$skill" "$HOME/.claude/skills/$skill"
+  cp -R "./skills/$skill" "$HOME/.codex/skills/$skill"
+done
+```
+
+### Git Checkout
+
+Clone or use an existing checkout of `agent-memory` and symlink both bundled skills into each harness directory you use:
+
+```bash
+REPO="/path/to/agent-memory"
+
+for skill in memory-dream memory-migrate; do
+  # oxide-code (ox)
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills"
+  ln -sfn "$REPO/skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills/$skill"
+
+  # Claude Code
+  mkdir -p ~/.claude/skills
+  ln -sfn "$REPO/skills/$skill" "$HOME/.claude/skills/$skill"
+
+  # Codex
+  mkdir -p ~/.codex/skills
+  ln -sfn "$REPO/skills/$skill" "$HOME/.codex/skills/$skill"
+
+  # OpenCode
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills"
+  ln -sfn "$REPO/skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/$skill"
+
+  # Pi / OMP
+  mkdir -p ~/.omp/agent/skills
+  ln -sfn "$REPO/skills/$skill" "$HOME/.omp/agent/skills/$skill"
+
+  # DeepSeek Harness (DSH)
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/deepseek-harness/skills"
+  ln -sfn "$REPO/skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/deepseek-harness/skills/$skill"
+done
+```
+
 [CLI]: cli.md
 [Configuration]: configuration.md
+[hooks-rs]: ../../crates/agent-memory/src/hooks.rs
 [ox-plugin-protocol-rs]: ../../crates/agent-memory/src/ox_plugin/protocol.rs
 [tools-rs]: ../../crates/agent-memory/src/tools.rs

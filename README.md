@@ -16,24 +16,23 @@ Local-first, harness-agnostic Rust memory and auto-dream engine for AI coding ag
 
 ## Installation
 
-```bash
-# Nix
-nix run github:hakulab/agent-memory -- status
+- **Nix**: run directly with `nix run github:hakulab/agent-memory -- status`, or install from the flake's `packages.${system}.default` (`agent-memory`), `packages.${system}.ox-plugin-memory`, `packages.${system}.skills`, and `overlays.default`.
 
-# Cargo (requires Rust 1.96 or newer)
-cargo install --git https://github.com/hakulab/agent-memory agent-memory
-```
+- **GitHub Releases**: download `agent-memory-<target>.tar.gz` (`x86_64-unknown-linux-gnu` or `aarch64-apple-darwin`) from [GitHub Releases], which bundles `agent-memory` alongside `skills/`.
 
-The Nix flake exports `packages.${system}.default` (`agent-memory`), `packages.${system}.ox-plugin-memory` (zero-argument `agent-memory serve --ox-plugin` wrapper), `packages.${system}.skills` (bundled `memory-migrate` and `memory-dream` skills), and `overlays.default`. See [Migrating Memories] for Home Manager and Homebrew skill setup.
+- **Cargo**: build from source (requires Rust 1.96 or newer):
+
+  ```bash
+  cargo install --git https://github.com/hakulab/agent-memory agent-memory
+  ```
+
+See [Bundled Skills] for installing `memory-dream` and `memory-migrate` into your coding-agent harness.
 
 ## Quick Start
 
-Pass `--json` to any subcommand for machine-readable output, or `--cwd <PATH>` to target another workspace (see [CLI] for all subcommands and flags).
+Pass `--json` to any subcommand for machine-readable output, or `--cwd <PATH>` to target another workspace (see [CLI] for all subcommands and [Integrations] for MCP, `oxide-code`, and lifecycle hook setup).
 
 ```bash
-# Inspect store paths and health without mutating disk
-agent-memory status
-
 # Write a project memory with verification targets
 agent-memory write \
   --name "Build Hooks" \
@@ -43,15 +42,10 @@ agent-memory write \
   --verify-symbol run-hooks \
   --body "Run nix develop -c run-hooks before pushing."
 
-# Search, verify, rebuild indexes, and run consolidation preflight
+# Search, verify, and preview consolidation preflight
 agent-memory search "run-hooks"
 agent-memory verify --refresh-commit
-agent-memory index --rebuild --memory-md
 agent-memory dream --preflight --dry-run
-
-# Serve MCP or ox-protocol over stdio
-agent-memory serve --mcp
-agent-memory serve --ox-plugin
 ```
 
 ## Documentation
@@ -67,11 +61,13 @@ Browse the [documentation index], or jump directly to [Migrating Memories], [CLI
 Copyright (c) 2026 [Hakula]. Licensed under the [MIT License][license].
 
 [agents]: AGENTS.md
+[Bundled Skills]: docs/reference/integrations.md#bundled-skills
 [ci]: https://github.com/hakulab/agent-memory/actions/workflows/ci.yml
 [CLI]: docs/reference/cli.md
 [codecov]: https://codecov.io/gh/hakulab/agent-memory
 [Configuration]: docs/reference/configuration.md
 [documentation index]: docs/README.md
+[GitHub Releases]: https://github.com/hakulab/agent-memory/releases
 [Hakula]: https://hakula.xyz
 [Integrations]: docs/reference/integrations.md
 [license]: LICENSE
