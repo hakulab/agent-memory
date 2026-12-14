@@ -62,15 +62,12 @@ You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to
 
 ### `[plugins.config]` Keys
 
-Supported keys in `initialize` `params.config` (defined in [`ox_plugin.rs`](../../crates/agent-memory/src/ox_plugin.rs)):
+Supported keys in `initialize` `params.config` (defined in [`ox_plugin/protocol.rs`](../../crates/agent-memory/src/ox_plugin/protocol.rs)):
 
-| Key                   | Type    | Behavior                                                                                       |
-| --------------------- | ------- | ---------------------------------------------------------------------------------------------- |
-| `auto_dream_sessions` | integer | Overrides `dream.min_sessions` for gate evaluation.                                            |
-| `auto_dream_hours`    | integer | Overrides `dream.min_interval_hours` for gate evaluation.                                      |
-| `dream_profile`       | string  | Accepted by `initialize` for host-side dream routing. Mutually exclusive with `dream_model`.   |
-| `dream_model`         | string  | Accepted by `initialize` for host-side dream routing. Mutually exclusive with `dream_profile`. |
-| `dream_max_tokens`    | integer | Accepted by `initialize` for host-side dream token limits.                                     |
+| Key                   | Type    | Behavior                                                  |
+| --------------------- | ------- | --------------------------------------------------------- |
+| `auto_dream_sessions` | integer | Overrides `dream.min_sessions` for gate evaluation.       |
+| `auto_dream_hours`    | integer | Overrides `dream.min_interval_hours` for gate evaluation. |
 
 ## Lifecycle Hooks (`agent-memory hook`)
 
