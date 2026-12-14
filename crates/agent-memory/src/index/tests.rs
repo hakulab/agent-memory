@@ -71,8 +71,8 @@ fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_v1_upgrade() {
                 body,
                 tokenize='unicode61 remove_diacritics 2'
             );
-            PRAGMA user_version = 1;
-        "})
+            PRAGMA user_version = 1;"
+        })
         .unwrap();
     drop(legacy);
 
@@ -127,7 +127,8 @@ fn sync_tracks_add_unchanged_mtime_refresh_update_delete_and_corrupt_warning() {
             ---
             not: valid: frontmatter
             ---
-        "},
+            "
+        },
     )
     .unwrap();
 
@@ -463,6 +464,7 @@ fn search_short_token_fallback_ranks_and_filters_short_and_mixed_queries() {
 
     for (query_text, expected_slugs) in [
         ("ox memory", vec!["ox-name", "ox-body"]),
+        ("ox harness", vec!["ox-name"]),
         ("记忆", vec!["ox-name"]),
         ("记忆 harness", vec!["ox-name"]),
     ] {
@@ -507,7 +509,7 @@ fn search_short_token_fallback_escapes_like_wildcards() {
         "wildcards",
         "Literal Symbols",
         "Escaping check",
-        "Contains 100% literal_name and back\\slash.\n",
+        "Contains 100% literal_name, back\\slash, and Ü.\n",
         None,
     );
     seed_memory(
@@ -522,7 +524,7 @@ fn search_short_token_fallback_escapes_like_wildcards() {
     let mut index = MemoryIndex::open_in_memory().unwrap();
     index.sync(store.paths()).unwrap();
 
-    for literal in ["%", "_", "\\"] {
+    for literal in ["%", "_", "\\", "Ü"] {
         let escaped = index
             .search(&SearchQuery {
                 text: literal.to_owned(),
@@ -532,7 +534,7 @@ fn search_short_token_fallback_escapes_like_wildcards() {
         assert_eq!(
             escaped.len(),
             1,
-            "wildcard `{literal}` should match only the literal row"
+            "short token `{literal}` should match only the literal row"
         );
         assert_eq!(escaped[0].slug, "wildcards");
     }

@@ -182,11 +182,11 @@ fn delete_removed_rows(
     seen: &HashSet<(String, String)>,
 ) -> Result<usize> {
     let mut removed = 0;
-    for (scope_str, slug) in existing.keys() {
-        if !seen.contains(&(scope_str.clone(), slug.clone())) {
+    for key in existing.keys() {
+        if !seen.contains(key) {
             tx.execute(
                 "DELETE FROM memories WHERE scope = ?1 AND slug = ?2",
-                params![scope_str, slug],
+                params![&key.0, &key.1],
             )?;
             removed += 1;
         }

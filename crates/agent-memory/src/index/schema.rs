@@ -7,21 +7,21 @@ use crate::error::Result;
 
 pub(super) const SCHEMA_VERSION: i32 = 2;
 
-pub(super) const PRAGMAS_SQL: &str = indoc! {"
+const PRAGMAS_SQL: &str = indoc! {"
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
-    PRAGMA busy_timeout = 5000;
-"};
+    PRAGMA busy_timeout = 5000;"
+};
 
-pub(super) const DROP_SCHEMA_SQL: &str = indoc! {"
+const DROP_SCHEMA_SQL: &str = indoc! {"
     DROP TRIGGER IF EXISTS memories_ai;
     DROP TRIGGER IF EXISTS memories_ad;
     DROP TRIGGER IF EXISTS memories_au;
     DROP TABLE IF EXISTS memories_fts;
-    DROP TABLE IF EXISTS memories;
-"};
+    DROP TABLE IF EXISTS memories;"
+};
 
-pub(super) const SCHEMA_SQL: &str = indoc! {"
+const SCHEMA_SQL: &str = indoc! {"
     CREATE TABLE memories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         memory_id TEXT NOT NULL,
@@ -78,8 +78,8 @@ pub(super) const SCHEMA_SQL: &str = indoc! {"
         );
         INSERT INTO memories_fts(rowid, name, description, tags, verify_symbols, body)
         VALUES (new.id, new.name, new.description, new.tags, new.verify_symbols, new.body);
-    END;
-"};
+    END;"
+};
 
 pub(super) const UPSERT_ROW_SQL: &str = indoc! {"
     INSERT INTO memories (
@@ -132,7 +132,7 @@ pub(super) fn ensure_schema(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn recreate_schema(conn: &mut Connection) -> Result<()> {
+fn recreate_schema(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     recreate_schema_in_tx(&tx)?;
     tx.commit()?;

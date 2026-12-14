@@ -151,10 +151,14 @@ fn sanitize_fts5_query(tokens: &[&str]) -> String {
 }
 
 fn append_like_query(sql: &mut String, values: &mut Vec<Value>, tokens: &[&str]) {
-    let patterns: Vec<String> = tokens.iter().map(|token| like_pattern(token)).collect();
+    let mut param_indices = Vec::with_capacity(tokens.len());
+    for token in tokens {
+        values.push(Value::Text(like_pattern(token)));
+        param_indices.push(values.len());
+    }
 
     sql.push_str(SEARCH_LIKE_SELECT_PREFIX_SQL);
-    for (token_idx, pattern) in patterns.iter().enumerate() {
+    for (token_idx, &param_idx) in param_indices.iter().enumerate() {
         if token_idx > 0 {
             sql.push_str(" + ");
         }
@@ -165,22 +169,20 @@ fn append_like_query(sql: &mut String, values: &mut Vec<Value>, tokens: &[&str])
             }
             _ = write!(
                 sql,
-                "CASE WHEN LOWER({column}) LIKE ? ESCAPE '\\' THEN {weight:.1} ELSE 0.0 END"
+                "CASE WHEN LOWER({column}) LIKE ?{param_idx} ESCAPE '\\' THEN {weight:.1} ELSE 0.0 END"
             );
-            values.push(Value::Text(pattern.clone()));
         }
         sql.push(')');
     }
     sql.push_str(SEARCH_LIKE_FROM_SQL);
 
-    for pattern in &patterns {
+    for &param_idx in &param_indices {
         sql.push_str(" AND (");
         for (col_idx, (column, _)) in INDEXED_COLUMNS.iter().enumerate() {
             if col_idx > 0 {
                 sql.push_str(" OR ");
             }
-            _ = write!(sql, "LOWER({column}) LIKE ? ESCAPE '\\'");
-            values.push(Value::Text(pattern.clone()));
+            _ = write!(sql, "LOWER({column}) LIKE ?{param_idx} ESCAPE '\\'");
         }
         sql.push(')');
     }
@@ -189,7 +191,8 @@ fn append_like_query(sql: &mut String, values: &mut Vec<Value>, tokens: &[&str])
 fn like_pattern(token: &str) -> String {
     let mut pattern = String::with_capacity(token.len() + 2);
     pattern.push('%');
-    for ch in token.to_lowercase().chars() {
+    // Match SQLite's built-in ASCII-only `LOWER(...)` so non-ASCII uppercase chars still match.
+    for ch in token.to_ascii_lowercase().chars() {
         if matches!(ch, '\\' | '%' | '_') {
             pattern.push('\\');
         }
