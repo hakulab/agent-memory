@@ -94,20 +94,20 @@ fn mark_expired_memories(
         if memory.frontmatter.status == MemoryStatus::Active && memory.is_expired(options.now) {
             if options.dry_run {
                 memory.frontmatter.status = MemoryStatus::Expired;
-                memory.frontmatter.invalidated_at = Some(options.now);
+                memory.frontmatter.updated_at = options.now;
             } else {
                 *memory = store.invalidate_at_without_rebuild(
-                    memory.frontmatter.scope,
+                    memory.scope,
                     &memory.slug,
                     MemoryStatus::Expired,
                     options.now,
                 )?;
-                dirty_scopes.insert(memory.frontmatter.scope);
+                dirty_scopes.insert(memory.scope);
             }
             report.marked_expired += 1;
             report.entries.push(GcEntry {
                 slug: memory.slug.clone(),
-                scope: memory.frontmatter.scope,
+                scope: memory.scope,
                 action: GcAction::MarkedExpired,
             });
         }
@@ -128,11 +128,7 @@ fn prune_inactive_memories(
             continue;
         }
 
-        let reference_ts = memory
-            .frontmatter
-            .invalidated_at
-            .or(memory.frontmatter.expires)
-            .unwrap_or(memory.frontmatter.updated_at);
+        let reference_ts = memory.frontmatter.updated_at;
         let eligible =
             min_age <= SignedDuration::ZERO || options.now.duration_since(reference_ts) >= min_age;
         if !eligible {
@@ -140,13 +136,13 @@ fn prune_inactive_memories(
         }
 
         if !options.dry_run {
-            store.delete_without_rebuild(memory.frontmatter.scope, &memory.slug)?;
-            dirty_scopes.insert(memory.frontmatter.scope);
+            store.delete_without_rebuild(memory.scope, &memory.slug)?;
+            dirty_scopes.insert(memory.scope);
         }
         report.deleted += 1;
         report.entries.push(GcEntry {
             slug: memory.slug.clone(),
-            scope: memory.frontmatter.scope,
+            scope: memory.scope,
             action: GcAction::Deleted,
         });
     }
@@ -164,7 +160,7 @@ fn is_prune_candidate(memory: &Memory, include_stale: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{MemoryKind, NewMemory};
+    use crate::model::{MemoryKind, NewMemory, VerifySpec};
     use crate::test_support::test_store;
 
     fn seed(store: &Store, slug: &str, ttl: Option<&str>) -> Memory {
@@ -173,15 +169,12 @@ mod tests {
                 slug: Some(slug.to_owned()),
                 name: format!("Entry {slug}"),
                 description: "GC test entry".to_owned(),
-                kind: MemoryKind::Episodic,
+                kind: MemoryKind::Project,
                 scope: MemoryScope::Project,
                 body: "Body.\n".to_owned(),
                 ttl: ttl.map(str::to_owned),
                 tags: Vec::new(),
-                sources: Vec::new(),
-                verify_paths: Vec::new(),
-                verify_symbols: Vec::new(),
-                verified_commit: None,
+                verify: VerifySpec::default(),
             })
             .unwrap()
     }

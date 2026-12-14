@@ -10,8 +10,7 @@ use crate::error::{Error, Result};
 use crate::fs_util::{atomic_create_new, atomic_write, list_markdown_files};
 use crate::markdown::{parse_memory, render_memory, render_memory_md, slugify, validate_slug};
 use crate::model::{
-    Frontmatter, Memory, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, generate_memory_id,
-    parse_ttl,
+    Frontmatter, Memory, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, parse_ttl,
 };
 use crate::paths::StorePaths;
 use crate::state::{ConsolidateLock, DreamState};
@@ -81,7 +80,7 @@ impl Store {
             }
             Err(err) => return Err(err.into()),
         };
-        parse_memory(slug, &raw)
+        parse_memory(scope, slug, &raw)
     }
 
     /// Applies `patch` to an existing memory, writes it atomically, and refreshes `MEMORY.md`.
@@ -107,37 +106,25 @@ impl Store {
         }
         if let Some(ttl_update) = patch.ttl {
             if let Some(ttl) = ttl_update {
-                let expires = compute_expires(now, &ttl)?;
-                memory.frontmatter.ttl = Some(ttl);
-                memory.frontmatter.expires = Some(expires);
+                memory.frontmatter.expires_at = Some(compute_expires(now, &ttl)?);
             } else {
-                memory.frontmatter.ttl = None;
-                memory.frontmatter.expires = None;
+                memory.frontmatter.expires_at = None;
             }
         }
         if let Some(tags) = patch.tags {
             memory.frontmatter.tags = tags;
         }
-        if let Some(sources) = patch.sources {
-            memory.frontmatter.sources = sources;
-        }
         if let Some(verify_paths) = patch.verify_paths {
-            memory.frontmatter.verify_paths = verify_paths;
+            memory.frontmatter.verify.paths = verify_paths;
         }
         if let Some(verify_symbols) = patch.verify_symbols {
-            memory.frontmatter.verify_symbols = verify_symbols;
+            memory.frontmatter.verify.symbols = verify_symbols;
         }
         if let Some(verified_commit) = patch.verified_commit {
-            memory.frontmatter.verified_commit = verified_commit;
+            memory.frontmatter.verify.commit = verified_commit;
         }
-        if let Some(last_verified) = patch.last_verified {
-            memory.frontmatter.last_verified = last_verified;
-        }
-        if let Some(promotion) = patch.promotion {
-            memory.frontmatter.promotion = promotion;
-        }
-        if let Some(proposal) = patch.proposal {
-            memory.frontmatter.proposal = proposal;
+        if let Some(verified_at) = patch.verified_at {
+            memory.frontmatter.verify.verified_at = verified_at;
         }
 
         memory.frontmatter.updated_at = now;
@@ -153,14 +140,14 @@ impl Store {
         &self,
         scope: MemoryScope,
         slug: &str,
-        last_verified: Timestamp,
+        verified_at: Timestamp,
         verified_commit: Option<String>,
     ) -> Result<Memory> {
         let _lock = self.lock_scope(scope)?;
         let mut memory = self.get(scope, slug)?;
-        memory.frontmatter.last_verified = Some(last_verified);
+        memory.frontmatter.verify.verified_at = Some(verified_at);
         if let Some(commit) = verified_commit {
-            memory.frontmatter.verified_commit = Some(commit);
+            memory.frontmatter.verify.commit = Some(commit);
         }
         self.write_memory(&memory)?;
         Ok(memory)
@@ -193,8 +180,8 @@ impl Store {
         Ok(memories)
     }
 
-    /// Marks `old_slug` as [`MemoryStatus::Superseded`] and creates its replacement with
-    /// bidirectional links, returning `(old, new)`.
+    /// Marks `old_slug` as [`MemoryStatus::Superseded`] linked to the replacement slug and creates
+    /// its replacement, returning `(old, new)`.
     pub fn supersede(
         &self,
         scope: MemoryScope,
@@ -211,12 +198,10 @@ impl Store {
         let _lock = self.lock_scope(scope)?;
         let mut old = self.get(scope, old_slug)?;
         let now = Timestamp::now();
-        let mut new_memory = build_new_memory(replacement, now)?;
+        let new_memory = build_new_memory(replacement, now)?;
 
-        new_memory.frontmatter.supersedes = Some(old.frontmatter.id.clone());
         old.frontmatter.status = MemoryStatus::Superseded;
-        old.frontmatter.superseded_by = Some(new_memory.frontmatter.id.clone());
-        old.frontmatter.invalidated_at = Some(now);
+        old.frontmatter.superseded_by = Some(new_memory.slug.clone());
         old.frontmatter.updated_at = now;
 
         self.create_memory(&new_memory)?;
@@ -230,7 +215,7 @@ impl Store {
         Ok((old, new_memory))
     }
 
-    /// Sets a non-active `status` and `invalidated_at` on a memory, then refreshes `MEMORY.md`.
+    /// Sets a non-active `status` on a memory, then refreshes `MEMORY.md`.
     pub fn invalidate(
         &self,
         scope: MemoryScope,
@@ -326,7 +311,6 @@ impl Store {
 
         let mut memory = self.get(scope, slug)?;
         memory.frontmatter.status = status;
-        memory.frontmatter.invalidated_at = Some(now);
         memory.frontmatter.updated_at = now;
 
         self.write_memory(&memory)?;
@@ -342,17 +326,13 @@ impl Store {
     }
 
     fn create_memory(&self, memory: &Memory) -> Result<()> {
-        let path = self
-            .paths
-            .memory_file(memory.frontmatter.scope, &memory.slug);
+        let path = self.paths.memory_file(memory.scope, &memory.slug);
         let rendered = render_memory(memory)?;
         atomic_create_new(&path, rendered.as_bytes(), &memory.slug)
     }
 
     fn write_memory(&self, memory: &Memory) -> Result<()> {
-        let path = self
-            .paths
-            .memory_file(memory.frontmatter.scope, &memory.slug);
+        let path = self.paths.memory_file(memory.scope, &memory.slug);
         let rendered = render_memory(memory)?;
         atomic_write(&path, rendered.as_bytes())
     }
@@ -366,7 +346,7 @@ impl Store {
                 Err(_) if skip_invalid => continue,
                 Err(err) => return Err(err.into()),
             };
-            match parse_memory(&entry.slug, &raw) {
+            match parse_memory(scope, &entry.slug, &raw) {
                 Ok(memory) => memories.push(memory),
                 Err(_) if skip_invalid => {}
                 Err(err) => return Err(err),
@@ -394,37 +374,26 @@ fn build_new_memory(input: NewMemory, now: Timestamp) -> Result<Memory> {
     let slug = input.slug.unwrap_or_else(|| slugify(&input.name));
     validate_slug(&slug)?;
 
-    let expires = match &input.ttl {
+    let expires_at = match &input.ttl {
         Some(ttl) => Some(compute_expires(now, ttl)?),
         None => None,
     };
 
     let frontmatter = Frontmatter {
-        id: generate_memory_id(now, &slug),
         name: input.name,
         description: input.description,
         kind: input.kind,
-        scope: input.scope,
         status: MemoryStatus::Active,
-        created_at: now,
-        updated_at: now,
-        ttl: input.ttl,
-        expires,
-        invalidated_at: None,
-        supersedes: None,
-        superseded_by: None,
         tags: input.tags,
-        sources: input.sources,
-        verify_paths: input.verify_paths,
-        verify_symbols: input.verify_symbols,
-        verified_commit: input.verified_commit,
-        last_verified: None,
-        promotion: None,
-        proposal: None,
+        updated_at: now,
+        expires_at,
+        superseded_by: None,
+        verify: input.verify,
     };
 
     Ok(Memory {
         slug,
+        scope: input.scope,
         frontmatter,
         body: input.body,
     })
@@ -439,7 +408,8 @@ fn compute_expires(now: Timestamp, ttl: &str) -> Result<Timestamp> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::MemoryKind;
+    use crate::markdown::OVERSIZED_MEMORY_BYTES;
+    use crate::model::{MemoryKind, VerifySpec};
     use crate::test_support::test_store;
 
     fn new_memory(name: &str, scope: MemoryScope) -> NewMemory {
@@ -447,15 +417,12 @@ mod tests {
             slug: None,
             name: name.to_owned(),
             description: format!("Description for {name}"),
-            kind: MemoryKind::Semantic,
+            kind: MemoryKind::Project,
             scope,
             body: format!("Body for {name}\n"),
             ttl: None,
             tags: vec!["core".to_owned()],
-            sources: Vec::new(),
-            verify_paths: Vec::new(),
-            verify_symbols: Vec::new(),
-            verified_commit: None,
+            verify: VerifySpec::default(),
         }
     }
 
@@ -488,8 +455,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(updated.frontmatter.description, "Updated cache policy");
-        assert_eq!(updated.frontmatter.ttl.as_deref(), Some("7d"));
-        assert!(updated.frontmatter.expires.is_some());
+        assert!(updated.frontmatter.expires_at.is_some());
 
         let cleared_ttl = store
             .update(
@@ -501,8 +467,7 @@ mod tests {
                 },
             )
             .unwrap();
-        assert_eq!(cleared_ttl.frontmatter.ttl, None);
-        assert_eq!(cleared_ttl.frontmatter.expires, None);
+        assert_eq!(cleared_ttl.frontmatter.expires_at, None);
 
         let fetched = store.get(MemoryScope::Project, "cache-policy").unwrap();
         assert_eq!(fetched, cleared_ttl);
@@ -547,13 +512,9 @@ mod tests {
         assert_eq!(superseded.frontmatter.status, MemoryStatus::Superseded);
         assert_eq!(
             superseded.frontmatter.superseded_by.as_deref(),
-            Some(replacement.frontmatter.id.as_str())
+            Some(replacement.slug.as_str())
         );
-        assert!(superseded.frontmatter.invalidated_at.is_some());
-        assert_eq!(
-            replacement.frontmatter.supersedes.as_deref(),
-            Some(superseded.frontmatter.id.as_str())
-        );
+        assert_eq!(replacement.frontmatter.superseded_by, None);
 
         let index = fs::read_to_string(store.paths().memory_md(MemoryScope::Project)).unwrap();
         assert!(!index.contains("old-rule.md"));
@@ -592,7 +553,6 @@ mod tests {
         let all = store.list_all().unwrap();
 
         assert_eq!(invalidated.frontmatter.status, MemoryStatus::Stale);
-        assert!(invalidated.frontmatter.invalidated_at.is_some());
         assert_eq!(all.len(), 2);
 
         let rejected = store.invalidate(MemoryScope::Project, "project-note", MemoryStatus::Active);
@@ -654,11 +614,45 @@ mod tests {
             updated.frontmatter.updated_at,
             created.frontmatter.updated_at
         );
-        assert_eq!(updated.frontmatter.last_verified, Some(verified_at));
+        assert_eq!(updated.frontmatter.verify.verified_at, Some(verified_at));
         assert_eq!(
-            updated.frontmatter.verified_commit.as_deref(),
+            updated.frontmatter.verify.commit.as_deref(),
             Some("deadbeef")
         );
+    }
+
+    #[test]
+    fn moving_file_between_scopes_derives_new_scope_without_frontmatter_drift() {
+        let (_temp, store) = test_store();
+        let created = store
+            .create(new_memory("Portable Note", MemoryScope::Project))
+            .unwrap();
+        let project_path = store
+            .paths()
+            .memory_file(MemoryScope::Project, &created.slug);
+        let user_path = store.paths().memory_file(MemoryScope::User, &created.slug);
+
+        fs::rename(&project_path, &user_path).unwrap();
+        let moved = store.get(MemoryScope::User, &created.slug).unwrap();
+
+        assert_eq!(moved.scope, MemoryScope::User);
+        assert_eq!(moved.frontmatter, created.frontmatter);
+        assert_eq!(moved.body, created.body);
+    }
+
+    #[test]
+    fn create_allows_topic_files_exceeding_soft_oversized_threshold() {
+        let (_temp, store) = test_store();
+        let mut input = new_memory("Large Topic", MemoryScope::Project);
+        input.body = "x".repeat(OVERSIZED_MEMORY_BYTES + 256);
+
+        let created = store.create(input).unwrap();
+        let path = store
+            .paths()
+            .memory_file(MemoryScope::Project, &created.slug);
+        let size = fs::metadata(path).unwrap().len();
+
+        assert!(size > OVERSIZED_MEMORY_BYTES as u64);
     }
 
     #[test]

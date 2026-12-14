@@ -16,14 +16,15 @@ use crate::error::{Error, Result};
 use crate::fs_util::resolve_repo_root;
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{slugify, validate_slug};
-use crate::model::{Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory};
+use crate::model::{
+    Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, VerifySpec,
+};
 use crate::paths::StorePaths;
 use crate::store::Store;
 use crate::verify::{VerifyOptions, verify_store};
 
 #[derive(Debug, Serialize)]
 struct MemorySummary {
-    id: String,
     slug: String,
     scope: MemoryScope,
     kind: MemoryKind,
@@ -33,7 +34,7 @@ struct MemorySummary {
     tags: Vec<String>,
     updated_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
-    expires: Option<Timestamp>,
+    expires_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,16 +97,15 @@ pub(super) fn handle_list(ctx: &ToolContext<'_>, args: &ListToolArgs) -> Result<
                 return None;
             }
             Some(MemorySummary {
-                id: memory.frontmatter.id,
                 slug: memory.slug,
-                scope: memory.frontmatter.scope,
+                scope: memory.scope,
                 kind: memory.frontmatter.kind,
                 status: eff,
                 name: memory.frontmatter.name,
                 description: memory.frontmatter.description,
                 tags: memory.frontmatter.tags,
                 updated_at: memory.frontmatter.updated_at,
-                expires: memory.frontmatter.expires,
+                expires_at: memory.frontmatter.expires_at,
             })
         })
         .collect();
@@ -183,15 +183,17 @@ pub(super) fn handle_write(
         slug: Some(slug),
         name,
         description,
-        kind: args.kind.unwrap_or(MemoryKind::Semantic),
+        kind: args.kind.unwrap_or(MemoryKind::Project),
         scope,
         body: args.body.unwrap_or_default(),
         ttl: args.ttl,
         tags: args.tags.unwrap_or_default(),
-        sources: args.sources.unwrap_or_default(),
-        verify_paths: args.verify_paths.unwrap_or_default(),
-        verify_symbols: args.verify_symbols.unwrap_or_default(),
-        verified_commit: args.verified_commit,
+        verify: VerifySpec {
+            paths: args.verify_paths.unwrap_or_default(),
+            symbols: args.verify_symbols.unwrap_or_default(),
+            commit: args.verified_commit,
+            verified_at: None,
+        },
     };
 
     Ok(wrap_runtime(write_create(&paths, input)))
@@ -216,7 +218,6 @@ fn write_update(
         body: args.body,
         ttl,
         tags: args.tags,
-        sources: args.sources,
         verify_paths: args.verify_paths,
         verify_symbols: args.verify_symbols,
         verified_commit: args.verified_commit.map(Some),
@@ -232,7 +233,7 @@ fn write_create(paths: &StorePaths, input: NewMemory) -> Result<ToolResult> {
     let store = Store::open(paths.clone())?;
     let memory = store.create(input)?;
     sync_search_index(paths)?;
-    let scope = memory.frontmatter.scope;
+    let scope = memory.scope;
     let slug = &memory.slug;
     ToolResult::json(&memory, format!("wrote {scope}/{slug}"))
 }
@@ -249,15 +250,17 @@ pub(super) fn handle_supersede(
         slug: args.slug,
         name: args.name,
         description: args.description,
-        kind: args.kind.unwrap_or(MemoryKind::Semantic),
+        kind: args.kind.unwrap_or(MemoryKind::Project),
         scope,
         body: args.body.unwrap_or_default(),
         ttl: args.ttl,
         tags: args.tags,
-        sources: args.sources,
-        verify_paths: args.verify_paths,
-        verify_symbols: args.verify_symbols,
-        verified_commit: args.verified_commit,
+        verify: VerifySpec {
+            paths: args.verify_paths,
+            symbols: args.verify_symbols,
+            commit: args.verified_commit,
+            verified_at: None,
+        },
     };
 
     let (superseded, replacement) = store.supersede(scope, &args.old_slug, replacement)?;

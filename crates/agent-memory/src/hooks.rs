@@ -275,7 +275,7 @@ mod tests {
     use jiff::SignedDuration;
 
     use super::*;
-    use crate::model::{MemoryKind, MemoryScope, NewMemory};
+    use crate::model::{MemoryKind, MemoryScope, NewMemory, VerifySpec};
     use crate::test_support::test_store;
 
     #[test]
@@ -356,15 +356,12 @@ mod tests {
                 slug: Some("stale-note".to_owned()),
                 name: "Stale Note".to_owned(),
                 description: "Marked stale".to_owned(),
-                kind: MemoryKind::Semantic,
+                kind: MemoryKind::Project,
                 scope: MemoryScope::Project,
                 body: "Body.\n".to_owned(),
                 ttl: None,
                 tags: Vec::new(),
-                sources: Vec::new(),
-                verify_paths: Vec::new(),
-                verify_symbols: Vec::new(),
-                verified_commit: None,
+                verify: VerifySpec::default(),
             })
             .unwrap();
         store
@@ -376,15 +373,12 @@ mod tests {
                 slug: Some("short-note".to_owned()),
                 name: "Short Note".to_owned(),
                 description: "Expires soon".to_owned(),
-                kind: MemoryKind::Episodic,
+                kind: MemoryKind::Project,
                 scope: MemoryScope::Project,
                 body: "Body.\n".to_owned(),
                 ttl: Some("1h".to_owned()),
                 tags: Vec::new(),
-                sources: Vec::new(),
-                verify_paths: Vec::new(),
-                verify_symbols: Vec::new(),
-                verified_commit: None,
+                verify: VerifySpec::default(),
             })
             .unwrap();
 

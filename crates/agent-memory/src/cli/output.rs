@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use indoc::{formatdoc, writedoc};
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -32,12 +33,12 @@ fn format_resolve(paths: &StorePaths) -> String {
     let project_dir = paths.project_dir.display();
     let global_dir = paths.global_dir.display();
     let cache_db = paths.cache_db.display();
-    let mut out = String::new();
-    _ = writeln!(out, "project_key: {raw} ({source})");
-    _ = writeln!(out, "project_dir: {project_dir}");
-    _ = writeln!(out, "global_dir:  {global_dir}");
-    _ = writeln!(out, "cache_db:    {cache_db}");
-    out
+    formatdoc! {"
+        project_key: {raw} ({source})
+        project_dir: {project_dir}
+        global_dir:  {global_dir}
+        cache_db:    {cache_db}
+    "}
 }
 
 pub(crate) fn print_list(memories: &[Memory], now: Timestamp, json: bool) -> Result<()> {
@@ -53,7 +54,7 @@ pub(crate) fn print_list(memories: &[Memory], now: Timestamp, json: bool) -> Res
     for memory in memories {
         let fm = &memory.frontmatter;
         let slug = &memory.slug;
-        let scope = fm.scope;
+        let scope = memory.scope;
         let kind = fm.kind;
         let eff = memory.effective_status(now);
         let name = &fm.name;
@@ -76,28 +77,27 @@ pub(crate) fn print_read(memory: &Memory, now: Timestamp, json: bool) -> Result<
 fn format_read(memory: &Memory, now: Timestamp) -> String {
     let fm = &memory.frontmatter;
     let slug = &memory.slug;
-    let id = &fm.id;
     let name = &fm.name;
     let description = &fm.description;
-    let scope = fm.scope;
+    let scope = memory.scope;
     let kind = fm.kind;
     let eff = memory.effective_status(now);
     let updated_at = fm.updated_at;
-    let mut out = String::new();
-    _ = writeln!(out, "slug:        {slug}");
-    _ = writeln!(out, "id:          {id}");
-    _ = writeln!(out, "name:        {name}");
-    _ = writeln!(out, "description: {description}");
-    _ = writeln!(out, "scope:       {scope}");
-    _ = writeln!(out, "kind:        {kind}");
-    _ = writeln!(out, "status:      {eff}");
-    _ = writeln!(out, "updated_at:  {updated_at}");
+    let mut out = formatdoc! {"
+        slug:        {slug}
+        name:        {name}
+        description: {description}
+        scope:       {scope}
+        kind:        {kind}
+        status:      {eff}
+        updated_at:  {updated_at}
+    "};
     if !fm.tags.is_empty() {
         let tags = fm.tags.join(", ");
         _ = writeln!(out, "tags:        {tags}");
     }
-    if let Some(expires) = fm.expires {
-        _ = writeln!(out, "expires:     {expires}");
+    if let Some(expires_at) = fm.expires_at {
+        _ = writeln!(out, "expires_at:  {expires_at}");
     }
     if !memory.body.is_empty() {
         out.push('\n');
@@ -115,9 +115,8 @@ pub(crate) fn print_write(memory: &Memory, json: bool) -> Result<()> {
     }
 
     let slug = &memory.slug;
-    let scope = memory.frontmatter.scope;
-    let id = &memory.frontmatter.id;
-    println!("wrote {slug} ({scope}, {id})");
+    let scope = memory.scope;
+    println!("wrote {slug} ({scope})");
     Ok(())
 }
 
@@ -128,7 +127,7 @@ pub(crate) fn print_supersede(out: &SupersedeOutput, json: bool) -> Result<()> {
 
     let old_slug = &out.superseded.slug;
     let new_slug = &out.replacement.slug;
-    let scope = out.replacement.frontmatter.scope;
+    let scope = out.replacement.scope;
     println!("superseded {old_slug} -> {new_slug} ({scope})");
     Ok(())
 }
@@ -328,14 +327,13 @@ fn format_status(status: &StatusOutput) -> String {
     _ = writeln!(out, "project_key: {project_key}");
     write_scope_status(&mut out, "project", &status.project);
     write_scope_status(&mut out, "user", &status.user);
-    _ = writeln!(
+    _ = writedoc! {
         out,
-        "cache_db:    {cache_path} (exists={cache_exists}, size={cache_size}B)"
-    );
-    _ = writeln!(
-        out,
-        "dream_state: sessions_since_last={sessions_since_last} consolidated_count={consolidated_count} last_consolidated_at={last}"
-    );
+        "
+        cache_db:    {cache_path} (exists={cache_exists}, size={cache_size}B)
+        dream_state: sessions_since_last={sessions_since_last} consolidated_count={consolidated_count} last_consolidated_at={last}
+        "
+    };
     out
 }
 
@@ -346,27 +344,36 @@ fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
     let superseded = scope.by_status.superseded;
     let expired = scope.by_status.expired;
     let unmarked_expired = scope.expired_unmarked;
-    _ = writeln!(
-        out,
-        "{label}: total={total} (active={active} stale={stale} superseded={superseded} expired={expired} unmarked_expired={unmarked_expired})"
-    );
-    let semantic = scope.by_kind.semantic;
-    let episodic = scope.by_kind.episodic;
+    let user = scope.by_kind.user;
     let feedback = scope.by_kind.feedback;
+    let project = scope.by_kind.project;
     let reference = scope.by_kind.reference;
-    _ = writeln!(
-        out,
-        "  kinds: semantic={semantic} episodic={episodic} feedback={feedback} reference={reference}"
-    );
     let exists = scope.memory_md.exists;
     let lines = scope.memory_md.lines;
     let max_lines = scope.memory_md.max_lines;
     let bytes = scope.memory_md.bytes;
     let max_bytes = scope.memory_md.max_bytes;
-    _ = writeln!(
+    _ = writedoc! {
         out,
-        "  MEMORY.md: exists={exists} lines={lines}/{max_lines} bytes={bytes}/{max_bytes}"
-    );
+        "
+        {label}: total={total} (active={active} stale={stale} superseded={superseded} expired={expired} unmarked_expired={unmarked_expired})
+          kinds: user={user} feedback={feedback} project={project} reference={reference}
+          MEMORY.md: exists={exists} lines={lines}/{max_lines} bytes={bytes}/{max_bytes}
+        "
+    };
+    if !scope.oversized.is_empty() {
+        let items: Vec<String> = scope
+            .oversized
+            .iter()
+            .map(|entry| {
+                let slug = &entry.slug;
+                let entry_bytes = entry.bytes;
+                format!("{slug} ({entry_bytes}B)")
+            })
+            .collect();
+        let joined = items.join(", ");
+        _ = writeln!(out, "  oversized (>8KiB): {joined}");
+    }
 }
 
 fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
@@ -383,7 +390,7 @@ mod tests {
 
     use super::*;
     use crate::cli::commands::{CacheDbStatus, KindCounts, MemoryMdStatus, StatusCounts};
-    use crate::model::{Frontmatter, MemoryKind, MemoryScope, MemoryStatus};
+    use crate::model::{Frontmatter, MemoryKind, MemoryScope, MemoryStatus, VerifySpec};
     use crate::paths::{ProjectKey, ProjectKeySource};
 
     fn sample_paths(source: ProjectKeySource) -> StorePaths {
@@ -408,10 +415,11 @@ mod tests {
                 path: PathBuf::from("/tmp/MEMORY.md"),
                 exists: false,
                 lines: 0,
-                max_lines: 200,
+                max_lines: 150,
                 bytes: 0,
-                max_bytes: 25_600,
+                max_bytes: 8_192,
             },
+            oversized: Vec::new(),
         }
     }
 
@@ -435,28 +443,17 @@ mod tests {
             .unwrap();
         let memory = Memory {
             slug: "short-note".to_owned(),
+            scope: MemoryScope::Project,
             frontmatter: Frontmatter {
-                id: "mem_0123456789ab".to_owned(),
                 name: "Short Note".to_owned(),
                 description: "Expires after one hour".to_owned(),
-                kind: MemoryKind::Episodic,
-                scope: MemoryScope::Project,
+                kind: MemoryKind::Project,
                 status: MemoryStatus::Active,
-                created_at: created,
-                updated_at: created,
-                ttl: Some("1h".to_owned()),
-                expires: Some(expires),
-                invalidated_at: None,
-                supersedes: None,
-                superseded_by: None,
                 tags: Vec::new(),
-                sources: Vec::new(),
-                verify_paths: Vec::new(),
-                verify_symbols: Vec::new(),
-                verified_commit: None,
-                last_verified: None,
-                promotion: None,
-                proposal: None,
+                updated_at: created,
+                expires_at: Some(expires),
+                superseded_by: None,
+                verify: VerifySpec::default(),
             },
             body: "Temporary note.\n".to_owned(),
         };
@@ -464,7 +461,18 @@ mod tests {
         let before = format_read(&memory, created);
         let after = format_read(&memory, after_expiry);
 
-        assert!(before.contains("status:      active\n"));
+        insta::assert_snapshot!(before, @"
+        slug:        short-note
+        name:        Short Note
+        description: Expires after one hour
+        scope:       project
+        kind:        project
+        status:      active
+        updated_at:  2026-03-01T00:00:00Z
+        expires_at:  2026-03-01T01:00:00Z
+
+        Temporary note.
+        ");
         assert!(after.contains("status:      expired\n"));
     }
 
@@ -482,9 +490,15 @@ mod tests {
             dream_state: DreamState::default(),
         };
         let ts: Timestamp = "2026-03-10T12:00:00Z".parse().unwrap();
+        let mut project = empty_scope_status();
+        project.oversized.push(crate::dream::OversizedMemory {
+            slug: "large-note".to_owned(),
+            scope: MemoryScope::Project,
+            bytes: 9_000,
+        });
         let ran_status = StatusOutput {
             paths: sample_paths(ProjectKeySource::Directory),
-            project: empty_scope_status(),
+            project,
             user: empty_scope_status(),
             cache_db: CacheDbStatus {
                 path: PathBuf::from("/tmp/index.sqlite"),
@@ -505,8 +519,17 @@ mod tests {
         assert!(never_rendered.contains(
             "dream_state: sessions_since_last=0 consolidated_count=0 last_consolidated_at=never"
         ));
-        assert!(ran_rendered.contains(
-            "dream_state: sessions_since_last=0 consolidated_count=2 last_consolidated_at=2026-03-10T12:00:00Z"
-        ));
+        insta::assert_snapshot!(ran_rendered, @"
+        project_key: app-0123456789ab
+        project: total=0 (active=0 stale=0 superseded=0 expired=0 unmarked_expired=0)
+          kinds: user=0 feedback=0 project=0 reference=0
+          MEMORY.md: exists=false lines=0/150 bytes=0/8192
+          oversized (>8KiB): large-note (9000B)
+        user: total=0 (active=0 stale=0 superseded=0 expired=0 unmarked_expired=0)
+          kinds: user=0 feedback=0 project=0 reference=0
+          MEMORY.md: exists=false lines=0/150 bytes=0/8192
+        cache_db:    /tmp/index.sqlite (exists=false, size=0B)
+        dream_state: sessions_since_last=0 consolidated_count=2 last_consolidated_at=2026-03-10T12:00:00Z
+        ");
     }
 }

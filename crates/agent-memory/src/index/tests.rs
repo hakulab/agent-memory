@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 use super::schema::SCHEMA_VERSION;
 use super::{MemoryIndex, SearchQuery};
-use crate::model::{MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory};
+use crate::model::{MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, VerifySpec};
 use crate::store::Store;
 use crate::test_support::test_store;
 
@@ -24,15 +24,12 @@ fn seed_memory(
             slug: Some(slug.to_owned()),
             name: name.to_owned(),
             description: description.to_owned(),
-            kind: MemoryKind::Semantic,
+            kind: MemoryKind::Project,
             scope: MemoryScope::Project,
             body: body.to_owned(),
             ttl: ttl.map(str::to_owned),
             tags: vec!["rust".to_owned()],
-            sources: Vec::new(),
-            verify_paths: Vec::new(),
-            verify_symbols: Vec::new(),
-            verified_commit: None,
+            verify: VerifySpec::default(),
         })
         .unwrap();
 }
@@ -404,7 +401,7 @@ fn search_short_token_fallback_ranks_and_filters_short_and_mixed_queries() {
         (
             "ox-name",
             MemoryScope::Project,
-            MemoryKind::Semantic,
+            MemoryKind::Project,
             "ox memory plugin",
             "支持各 harness 的记忆迁移方式。\n",
             vec!["plugin", "ox"],
@@ -420,7 +417,7 @@ fn search_short_token_fallback_ranks_and_filters_short_and_mixed_queries() {
         (
             "ox-stale",
             MemoryScope::Project,
-            MemoryKind::Semantic,
+            MemoryKind::Project,
             "ox legacy",
             "Old ox memory details.\n",
             vec!["plugin"],
@@ -436,10 +433,7 @@ fn search_short_token_fallback_ranks_and_filters_short_and_mixed_queries() {
                 body: body.to_owned(),
                 ttl: None,
                 tags: tags.into_iter().map(str::to_owned).collect(),
-                sources: Vec::new(),
-                verify_paths: Vec::new(),
-                verify_symbols: Vec::new(),
-                verified_commit: None,
+                verify: VerifySpec::default(),
             })
             .unwrap();
     }
@@ -579,10 +573,7 @@ fn search_filters_by_scope_kind_tags_and_limit() {
                 body: "Body.\n".to_owned(),
                 ttl: None,
                 tags: tags.into_iter().map(str::to_owned).collect(),
-                sources: Vec::new(),
-                verify_paths: Vec::new(),
-                verify_symbols: Vec::new(),
-                verified_commit: None,
+                verify: VerifySpec::default(),
             })
             .unwrap();
     }
@@ -680,8 +671,8 @@ fn search_applies_read_time_expiration_and_opt_in_status_filters() {
     assert_eq!(expired_hit.status, MemoryStatus::Expired);
 
     let short_lived = store.get(MemoryScope::Project, "short-lived").unwrap();
-    let expires = short_lived.frontmatter.expires.unwrap();
-    let sub_ms_before = expires
+    let expires_at = short_lived.frontmatter.expires_at.unwrap();
+    let sub_ms_before = expires_at
         .checked_sub(jiff::SignedDuration::from_nanos(500))
         .unwrap();
 
@@ -698,7 +689,7 @@ fn search_applies_read_time_expiration_and_opt_in_status_filters() {
     let at_expiry = index
         .search(&SearchQuery {
             text: "Cache".to_owned(),
-            now: Some(expires),
+            now: Some(expires_at),
             ..SearchQuery::default()
         })
         .unwrap();
@@ -729,12 +720,12 @@ fn search_limit_does_not_under_return_when_same_ms_expired_row_ranks_first() {
     index.sync(store.paths()).unwrap();
 
     let expiring = store.get(MemoryScope::Project, "a-expiring").unwrap();
-    let expires = expiring.frontmatter.expires.unwrap();
+    let expires_at = expiring.frontmatter.expires_at.unwrap();
 
     let hits = index
         .search(&SearchQuery {
             limit: Some(1),
-            now: Some(expires),
+            now: Some(expires_at),
             ..SearchQuery::default()
         })
         .unwrap();
@@ -785,15 +776,12 @@ fn search_keeps_stale_and_superseded_with_past_expiry_when_expired_excluded() {
                 slug: Some("replacement-token".to_owned()),
                 name: "Replacement Token".to_owned(),
                 description: "Durable replacement".to_owned(),
-                kind: MemoryKind::Semantic,
+                kind: MemoryKind::Project,
                 scope: MemoryScope::Project,
                 body: "Shared token keyword.\n".to_owned(),
                 ttl: None,
                 tags: vec!["rust".to_owned()],
-                sources: Vec::new(),
-                verify_paths: Vec::new(),
-                verify_symbols: Vec::new(),
-                verified_commit: None,
+                verify: VerifySpec::default(),
             },
         )
         .unwrap();

@@ -163,16 +163,18 @@ fn write_read_list_supersede_and_delete_lifecycle() {
         "7d",
     ]));
     assert_eq!(updated["frontmatter"]["description"], "Updated rule");
-    assert_eq!(updated["frontmatter"]["ttl"], "7d");
+    assert!(updated["frontmatter"]["expires_at"].is_string());
 
     let cleared =
         parse_json(&env.cmd(&["--json", "write", "--slug", "build-rules", "--clear-ttl"]));
-    assert!(cleared["frontmatter"]["ttl"].is_null());
+    assert!(cleared["frontmatter"].get("expires_at").is_none());
 
     let raw_out = env.cmd(&["read", "build-rules", "--raw"]);
     assert!(raw_out.status.success());
     let raw_text = String::from_utf8(raw_out.stdout).unwrap();
     assert!(raw_text.starts_with("---\n"));
+    assert!(!raw_text.contains("\nid:"));
+    assert!(!raw_text.contains("\nscope:"));
     assert!(raw_text.contains("Always run hooks before pushing."));
 
     let conflict = env.cmd(&["--json", "read", "build-rules", "--raw"]);
@@ -647,4 +649,52 @@ fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
     assert!(start.status.success());
     let plain = String::from_utf8_lossy(&start.stdout);
     assert!(plain.contains("agent-memory dream --preflight"));
+}
+
+#[test]
+fn oversized_topic_file_writes_cleanly_and_surfaces_advisories() {
+    let env = TestEnv::new();
+    let large_body = "x".repeat(9_000);
+
+    let created = parse_json(&env.cmd_with_stdin(
+        &[
+            "--json",
+            "write",
+            "--name",
+            "Large Topic",
+            "--description",
+            "Exceeds 8 KiB soft limit",
+            "--body-file",
+            "-",
+        ],
+        Some(&large_body),
+    ));
+    assert_eq!(created["slug"], "large-topic");
+
+    let status_json = parse_json(&env.cmd(&["--json", "status"]));
+    assert_eq!(
+        status_json["project"]["oversized"][0]["slug"],
+        "large-topic"
+    );
+    assert!(
+        status_json["project"]["oversized"][0]["bytes"]
+            .as_u64()
+            .unwrap()
+            > 8_192
+    );
+
+    let status_human = env.cmd(&["status"]);
+    assert!(status_human.status.success());
+    let status_text = String::from_utf8_lossy(&status_human.stdout);
+    assert!(status_text.contains("oversized (>8KiB): large-topic ("));
+
+    let preflight = parse_json(&env.cmd(&["--json", "dream", "--preflight", "--dry-run"]));
+    assert_eq!(
+        preflight["health"]["oversized_memories"][0]["slug"],
+        "large-topic"
+    );
+    let prompt = preflight["prompt"].as_str().unwrap();
+    assert!(prompt.contains("- Oversized topic files (> 8 KiB): 1"));
+    assert!(prompt.contains("## Oversized Memories"));
+    assert!(prompt.contains("`large-topic` (project,"));
 }

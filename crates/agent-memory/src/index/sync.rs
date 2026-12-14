@@ -111,7 +111,7 @@ fn sync_file_entry(
         }
     };
 
-    let memory = match parse_memory(&entry.slug, &raw) {
+    let memory = match parse_memory(scope, &entry.slug, &raw) {
         Ok(parsed) => parsed,
         Err(err) => {
             let path_display = entry.path.display();
@@ -142,17 +142,15 @@ fn upsert_row(
     let fm = &memory.frontmatter;
     let tags_text = fm.tags.join(" ");
     let tags_json = serde_json::to_string(&fm.tags)?;
-    let verify_symbols = fm.verify_symbols.join(" ");
-    let created_at = fm.created_at.to_string();
+    let verify_symbols = fm.verify.symbols.join(" ");
     let updated_at = fm.updated_at.to_string();
     let updated_at_ms = fm.updated_at.as_millisecond();
-    let expires = fm.expires.map(|ts| ts.to_string());
-    let expires_ms = fm.expires.map(Timestamp::as_millisecond);
+    let expires_at = fm.expires_at.map(|ts| ts.to_string());
+    let expires_at_ms = fm.expires_at.map(Timestamp::as_millisecond);
 
     conn.execute(
         UPSERT_ROW_SQL,
         params![
-            fm.id,
             scope.as_str(),
             memory.slug,
             fm.name,
@@ -163,11 +161,10 @@ fn upsert_row(
             tags_json,
             verify_symbols,
             memory.body,
-            created_at,
             updated_at,
             updated_at_ms,
-            expires,
-            expires_ms,
+            expires_at,
+            expires_at_ms,
             file_mtime_ns,
             file_size,
             content_sha256,
