@@ -49,10 +49,10 @@ agent-memory list --scope project --tag ci
 
 Read a single memory by slug.
 
-| Flag              | Description                                                         |
-| ----------------- | ------------------------------------------------------------------- |
-| `--scope <SCOPE>` | Scope to read from (`project` or `user`, auto-detected if unique)   |
-| `--raw`           | Raw Markdown output with YAML frontmatter (conflicts with `--json`) |
+| Flag              | Description                                                        |
+| ----------------- | ------------------------------------------------------------------ |
+| `--scope <SCOPE>` | Read from `project` or `user` (auto-detected if unique).           |
+| `--raw`           | Emit raw Markdown with YAML frontmatter (conflicts with `--json`). |
 
 ```bash
 agent-memory read build-hooks --raw
@@ -62,21 +62,21 @@ agent-memory read build-hooks --raw
 
 Create a new memory or update an existing one. `--name` and `--description` are required when creating a new memory, while `--kind` defaults to `project` and `--scope` defaults to `project`. Updating an existing memory preserves its `stale` status, so use `supersede` when replacing a drifted entry with a fresh `active` memory.
 
-| Flag                       | Description                                                                                                                  |
-| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `--slug <SLUG>`            | Explicit slug (derived from `--name` when omitted)                                                                           |
-| `--name <NAME>`            | Human-readable title                                                                                                         |
-| `--description <TEXT>`     | Short one-line summary for index and search listings                                                                         |
-| `--kind <KIND>`            | Memory kind, defaulting to `project` (see [Storage])                                                                         |
-| `--scope <SCOPE>`          | `project` (default) or `user`                                                                                                |
-| `--ttl <TTL>`              | Relative expiration duration (`24h`, `7d`, `2w`) computing `expires_at` (conflicts with `--clear-ttl`)                       |
-| `--clear-ttl`              | Removal of any existing `expires_at` when updating a memory                                                                  |
-| `--tag <TAG>`              | Memory tag (repeatable, replacing existing tags on update)                                                                   |
-| `--verify-path <PATH>`     | Repository-relative file path to record in `verify.paths` for drift checks (repeatable, replacing existing paths on update)  |
-| `--verify-symbol <SYMBOL>` | Symbol name to record in `verify.symbols` and check inside verified paths (repeatable, replacing existing symbols on update) |
-| `--verified-commit <SHA>`  | Git commit hash to record in `verify.commit` for commit-drift checks                                                         |
-| `--body <TEXT>`            | Inline Markdown body (conflicts with `--body-file`)                                                                          |
-| `--body-file <PATH>`       | File path for the Markdown body, or `-` for stdin                                                                            |
+| Flag                       | Description                                                                                                                 |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `--slug <SLUG>`            | Set an explicit slug (derived from `--name` when omitted).                                                                  |
+| `--name <NAME>`            | Set the human-readable title.                                                                                               |
+| `--description <TEXT>`     | Set a short one-line summary for index and search listings.                                                                 |
+| `--kind <KIND>`            | Set the memory kind, defaulting to `project` (see [Storage]).                                                               |
+| `--scope <SCOPE>`          | Write to `project` (default) or `user`.                                                                                     |
+| `--ttl <TTL>`              | Set a relative expiration duration (`24h`, `7d`, `2w`) to compute `expires_at` (conflicts with `--clear-ttl`).              |
+| `--clear-ttl`              | Remove any existing `expires_at` when updating a memory.                                                                    |
+| `--tag <TAG>`              | Attach a memory tag (repeatable, replacing existing tags on update).                                                        |
+| `--verify-path <PATH>`     | Record a repository-relative file path in `verify.paths` for drift checks (repeatable, replacing existing paths on update). |
+| `--verify-symbol <SYMBOL>` | Record a symbol name in `verify.symbols` to check inside verified paths (repeatable, replacing existing symbols on update). |
+| `--verified-commit <SHA>`  | Record a Git commit hash in `verify.commit` for commit-drift checks.                                                        |
+| `--body <TEXT>`            | Provide an inline Markdown body (conflicts with `--body-file`).                                                             |
+| `--body-file <PATH>`       | Read the Markdown body from a file path, or `-` for stdin.                                                                  |
 
 ```bash
 agent-memory write \
@@ -92,20 +92,20 @@ agent-memory write \
 
 Mark an existing memory `superseded` and create its linked replacement in the same scope.
 
-| Flag                       | Description                                                  |
-| -------------------------- | ------------------------------------------------------------ |
-| `--scope <SCOPE>`          | `project` (default) or `user`                                |
-| `--slug <SLUG>`            | Explicit replacement slug (derived from `--name` if omitted) |
-| `--name <NAME>`            | Title for the replacement memory (required)                  |
-| `--description <TEXT>`     | One-line summary for the replacement memory (required)       |
-| `--kind <KIND>`            | Memory kind, defaulting to `project` (see [Storage])         |
-| `--ttl <TTL>`              | Relative expiration duration computing `expires_at`          |
-| `--tag <TAG>`              | Repeatable tag                                               |
-| `--verify-path <PATH>`     | Repeatable repository-relative path for `verify.paths`       |
-| `--verify-symbol <SYMBOL>` | Repeatable symbol for `verify.symbols`                       |
-| `--verified-commit <SHA>`  | Git commit hash for `verify.commit`                          |
-| `--body <TEXT>`            | Inline Markdown body (conflicts with `--body-file`)          |
-| `--body-file <PATH>`       | File path for the Markdown body, or `-` for stdin            |
+| Flag                       | Description                                                          |
+| -------------------------- | -------------------------------------------------------------------- |
+| `--scope <SCOPE>`          | Supersede in `project` (default) or `user`.                          |
+| `--slug <SLUG>`            | Set an explicit replacement slug (derived from `--name` if omitted). |
+| `--name <NAME>`            | Set the title for the replacement memory (required).                 |
+| `--description <TEXT>`     | Set the one-line summary for the replacement memory (required).      |
+| `--kind <KIND>`            | Set the memory kind, defaulting to `project` (see [Storage]).        |
+| `--ttl <TTL>`              | Set a relative expiration duration to compute `expires_at`.          |
+| `--tag <TAG>`              | Attach a memory tag (repeatable).                                    |
+| `--verify-path <PATH>`     | Record a repository-relative path in `verify.paths` (repeatable).    |
+| `--verify-symbol <SYMBOL>` | Record a symbol in `verify.symbols` (repeatable).                    |
+| `--verified-commit <SHA>`  | Record a Git commit hash in `verify.commit`.                         |
+| `--body <TEXT>`            | Provide an inline Markdown body (conflicts with `--body-file`).      |
+| `--body-file <PATH>`       | Read the Markdown body from a file path, or `-` for stdin.           |
 
 ```bash
 agent-memory supersede build-hooks \
@@ -118,9 +118,9 @@ agent-memory supersede build-hooks \
 
 Delete a memory entry by slug.
 
-| Flag              | Description                   |
-| ----------------- | ----------------------------- |
-| `--scope <SCOPE>` | `project` (default) or `user` |
+| Flag              | Description                                |
+| ----------------- | ------------------------------------------ |
+| `--scope <SCOPE>` | Delete from `project` (default) or `user`. |
 
 ```bash
 agent-memory delete build-hooks-v2
@@ -180,7 +180,7 @@ Mark expired memories and optionally prune inactive entries.
 | -------------------- | --------------------------------------------------------------------------------- |
 | `--scope <SCOPE>`    | Limit garbage collection to `project` or `user`.                                  |
 | `--prune`            | Delete `expired` and `superseded` memories.                                       |
-| `--older-than <TTL>` | Prune inactive memories older than `<TTL>` (such as `30d`).                       |
+| `--older-than <TTL>` | Prune inactive memories older than `<TTL>`.                                       |
 | `--include-stale`    | Also delete `stale` memories when pruning (requires `--prune` or `--older-than`). |
 | `--dry-run`          | Report planned actions without mutating disk.                                     |
 
@@ -208,9 +208,9 @@ agent-memory dream --complete
 
 Handle a coding-agent lifecycle hook and evaluate auto-dream gates. `<HARNESS>` is one of `ox`, `claude`, `codex`, `omp`, or `generic`.
 
-| Flag              | Description                                                                 |
-| ----------------- | --------------------------------------------------------------------------- |
-| `--event <EVENT>` | `session-start`, `session-end`, or `stop` (read from stdin JSON if omitted) |
+| Flag              | Description                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------- |
+| `--event <EVENT>` | Set the lifecycle event to `session-start`, `session-end`, or `stop` (read from stdin JSON if omitted). |
 
 ```bash
 agent-memory hook claude --event session-end

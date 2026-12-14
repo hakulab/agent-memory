@@ -28,10 +28,20 @@ Read the matching reference before scanning or translating any source store:
 Map each durable memory to the `agent-memory` schema:
 
 - **Scopes**: use `project` (stored under `<project-store>/memories/`) for repository-specific facts, decisions, and feedback, or `user` (stored under `$XDG_DATA_HOME/agent-memory/global/memories/`) for cross-project preferences and habits. Scope is encoded by directory location and omitted from frontmatter.
-- **Kinds**: choose from `user` (cross-project user profile, role, preferences, and habits), `feedback` (behavioral corrections and working preferences), `project` (default, for repository facts, architecture, decisions, and ongoing context), and `reference` (pointers to external docs, dashboards, tickets, or tools).
-- **Slugs**: use lowercase ASCII `[a-z0-9-]` with no leading or trailing hyphen (for example `build-hooks`). Leave `--slug` omitted to derive it from `--name`, or pass an explicit slug when updating an existing entry.
+
+- **Kinds**: choose one of four kinds:
+
+  - `user`: cross-project user profile, role, preferences, and habits
+  - `feedback`: behavioral corrections and working preferences
+  - `project` (default): repository facts, architecture, decisions, and ongoing context
+  - `reference`: pointers to external docs, dashboards, tickets, or tools
+
+- **Slugs**: use lowercase ASCII `[a-z0-9-]` with no leading or trailing hyphen. Leave `--slug` omitted to derive it from `--name`, or pass an explicit slug when updating an existing entry.
+
 - **Expiration**: attach `--ttl` (`<n>h`, `<n>d`, or `<n>w`) for time-bounded or temporary notes (stored as `expires_at` in frontmatter). Omit `--ttl` for durable memories.
+
 - **Provenance**: attach `--tag migrated-from-<harness>` on every migrated entry, preserving any useful topic or metadata tags (such as `role:*` or `host:*`).
+
 - **Verification**: when an entry references specific repository files or symbols, attach `--verify-path <repo-relative-path>` and `--verify-symbol <symbol>`, plus `--verified-commit <sha>` when the entry is verified against the current working tree.
 
 ## Safety and Re-Run Contract
