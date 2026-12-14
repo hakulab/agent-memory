@@ -105,7 +105,7 @@ The skill scans existing harness stores read-only, separates durable memories fr
 ## Integrations
 
 - **`oxide-code` (`ox-protocol` v1)**: Auto-enabled under `name = "memory"` when `ox-plugin-memory` is on `PATH`, or configured explicitly with `command = ["ox-plugin-memory"]` (or `command = ["agent-memory", "serve", "--ox-plugin"]`) under `[[plugins]]` for `prompt/sections`, `SessionStart` / `SessionEnd` hooks, `/memory`, and `/dream`.
-- **MCP clients**: Configure `agent-memory serve --mcp` over stdio (protocol versions `2025-03-26` and `2024-11-05`) to expose `memory_list`, `memory_read`, `memory_write`, `memory_supersede`, `memory_search`, `memory_verify`, and `memory_index`.
+- **MCP clients**: Configure `agent-memory serve --mcp` over stdio to expose `memory_list`, `memory_read`, `memory_write`, `memory_supersede`, `memory_search`, `memory_verify`, and `memory_index`.
 - **Lifecycle hooks**: Wire `agent-memory hook <claude|codex|omp|ox|generic> --event <session-start|session-end|stop>` into any harness hook runner for three-gate auto-dream nudges.
 
 See [Integrations] for full plugin configuration keys and client snippets.
