@@ -4,7 +4,7 @@
 
 ## Memory Tools
 
-Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same seven tools over newline-delimited JSON-RPC on stdio, implemented in [`tools.rs`][tools-rs]:
+Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same seven tools over newline-delimited JSON-RPC on stdio (implemented in [`tools.rs`][tools-rs]):
 
 | Tool               | Purpose                                                                       |
 | ------------------ | ----------------------------------------------------------------------------- |
@@ -68,7 +68,7 @@ command = ["agent-memory", "serve", "--ox-plugin"]
 
 ### `[plugins.config]`
 
-Supported keys in `initialize` `params.config`, defined in [`ox_plugin/protocol.rs`][ox-plugin-protocol-rs]:
+Supported keys in `initialize` `params.config` (defined in [`ox_plugin/protocol.rs`][ox-plugin-protocol-rs]):
 
 | Key                   | Type      | Description                                                                     |
 | --------------------- | --------- | ------------------------------------------------------------------------------- |
@@ -85,7 +85,7 @@ agent-memory hook <harness> [--event <event>]
 
 Hook handling lives in [`hooks.rs`][hooks-rs], and [CLI] lists the supported harnesses and events.
 
-- **Stdin contract**: when `--event` is omitted, `hook` reads a JSON object from stdin containing a string `hook_event_name` or `event` field, normalized case-insensitively with `-` converted to `_` and accepting `SessionStart`, `SessionEnd`, or `Stop`. Passing `--event` skips reading stdin.
+- **Stdin contract**: when `--event` is omitted, `hook` reads a JSON object from stdin containing a string `hook_event_name` or `event` field (normalized case-insensitively with `-` converted to `_`, accepting `SessionStart`, `SessionEnd`, or `Stop`). Passing `--event` skips reading stdin.
 - **State and gates**: `session_end` increments `sessions_since_last` in `dream-state.json`, while `session_start` also counts current `stale` and `expired` memories to enrich the nudge. Every event evaluates the three auto-dream gates (`time_ready`, `sessions_ready`, and `lock_free`) against the configured `[dream]` thresholds in [Configuration].
 - **Stdout contract**: when any gate does not pass, stdout is empty unless global `--json` is passed, which always emits the structured `HookOutcome`. When all three gates pass, stdout depends on `<harness>`:
 

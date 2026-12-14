@@ -23,7 +23,7 @@ Check both user-global and project-local locations:
 | --------------------------------------------------- | --------------------- | --------------- | ---------------------------------------------- |
 | Personal rules in `~/.omp/agent/` or `~/.pi/agent/` | `feedback` or `user`  | `user`          | Use `feedback` for behavioral corrections.     |
 | Project notes in `.omp/`, `.pi/`, or `.agents/`     | `project`             | `project`       | Use `reference` for links to external systems. |
-| Time-bounded task or debugging notes                | `project`             | `project`       | Attach `--ttl`, such as `14d` or `30d`.        |
+| Time-bounded task or debugging notes                | `project`             | `project`       | Attach `--ttl` (such as `14d` or `30d`).       |
 
 ## What to Migrate and What to Leave in Place
 

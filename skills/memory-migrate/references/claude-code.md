@@ -38,7 +38,7 @@ Claude Code memory files under `memory/*.md` use optional YAML frontmatter with 
 
 - **Migrate**:
 
-  - Topic files in `~/.claude/projects/<encoded-cwd>/memory/*.md`, excluding `MEMORY.md`
+  - Topic files in `~/.claude/projects/<encoded-cwd>/memory/*.md` (excluding `MEMORY.md`)
   - Durable personal preferences or recurring workflow notes in `~/.claude/CLAUDE.md` (`user` scope) and `<repo>/CLAUDE.local.md` (`project` scope) when they represent learned memories
 
 - **Skip or leave in place**:

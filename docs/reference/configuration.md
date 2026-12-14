@@ -4,12 +4,12 @@
 
 ## Layer Precedence
 
-Configuration layers load in ascending precedence order, with later layers overriding earlier ones:
+Configuration layers load in ascending precedence order (later layers override earlier ones):
 
 1. Built-in defaults in [`config.rs`][config-rs]
-2. User global config at `$XDG_CONFIG_HOME/agent-memory/config.toml`, falling back to `$HOME/.config/agent-memory/config.toml`
-3. Project store config at `<project-store>/config.toml`
-4. Repository config at `<repo-root>/.agent-memory.toml`
+2. User global config: `$XDG_CONFIG_HOME/agent-memory/config.toml` (falling back to `$HOME/.config/agent-memory/config.toml`)
+3. Project store config: `<project-store>/config.toml`
+4. Repository config: `<repo-root>/.agent-memory.toml`
 
 Missing files are ignored. Partial overlays merge `[dream]` keys individually, while any layer that defines `[[graduation.targets]]` replaces the entire target list from lower layers.
 
@@ -64,13 +64,13 @@ auto_merge = true
 
 ## Environment Variables
 
-| Variable                 | Effect                                                                               |
-| ------------------------ | ------------------------------------------------------------------------------------ |
-| `XDG_DATA_HOME`          | Base data directory for memory stores, defaulting to `$HOME/.local/share`            |
-| `XDG_CACHE_HOME`         | Base cache directory for SQLite search indexes, defaulting to `$HOME/.cache`         |
-| `XDG_CONFIG_HOME`        | Base config directory for `agent-memory/config.toml`, defaulting to `$HOME/.config`  |
-| `HOME`                   | Fallback root for XDG data, cache, and config paths                                  |
-| `AGENT_MEMORY_DIR`       | Explicit project store directory override bypassing automatic project-key resolution |
-| `AGENT_MEMORY_CACHE_DIR` | Explicit cache root override for `<project-key>/index.sqlite`                        |
+| Variable                 | Effect                                                                                |
+| ------------------------ | ------------------------------------------------------------------------------------- |
+| `XDG_DATA_HOME`          | Base data directory for memory stores (defaults to `$HOME/.local/share`)              |
+| `XDG_CACHE_HOME`         | Base cache directory for SQLite search indexes (defaults to `$HOME/.cache`)           |
+| `XDG_CONFIG_HOME`        | Base config directory for `agent-memory/config.toml` (defaults to `$HOME/.config`)    |
+| `HOME`                   | Fallback root for XDG data, cache, and config paths                                   |
+| `AGENT_MEMORY_DIR`       | Explicit project store directory override (bypasses automatic project-key resolution) |
+| `AGENT_MEMORY_CACHE_DIR` | Explicit cache root override for `<project-key>/index.sqlite`                         |
 
 [config-rs]: ../../crates/agent-memory/src/config.rs
