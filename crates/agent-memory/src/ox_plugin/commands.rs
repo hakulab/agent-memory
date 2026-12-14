@@ -207,6 +207,49 @@ pub(super) fn handle_dream_command(
     }
 }
 
+fn build_dream_status(
+    store: &Store,
+    config: &DreamConfig,
+    now: Timestamp,
+) -> Result<PluginCommandOutput> {
+    let counts = count_all_memories(store, now)?;
+    let dream = store.load_dream_state()?;
+    let gates = evaluate_gates(store, &dream, config, now);
+    let lock_status = if gates.lock_free {
+        "unlocked"
+    } else {
+        "locked"
+    };
+    let due_reason = format_due_reason(&gates);
+    let readiness = due_reason.as_deref().unwrap_or("not due");
+    let active = counts.active;
+    let stale = counts.stale;
+    let expired = counts.expired;
+    let superseded = counts.superseded;
+    let sessions_since_last = dream.sessions_since_last;
+    let min_sessions = config.min_sessions;
+    let consolidated_count = dream.consolidated_count;
+    let last_consolidated = dream
+        .last_consolidated_at
+        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+
+    let content = formatdoc! {"
+        ## Dream Status
+
+        - **Readiness**: {readiness}
+        - **Lock**: {lock_status}
+        - **Memories**: {active} active, {stale} stale, {expired} expired, {superseded} superseded
+        - **Sessions since last**: {sessions_since_last} / {min_sessions}
+        - **Last consolidated**: {last_consolidated} (total runs: {consolidated_count})
+    "};
+
+    Ok(PluginCommandOutput {
+        content,
+        description: Some(format!("Dream status: {readiness}")),
+        mode: PluginCommandOutputMode::Markdown,
+    })
+}
+
 fn run_dream(
     cwd: &Path,
     env: &PathEnv,
@@ -255,6 +298,14 @@ fn split_first_word(input: &str) -> (&str, &str) {
 fn count_scope_memories(store: &Store, scope: MemoryScope, now: Timestamp) -> Result<MemoryCounts> {
     let mut counts = MemoryCounts::default();
     for memory in store.list(scope)? {
+        counts.record(memory.effective_status(now));
+    }
+    Ok(counts)
+}
+
+pub(super) fn count_all_memories(store: &Store, now: Timestamp) -> Result<MemoryCounts> {
+    let mut counts = MemoryCounts::default();
+    for memory in store.list_all()? {
         counts.record(memory.effective_status(now));
     }
     Ok(counts)
@@ -376,55 +427,4 @@ pub(super) fn render_verify_report(report: &VerifyReport) -> String {
     }
 
     out
-}
-
-fn build_dream_status(
-    store: &Store,
-    config: &DreamConfig,
-    now: Timestamp,
-) -> Result<PluginCommandOutput> {
-    let counts = count_all_memories(store, now)?;
-    let dream = store.load_dream_state()?;
-    let gates = evaluate_gates(store, &dream, config, now);
-    let lock_status = if gates.lock_free {
-        "unlocked"
-    } else {
-        "locked"
-    };
-    let due_reason = format_due_reason(&gates);
-    let readiness = due_reason.as_deref().unwrap_or("not due");
-    let active = counts.active;
-    let stale = counts.stale;
-    let expired = counts.expired;
-    let superseded = counts.superseded;
-    let sessions_since_last = dream.sessions_since_last;
-    let min_sessions = config.min_sessions;
-    let consolidated_count = dream.consolidated_count;
-    let last_consolidated = dream
-        .last_consolidated_at
-        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
-
-    let content = formatdoc! {"
-        ## Dream Status
-
-        - **Readiness**: {readiness}
-        - **Lock**: {lock_status}
-        - **Memories**: {active} active, {stale} stale, {expired} expired, {superseded} superseded
-        - **Sessions since last**: {sessions_since_last} / {min_sessions}
-        - **Last consolidated**: {last_consolidated} (total runs: {consolidated_count})
-    "};
-
-    Ok(PluginCommandOutput {
-        content,
-        description: Some(format!("Dream status: {readiness}")),
-        mode: PluginCommandOutputMode::Markdown,
-    })
-}
-
-pub(super) fn count_all_memories(store: &Store, now: Timestamp) -> Result<MemoryCounts> {
-    let mut counts = MemoryCounts::default();
-    for memory in store.list_all()? {
-        counts.record(memory.effective_status(now));
-    }
-    Ok(counts)
 }

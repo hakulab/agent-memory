@@ -205,18 +205,15 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         };
 
         let cwd_override = call.context.and_then(|ctx| ctx.cwd);
-        let cwd = cwd_override
-            .as_deref()
-            .unwrap_or(self.default_cwd)
-            .to_path_buf();
+        let cwd = cwd_override.as_deref().unwrap_or(self.default_cwd);
         let raw_args = call.args.unwrap_or_default();
 
         let output = match call.name.as_str() {
-            "memory" => match handle_memory_command(&cwd, self.env, &raw_args) {
+            "memory" => match handle_memory_command(cwd, self.env, &raw_args) {
                 Ok(out) => out,
                 Err(err) => return Response::err(id, RpcError::internal_error(err.to_string())),
             },
-            "dream" => match handle_dream_command(&cwd, self.env, &self.config, &raw_args) {
+            "dream" => match handle_dream_command(cwd, self.env, &self.config, &raw_args) {
                 Ok(out) => out,
                 Err(err) => return Response::err(id, RpcError::internal_error(err.to_string())),
             },
@@ -237,16 +234,12 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
             Err(err) => return Ok(Response::err(id, err)),
         };
 
-        let cwd = hook
-            .cwd
-            .as_deref()
-            .unwrap_or(self.default_cwd)
-            .to_path_buf();
+        let cwd = hook.cwd.as_deref().unwrap_or(self.default_cwd);
         let now = Timestamp::now();
 
         let outcome = match hook.event.as_str() {
-            "SessionStart" => handle_session_start(&cwd, self.env, &self.config, now),
-            "SessionEnd" => handle_session_end(&cwd, self.env, &self.config, now),
+            "SessionStart" => handle_session_start(cwd, self.env, &self.config, now),
+            "SessionEnd" => handle_session_end(cwd, self.env, &self.config, now),
             _ => Ok((PluginHookResult::default(), None)),
         };
 
