@@ -2,6 +2,7 @@ clippy
 deque
 devkit
 direnv
+dorny
 envrc
 hakula
 hakulab

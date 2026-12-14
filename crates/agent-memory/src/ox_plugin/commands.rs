@@ -23,9 +23,7 @@ use crate::model::{Memory, MemoryScope, MemoryStatus};
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
 use crate::store::Store;
-use crate::verify::{
-    VerifyOptions, VerifyOutcome, VerifyReport, format_drift_reason, verify_store,
-};
+use crate::verify::{VerifyOptions, VerifyOutcome, VerifyReport, verify_store};
 
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct MemoryCounts {
@@ -117,11 +115,11 @@ fn handle_memory_list(store: &Store, now: Timestamp) -> Result<PluginCommandOutp
         .into_iter()
         .filter(|memory| memory.effective_status(now) == MemoryStatus::Active)
         .collect();
-    let count = memories.len();
+    let summary = format_count(memories.len(), "active memory", "active memories");
 
     Ok(PluginCommandOutput {
         content: render_memory_list(&memories),
-        description: Some(format!("{count} active memories")),
+        description: Some(summary),
         mode: PluginCommandOutputMode::Markdown,
     })
 }
@@ -143,11 +141,11 @@ fn handle_memory_search(store: &Store, rest: &str) -> Result<PluginCommandOutput
         limit: Some(20),
         ..SearchQuery::default()
     })?;
-    let count = hits.len();
+    let summary = format_count(hits.len(), "search hit", "search hits");
 
     Ok(PluginCommandOutput {
         content: render_search_hits(query_text, &hits),
-        description: Some(format!("{count} search hits")),
+        description: Some(summary),
         mode: PluginCommandOutputMode::Markdown,
     })
 }
@@ -441,8 +439,7 @@ pub(super) fn render_verify_report(report: &VerifyReport) -> String {
             let findings = format_count(entry.reasons.len(), "drift finding", "drift findings");
             _ = writeln!(out, "- `{slug}` ({scope}): {findings}");
             for reason in &entry.reasons {
-                let detail = format_drift_reason(reason);
-                _ = writeln!(out, "  - {detail}");
+                _ = writeln!(out, "  - {reason}");
             }
         }
     }

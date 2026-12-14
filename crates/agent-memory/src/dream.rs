@@ -18,9 +18,7 @@ use crate::model::{MemoryScope, MemoryStatus};
 use crate::paths::StorePaths;
 use crate::state::DreamState;
 use crate::store::Store;
-use crate::verify::{
-    VerifyOptions, VerifyOutcome, VerifyReport, format_drift_reason, verify_store,
-};
+use crate::verify::{VerifyOptions, VerifyOutcome, VerifyReport, verify_store};
 
 /// Summary of a pre-consolidation backup snapshot and retention pruning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -179,6 +177,8 @@ pub fn complete_dream(store: &Store, now: Timestamp) -> Result<DreamState> {
 
 /// Snapshots `MEMORY.md` and `memories/*.md` for the selected scope(s) into a unique UTC timestamp
 /// directory under `backups/` and prunes the oldest backup directories beyond `keep`.
+///
+/// When `keep` is `0`, pruning is skipped so the newly created backup is preserved.
 pub fn create_backup(
     store: &Store,
     scope: Option<MemoryScope>,
@@ -218,7 +218,11 @@ pub fn create_backup(
         }
     }
 
-    let pruned_backups = prune_old_backups(&backups_root, keep)?;
+    let pruned_backups = if keep == 0 {
+        0
+    } else {
+        prune_old_backups(&backups_root, keep)?
+    };
 
     Ok(BackupReport {
         backup_dir,
@@ -441,8 +445,7 @@ fn append_drifted_and_expired_sections(out: &mut String, verify: &VerifyReport, 
             let scope = entry.scope;
             _ = writeln!(out, "- `{slug}` ({scope})");
             for reason in &entry.reasons {
-                let detail = format_drift_reason(reason);
-                _ = writeln!(out, "  - {detail}");
+                _ = writeln!(out, "  - {reason}");
             }
         }
     }
@@ -693,6 +696,26 @@ mod tests {
         assert!(b2.backup_dir.join("user/memories/user-note.md").is_file());
         assert!(!b3.backup_dir.join("project").exists());
         assert!(b3.backup_dir.join("user/memories/user-note.md").is_file());
+    }
+
+    #[test]
+    fn create_backup_with_zero_keep_preserves_created_backup() {
+        let (_temp, store) = test_store();
+        seed_memory(&store, "alpha", None, vec![]);
+
+        let now: Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
+        let report = create_backup(&store, Some(MemoryScope::Project), now, 0).unwrap();
+
+        assert_eq!(report.files_copied, 2);
+        assert_eq!(report.pruned_backups, 0);
+        assert!(report.backup_dir.is_dir());
+        assert!(report.backup_dir.join("project/MEMORY.md").is_file());
+        assert!(
+            report
+                .backup_dir
+                .join("project/memories/alpha.md")
+                .is_file()
+        );
     }
 
     #[test]

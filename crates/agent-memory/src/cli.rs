@@ -25,6 +25,7 @@ pub struct Cli {
     #[arg(long, global = true, value_name = "PATH")]
     pub cwd: Option<PathBuf>,
 
+    /// Subcommand to execute.
     #[command(subcommand)]
     pub command: Command,
 }
@@ -57,7 +58,7 @@ pub enum Command {
     /// Read a single memory by slug.
     Read(ReadArgs),
 
-    /// Create or update a memory entry.
+    /// Create or update a memory entry (updating preserves an existing `stale` status).
     Write(WriteArgs),
 
     /// Mark an existing memory superseded and create its replacement.
@@ -78,7 +79,7 @@ pub enum Command {
     /// Mark expired memories and optionally prune inactive entries.
     Gc(GcArgs),
 
-    /// Run zero-token consolidation preflight and render the dream prompt.
+    /// Run consolidation preflight (`--preflight`) or record completion (`--complete`).
     Dream(DreamArgs),
 
     /// Handle a coding-agent lifecycle hook and evaluate auto-dream gates.
@@ -186,7 +187,7 @@ pub struct ReadArgs {
     pub raw: bool,
 }
 
-/// Arguments for `agent-memory write`.
+/// Arguments for `agent-memory write` (updating preserves an existing `stale` status).
 #[derive(Debug, Args)]
 pub struct WriteArgs {
     /// Explicit memory slug (derived from `--name` when omitted).
@@ -221,11 +222,11 @@ pub struct WriteArgs {
     #[arg(long = "tag", value_name = "TAG")]
     pub tags: Vec<String>,
 
-    /// Repository-relative file path to verify for drift (repeatable).
+    /// Repository-relative file path to verify for drift (repeatable, replaces list on update).
     #[arg(long = "verify-path", value_name = "PATH")]
     pub verify_paths: Vec<String>,
 
-    /// Symbol name to verify inside verified paths (repeatable).
+    /// Symbol name to verify inside verified paths (repeatable, replaces list on update).
     #[arg(long = "verify-symbol", value_name = "SYMBOL")]
     pub verify_symbols: Vec<String>,
 
@@ -411,7 +412,7 @@ pub struct GcArgs {
         .multiple(false)
 ))]
 pub struct DreamArgs {
-    /// Run the deterministic zero-token preflight and output the consolidation prompt.
+    /// Emit deterministic preflight telemetry and a pointer to the `memory-dream` skill.
     #[arg(long, group = "mode")]
     pub preflight: bool,
 

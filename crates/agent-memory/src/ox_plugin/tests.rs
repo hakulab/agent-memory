@@ -359,11 +359,19 @@ fn memory_command_dispatches_status_list_search_and_verify() {
             .unwrap()
             .contains("**Project**: 2 total")
     );
+    assert_eq!(
+        responses[1].result.as_ref().unwrap()["description"],
+        "2 active memories"
+    );
     assert!(
         responses[1].result.as_ref().unwrap()["content"]
             .as_str()
             .unwrap()
             .contains("alpha-guide")
+    );
+    assert_eq!(
+        responses[2].result.as_ref().unwrap()["description"],
+        "1 search hit"
     );
     assert!(
         responses[2].result.as_ref().unwrap()["content"]
@@ -378,6 +386,32 @@ fn memory_command_dispatches_status_list_search_and_verify() {
     assert!(verify_content.contains("1 drift finding"));
     assert!(verify_content.contains("  - missing path `does-not-exist.rs`"));
     assert_eq!(responses[4].result.as_ref().unwrap()["mode"], "system");
+}
+
+#[test]
+fn memory_list_and_search_use_singular_descriptions_for_single_match() {
+    let temp = TempDir::new().unwrap();
+    seed_memory(
+        &temp,
+        MemoryScope::Project,
+        "Solo Guide",
+        "Describes a single entry",
+    );
+    let input = indoc! {r#"
+        {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"memory","args":"list"}}
+        {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"memory","args":"search Solo"}}
+    "#};
+
+    let responses = run_oneway(&temp, input);
+
+    assert_eq!(
+        responses[0].result.as_ref().unwrap()["description"],
+        "1 active memory"
+    );
+    assert_eq!(
+        responses[1].result.as_ref().unwrap()["description"],
+        "1 search hit"
+    );
 }
 
 #[test]

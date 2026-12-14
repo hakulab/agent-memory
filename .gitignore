@@ -1,6 +1,10 @@
 # Build output
 /target/
 
+# Test snapshots
+*.snap.new
+*.pending-snap
+
 # Local environment
 .env.local
 .envrc.local

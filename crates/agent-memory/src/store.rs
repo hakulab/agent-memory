@@ -46,7 +46,7 @@ impl Store {
         let in_user = self.paths.memory_file(MemoryScope::User, slug).exists();
         match (in_project, in_user) {
             (true, true) => Err(Error::InvalidArgument(format!(
-                "memory `{slug}` exists in both project and user scopes, so pass --scope"
+                "memory `{slug}` exists in both project and user scopes: specify the scope explicitly"
             ))),
             (true, false) => Ok(MemoryScope::Project),
             (false, true) => Ok(MemoryScope::User),

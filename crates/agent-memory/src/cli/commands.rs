@@ -470,12 +470,17 @@ pub(crate) fn status(ctx: &CliContext) -> Result<()> {
 pub(crate) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {
     if args.mcp {
         mcp::serve(&ctx.cwd, &ctx.env)?;
+        Ok(())
     } else if args.ox_plugin {
         let stdin = io::stdin();
         let stdout = io::stdout();
         ox_plugin::serve(stdin.lock(), stdout.lock(), &ctx.cwd, &ctx.env)?;
+        Ok(())
+    } else {
+        Err(Error::InvalidArgument(
+            "serve requires either --mcp or --ox-plugin".to_owned(),
+        ))
     }
-    Ok(())
 }
 
 fn load_body(inline: Option<String>, file: Option<&Path>) -> Result<Option<String>> {
