@@ -258,8 +258,7 @@ pub fn render_consolidation_prompt(
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
 
-    let mut out = formatdoc! {
-        "
+    let mut out = formatdoc! {"
         # Memory Consolidation (Dream)
 
         ## Store Health
@@ -269,8 +268,7 @@ pub fn render_consolidation_prompt(
         - Project `MEMORY.md`: {md_lines}/{md_max_lines} lines, {md_bytes}/{md_max_bytes} bytes
         - Preflight checks: {verify_checked} verified ({verify_drifted} drifted), {gc_marked} newly marked expired
         - Dream state: {sessions_since_last} sessions since last consolidation (last: {last_consolidated})
-        "
-    };
+    "};
 
     if let Some(backup) = backup {
         let backup_dir = backup.backup_dir.display();

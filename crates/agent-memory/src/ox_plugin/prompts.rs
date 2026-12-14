@@ -31,14 +31,12 @@ pub(super) fn build_prompt_sections(
                 sections: Vec::new(),
             });
         };
-        let content = formatdoc! {
-            "
+        let content = formatdoc! {"
             ## User Memory
 
             {user_index}
             Use `memory_search` or `memory_read` for user-scoped notes when relevant.
-            "
-        };
+        "};
         return Ok(PromptSectionsResult {
             sections: vec![PromptSection {
                 name: "memory",
@@ -50,24 +48,18 @@ pub(super) fn build_prompt_sections(
     let project_md = render_active_scope_index(store, MemoryScope::Project, now)?;
     let mut content = String::new();
     if let Some(project_index) = project_md {
-        _ = writedoc! {
-            content,
-            "
+        _ = writedoc! { content, "
             ## Project Memory
 
             {project_index}
-            "
-        };
+        "};
     }
     if let Some(user_index) = user_md {
-        _ = writedoc! {
-            content,
-            "
+        _ = writedoc! { content, "
             ## User Memory
 
             {user_index}
-            "
-        };
+        "};
     }
     content.push_str(
         "Use `memory_search` and `memory_read` before repeating discoveries, `memory_write` or `memory_supersede` to record durable facts, and `memory_verify` when file paths or symbols may have drifted.\n",
@@ -136,10 +128,16 @@ pub(super) fn handle_session_start(
         priority: 10,
     };
 
-    let due_clause = due_clause(due_reason.as_deref());
-    let context = format!(
-        "Memory store has {active} active, {stale} stale, and {expired} expired memories.{due_clause} Run `/dream run` to consolidate or `memory_verify` to recheck drifted entries."
+    let mut context_sentences = vec![format!(
+        "Memory store has {active} active, {stale} stale, and {expired} expired memories."
+    )];
+    if let Some(reason) = due_reason {
+        context_sentences.push(format!("Auto-dream is due ({reason})."));
+    }
+    context_sentences.push(
+        "Run `/dream run` to consolidate or `memory_verify` to recheck drifted entries.".to_owned(),
     );
+    let context = context_sentences.join(" ");
 
     let result = PluginHookResult {
         hook_specific_output: Some(HookSpecificOutput {
@@ -204,12 +202,5 @@ pub(super) fn format_due_reason(gates: &GateStatus) -> Option<String> {
         None => Some(format!(
             "{sessions} sessions since last consolidation (threshold: {min_sessions})"
         )),
-    }
-}
-
-fn due_clause(due_reason: Option<&str>) -> String {
-    match due_reason {
-        Some(reason) => format!(" Auto-dream is due ({reason})."),
-        None => String::new(),
     }
 }

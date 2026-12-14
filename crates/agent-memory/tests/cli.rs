@@ -351,16 +351,14 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
 #[test]
 fn serve_ox_plugin_handles_stdio_session_end_to_end() {
     let env = TestEnv::new();
-    let session = indoc! {
-        r#"
+    let session = indoc! {r#"
         {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1}}
         {"jsonrpc":"2.0","id":2,"method":"tool/call","params":{"name":"memory_write","arguments":{"name":"Plugin Note","description":"Created via ox-plugin","body":"Persisted through ox-plugin.\n"}}}
         {"jsonrpc":"2.0","id":3,"method":"prompt/sections","params":{"trusted":true}}
         {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"status"}}
         {"jsonrpc":"2.0","id":5,"method":"hook/invoke","params":{"event":"SessionEnd"}}
         {"jsonrpc":"2.0","id":6,"method":"shutdown"}
-        "#
-    };
+    "#};
 
     let output = env.cmd_with_stdin(&["serve", "--ox-plugin"], Some(session));
 
@@ -413,8 +411,7 @@ fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
 
     fs::write(
         repo.join(".agent-memory.toml"),
-        indoc! {
-            r#"
+        indoc! {r#"
             [dream]
             min_sessions = 2
             backup_keep = 3
@@ -424,8 +421,7 @@ fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
             when = "Stable repository conventions."
             destination = "AGENTS.md"
             delivery = "pr"
-            "#
-        },
+        "#},
     )
     .unwrap();
 
@@ -500,13 +496,11 @@ fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
     let repo = env.work_dir();
     fs::write(
         repo.join(".agent-memory.toml"),
-        indoc! {
-            "
+        indoc! {"
             [dream]
             min_interval_hours = 0
             min_sessions = 2
-            "
-        },
+        "},
     )
     .unwrap();
 

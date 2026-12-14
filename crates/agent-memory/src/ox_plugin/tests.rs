@@ -26,16 +26,14 @@ use crate::verify::VerifyReport;
 #[test]
 fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits() {
     let temp = TempDir::new().unwrap();
-    let input = indoc! {
-        r#"
+    let input = indoc! {r#"
         {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":3,"auto_dream_hours":12}}}
         {"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocol_version":2}}
         {"jsonrpc":"2.0","method":"notifications/ignored"}
         {"jsonrpc":"2.0","id":3,"method":"unknown/method"}
         {"jsonrpc":"2.0","id":4,"method":"shutdown"}
         {"jsonrpc":"2.0","id":5,"method":"prompt/sections"}
-        "#
-    };
+    "#};
 
     let responses = run_oneway(&temp, input);
 
@@ -110,13 +108,11 @@ fn prompt_sections_enforces_untrusted_isolation_and_renders_trusted_indexes() {
         "User Preference",
         "Global style preference",
     );
-    let input = indoc! {
-        r#"
+    let input = indoc! {r#"
         {"jsonrpc":"2.0","id":1,"method":"prompt/sections","params":{"trusted":false}}
         {"jsonrpc":"2.0","id":2,"method":"prompt/sections","params":{"trusted":true}}
         {"jsonrpc":"2.0","id":3,"method":"prompt/sections"}
-        "#
-    };
+    "#};
 
     let responses = run_oneway(&temp, input);
 
@@ -239,15 +235,13 @@ fn memory_command_dispatches_status_list_search_and_verify() {
             },
         })
         .unwrap();
-    let input = indoc! {
-        r#"
+    let input = indoc! {r#"
         {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"memory","args":"status"}}
         {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"memory","args":"list"}}
         {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"memory","args":"search Alpha"}}
         {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"verify"}}
         {"jsonrpc":"2.0","id":5,"method":"command/invoke","params":{"name":"memory","args":"bogus"}}
-        "#
-    };
+    "#};
 
     let responses = run_oneway(&temp, input);
 
@@ -315,12 +309,10 @@ fn memory_list_and_search_use_singular_descriptions_for_single_match() {
         "Solo Guide",
         "Describes a single entry",
     );
-    let input = indoc! {
-        r#"
+    let input = indoc! {r#"
         {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"memory","args":"list"}}
         {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"memory","args":"search Solo"}}
-        "#
-    };
+    "#};
 
     let responses = run_oneway(&temp, input);
 
@@ -453,14 +445,12 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
         ..DreamState::default()
     };
     store.save_dream_state(&initial_state).unwrap();
-    let input = indoc! {
-        r#"
+    let input = indoc! {r#"
         {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":5}}}
         {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"dream","args":"status"}}
         {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"dream","args":"run"}}
         {"jsonrpc":"2.0","id":4,"method":"shutdown"}
-        "#
-    };
+    "#};
 
     let responses = run_oneway(&temp, input);
 
@@ -522,13 +512,11 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
     let temp = TempDir::new().unwrap();
     fs::write(
         temp.path().join(".agent-memory.toml"),
-        indoc! {
-            "
+        indoc! {"
             [dream]
             min_sessions = 2
             min_interval_hours = 24
-            "
-        },
+        "},
     )
     .unwrap();
     let store = seed_memory(
@@ -547,12 +535,10 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
     let held_lock = store.try_lock_consolidate().unwrap();
     let locked_responses = run_oneway(
         &temp,
-        indoc! {
-            r#"
+        indoc! {r#"
             {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"dream","args":"status"}}
             {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"dream","args":"run"}}
-            "#
-        },
+        "#},
     );
 
     insta::assert_snapshot!(
@@ -579,13 +565,11 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
     drop(held_lock);
     let unlocked_responses = run_oneway(
         &temp,
-        indoc! {
-            r#"
+        indoc! {r#"
             {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"dream","args":"status"}}
             {"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":5}}}
             {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"dream","args":"status"}}
-            "#
-        },
+        "#},
     );
 
     insta::assert_snapshot!(

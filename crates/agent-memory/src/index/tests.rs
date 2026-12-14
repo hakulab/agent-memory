@@ -74,13 +74,11 @@ fn sync_tracks_add_unchanged_mtime_refresh_update_delete_and_corrupt_warning() {
         .memory_file(MemoryScope::Project, "broken-note");
     fs::write(
         &corrupt_path,
-        indoc! {
-            "
+        indoc! {"
             ---
             not: valid: frontmatter
             ---
-            "
-        },
+        "},
     )
     .unwrap();
 

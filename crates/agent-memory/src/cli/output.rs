@@ -49,14 +49,12 @@ pub(super) fn format_resolve(paths: &StorePaths) -> String {
     let project_dir = paths.project_dir.display();
     let global_dir = paths.global_dir.display();
     let cache_db = paths.cache_db.display();
-    formatdoc! {
-        "
+    formatdoc! {"
         project_key: {raw} ({source})
         project_dir: {project_dir}
         global_dir:  {global_dir}
         cache_db:    {cache_db}
-        "
-    }
+    "}
 }
 
 pub(super) fn format_list(memories: &[Memory], now: Timestamp) -> String {
@@ -90,8 +88,7 @@ pub(super) fn format_read(memory: &Memory, now: Timestamp) -> String {
     let kind = fm.kind;
     let eff = memory.effective_status(now);
     let updated_at = fm.updated_at;
-    let mut out = formatdoc! {
-        "
+    let mut out = formatdoc! {"
         slug:        {slug}
         name:        {name}
         description: {description}
@@ -99,8 +96,7 @@ pub(super) fn format_read(memory: &Memory, now: Timestamp) -> String {
         kind:        {kind}
         status:      {eff}
         updated_at:  {updated_at}
-        "
-    };
+    "};
     if !fm.tags.is_empty() {
         let tags = fm.tags.join(", ");
         _ = writeln!(out, "tags:        {tags}");
@@ -276,13 +272,10 @@ pub(super) fn format_status(status: &StatusOutput) -> String {
     _ = writeln!(out, "project_key: {project_key}");
     write_scope_status(&mut out, "project", &status.project);
     write_scope_status(&mut out, "user", &status.user);
-    _ = writedoc! {
-        out,
-        "
+    _ = writedoc! { out, "
         cache_db:    {cache_path} (exists={cache_exists}, size={cache_size}B)
         dream_state: sessions_since_last={sessions_since_last} consolidated_count={consolidated_count} last_consolidated_at={last}
-        "
-    };
+    "};
     out
 }
 
@@ -308,14 +301,11 @@ fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
     let max_lines = scope.memory_md.max_lines;
     let bytes = scope.memory_md.bytes;
     let max_bytes = scope.memory_md.max_bytes;
-    _ = writedoc! {
-        out,
-        "
+    _ = writedoc! { out, "
         {label}: total={total} (active={active} stale={stale} superseded={superseded} expired={expired} unmarked_expired={unmarked_expired})
           kinds: user={user} feedback={feedback} project={project} reference={reference}
           MEMORY.md: exists={exists} lines={lines}/{max_lines} bytes={bytes}/{max_bytes}
-        "
-    };
+    "};
     if !scope.oversized.is_empty() {
         let items: Vec<String> = scope
             .oversized

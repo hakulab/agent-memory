@@ -210,8 +210,7 @@ fn build_dream_status(
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
 
-    let content = formatdoc! {
-        "
+    let content = formatdoc! {"
         ## Dream Status
 
         - **Readiness**: {readiness}
@@ -219,8 +218,7 @@ fn build_dream_status(
         - **Memories**: {active} active, {stale} stale, {expired} expired, {superseded} superseded
         - **Sessions since last**: {sessions_since_last} / {min_sessions}
         - **Last consolidated**: {last_consolidated} (total runs: {consolidated_count})
-        "
-    };
+    "};
 
     Ok(PluginCommandOutput {
         content,
@@ -302,15 +300,13 @@ fn render_memory_status(
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
 
-    let mut out = formatdoc! {
-        "
+    let mut out = formatdoc! {"
         ## Memory Status
 
         - **Project**: {project_total} total ({project_active} active, {project_stale} stale, {project_superseded} superseded, {project_expired} expired)
         - **User**: {user_total} total ({user_active} active, {user_stale} stale, {user_superseded} superseded, {user_expired} expired)
         - **Dream**: {sessions_since_last} sessions since last consolidation, {consolidated_count} completed (last: {last_consolidated})
-        "
-    };
+    "};
 
     if !oversized.is_empty() {
         let items: Vec<String> = oversized

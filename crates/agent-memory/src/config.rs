@@ -259,14 +259,12 @@ mod tests {
         fs::create_dir_all(global_path.parent().unwrap()).unwrap();
         fs::write(
             &global_path,
-            indoc! {
-                "
+            indoc! {"
                 [dream]
                 min_interval_hours = 12
                 min_sessions = 3
                 backup_keep = 8
-                "
-            },
+            "},
         )
         .unwrap();
 
@@ -274,20 +272,17 @@ mod tests {
         fs::create_dir_all(project_path.parent().unwrap()).unwrap();
         fs::write(
             &project_path,
-            indoc! {
-                "
+            indoc! {"
                 [dream]
                 min_sessions = 7
-                "
-            },
+            "},
         )
         .unwrap();
 
         let repo_path = work.join(".agent-memory.toml");
         fs::write(
             &repo_path,
-            indoc! {
-                r#"
+            indoc! {r#"
                 [dream]
                 backup_keep = 10
 
@@ -302,8 +297,7 @@ mod tests {
                 when = "Shared engineering conventions."
                 destination = "team-handbook/rules.md"
                 delivery = "direct"
-                "#
-            },
+            "#},
         )
         .unwrap();
 
