@@ -1,6 +1,7 @@
 //! Deterministic verification of memory paths, commits, and symbols.
 
 use std::collections::HashSet;
+use std::fmt;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
@@ -60,6 +61,31 @@ pub enum DriftReason {
     MissingSymbol {
         symbol: String,
     },
+}
+
+impl fmt::Display for DriftReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidPath { path, detail } => write!(f, "invalid path `{path}`: {detail}"),
+            Self::MissingPath { path } => write!(f, "missing path `{path}`"),
+            Self::InvalidCommit { commit, detail } => {
+                write!(f, "invalid commit `{commit}`: {detail}")
+            }
+            Self::CommitDrift {
+                commit,
+                commits_behind,
+                paths,
+                ..
+            } => {
+                let joined_paths = paths.join(", ");
+                write!(
+                    f,
+                    "commit `{commit}` is {commits_behind} commit(s) behind HEAD on {joined_paths}"
+                )
+            }
+            Self::MissingSymbol { symbol } => write!(f, "missing symbol `{symbol}`"),
+        }
+    }
 }
 
 /// Verification outcome for a single memory entry.
@@ -229,23 +255,7 @@ pub fn verify_memory(
 
 /// Formats a [`DriftReason`] into a human-readable single-line explanation.
 pub fn format_drift_reason(reason: &DriftReason) -> String {
-    match reason {
-        DriftReason::InvalidPath { path, detail } => format!("invalid path `{path}`: {detail}"),
-        DriftReason::MissingPath { path } => format!("missing path `{path}`"),
-        DriftReason::InvalidCommit { commit, detail } => {
-            format!("invalid commit `{commit}`: {detail}")
-        }
-        DriftReason::CommitDrift {
-            commit,
-            commits_behind,
-            paths,
-            ..
-        } => {
-            let joined_paths = paths.join(", ");
-            format!("commit `{commit}` is {commits_behind} commit(s) behind HEAD on {joined_paths}")
-        }
-        DriftReason::MissingSymbol { symbol } => format!("missing symbol `{symbol}`"),
-    }
+    reason.to_string()
 }
 
 fn load_verify_targets(
@@ -803,5 +813,51 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn drift_reason_display_and_format_cover_all_variants() {
+        let cases = [
+            (
+                DriftReason::InvalidPath {
+                    path: "../escape.rs".to_owned(),
+                    detail: "path escapes root".to_owned(),
+                },
+                "invalid path `../escape.rs`: path escapes root",
+            ),
+            (
+                DriftReason::MissingPath {
+                    path: "src/missing.rs".to_owned(),
+                },
+                "missing path `src/missing.rs`",
+            ),
+            (
+                DriftReason::InvalidCommit {
+                    commit: "-bad".to_owned(),
+                    detail: "commit must not start with `-`".to_owned(),
+                },
+                "invalid commit `-bad`: commit must not start with `-`",
+            ),
+            (
+                DriftReason::CommitDrift {
+                    commit: "abc1234".to_owned(),
+                    head: "def5678".to_owned(),
+                    commits_behind: 3,
+                    paths: vec!["src/a.rs".to_owned(), "src/b.rs".to_owned()],
+                },
+                "commit `abc1234` is 3 commit(s) behind HEAD on src/a.rs, src/b.rs",
+            ),
+            (
+                DriftReason::MissingSymbol {
+                    symbol: "run_preflight".to_owned(),
+                },
+                "missing symbol `run_preflight`",
+            ),
+        ];
+
+        for (reason, expected) in cases {
+            assert_eq!(reason.to_string(), expected);
+            assert_eq!(format_drift_reason(&reason), expected);
+        }
     }
 }

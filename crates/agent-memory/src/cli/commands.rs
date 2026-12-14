@@ -468,14 +468,21 @@ pub(crate) fn status(ctx: &CliContext) -> Result<()> {
 }
 
 pub(crate) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {
-    if args.mcp {
-        mcp::serve(&ctx.cwd, &ctx.env)?;
-    } else if args.ox_plugin {
-        let stdin = io::stdin();
-        let stdout = io::stdout();
-        ox_plugin::serve(stdin.lock(), stdout.lock(), &ctx.cwd, &ctx.env)?;
+    match (args.mcp, args.ox_plugin) {
+        (true, false) => {
+            mcp::serve(&ctx.cwd, &ctx.env)?;
+            Ok(())
+        }
+        (false, true) => {
+            let stdin = io::stdin();
+            let stdout = io::stdout();
+            ox_plugin::serve(stdin.lock(), stdout.lock(), &ctx.cwd, &ctx.env)?;
+            Ok(())
+        }
+        (true, true) | (false, false) => Err(Error::InvalidArgument(
+            "serve requires exactly one of --mcp or --ox-plugin".to_owned(),
+        )),
     }
-    Ok(())
 }
 
 fn load_body(inline: Option<String>, file: Option<&Path>) -> Result<Option<String>> {
@@ -566,5 +573,40 @@ fn inspect_cache_db(path: &Path) -> Result<CacheDbStatus> {
             size_bytes: 0,
         }),
         Err(err) => Err(err.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::*;
+    use crate::test_support::test_env;
+
+    #[test]
+    fn serve_rejects_missing_or_dual_transport_flags() {
+        let temp = TempDir::new().unwrap();
+        let env = test_env(&temp);
+        let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+        let ctx = CliContext {
+            cwd: temp.path().to_path_buf(),
+            env,
+            paths,
+            json: false,
+        };
+
+        for args in [
+            ServeArgs {
+                mcp: false,
+                ox_plugin: false,
+            },
+            ServeArgs {
+                mcp: true,
+                ox_plugin: true,
+            },
+        ] {
+            let err = serve(&ctx, &args).unwrap_err();
+            assert!(matches!(err, Error::InvalidArgument(_)));
+        }
     }
 }

@@ -15,7 +15,7 @@ use crate::index::SearchHit;
 use crate::model::Memory;
 use crate::paths::StorePaths;
 use crate::state::DreamState;
-use crate::verify::{VerifyOutcome, VerifyReport, format_drift_reason};
+use crate::verify::{VerifyOutcome, VerifyReport};
 
 pub(crate) fn print_resolve(paths: &StorePaths, json: bool) -> Result<()> {
     if json {
@@ -195,8 +195,7 @@ pub(crate) fn print_verify(report: &VerifyReport, json: bool) -> Result<()> {
         let scope = entry.scope;
         println!("  {slug} ({scope}): {label}");
         for reason in &entry.reasons {
-            let detail = format_drift_reason(reason);
-            println!("    - {detail}");
+            println!("    - {reason}");
         }
     }
     Ok(())

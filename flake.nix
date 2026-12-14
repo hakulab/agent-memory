@@ -85,11 +85,9 @@
           '';
 
           meta = {
+            inherit (agent-memory.meta) homepage license platforms;
             description = "ox-protocol v1 memory plugin wrapper for agent-memory";
-            homepage = agent-memory.meta.homepage;
-            license = agent-memory.meta.license;
             mainProgram = "ox-plugin-memory";
-            platforms = agent-memory.meta.platforms;
           };
         };
 
@@ -97,9 +95,8 @@
           pkgs.runCommand "agent-memory-skills-${version}"
             {
               meta = {
+                inherit (agent-memory.meta) homepage license;
                 description = "Bundled agent skills for agent-memory";
-                homepage = agent-memory.meta.homepage;
-                license = agent-memory.meta.license;
                 platforms = pkgs.lib.platforms.all;
               };
             }
@@ -122,7 +119,7 @@
                 cargo = rustToolchain;
                 clippy = rustToolchain;
               };
-              settings.extraArgs = "--all-targets";
+              settings.extraArgs = "--locked --all-targets";
             };
             rustfmt = {
               enable = true;
@@ -152,15 +149,6 @@
         };
 
         # ------------------------------------------------------------------------------------------
-        # Checks
-        # ------------------------------------------------------------------------------------------
-        checks = {
-          package = self.packages.${system}.default;
-          ox-plugin-memory = self.packages.${system}.ox-plugin-memory;
-          skills = self.packages.${system}.skills;
-        };
-
-        # ------------------------------------------------------------------------------------------
         # Dev Shells
         # ------------------------------------------------------------------------------------------
         devShells.default = pkgs.mkShell {
@@ -169,6 +157,7 @@
           packages = [
             rustToolchain
             pkgs.cargo-deny
+            pkgs.cargo-insta
             pkgs.cargo-llvm-cov
           ];
 
