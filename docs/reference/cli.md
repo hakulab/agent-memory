@@ -60,23 +60,23 @@ agent-memory read build-hooks --raw
 
 ### `write`
 
-Create a new memory or update an existing one. `--name` and `--description` are required when creating a new memory, while `--kind` defaults to `project` and `--scope` defaults to `project`.
+Create a new memory or update an existing one. `--name` and `--description` are required when creating a new memory, while `--kind` defaults to `project` and `--scope` defaults to `project`. Updating an existing memory preserves its `stale` status, so use `supersede` when replacing a drifted entry with a fresh `active` memory.
 
-| Flag                      | Description                                                                                             |
-| ------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `--slug <SLUG>`           | Explicit slug (derived from `--name` when omitted).                                                     |
-| `--name <NAME>`           | Human-readable title.                                                                                   |
-| `--description <TEXT>`    | Short one-line summary for index and search listings.                                                   |
-| `--kind <KIND>`           | Memory kind, defaulting to `project` (see [Storage]).                                                   |
-| `--scope <SCOPE>`         | `project` (default) or `user`.                                                                          |
-| `--ttl <TTL>`             | Relative expiration duration (`24h`, `7d`, `2w`) computing `expires_at` (conflicts with `--clear-ttl`). |
-| `--clear-ttl`             | Remove any existing `expires_at` when updating a memory.                                                |
-| `--tag <TAG>`             | Attach a tag (repeatable, replacing existing tags on update).                                           |
-| `--verify-path <PATH>`    | Repository-relative file path to record in `verify.paths` for drift checks (repeatable).                |
-| `--verify-symbol <SYM>`   | Symbol name to record in `verify.symbols` and check inside verified paths (repeatable).                 |
-| `--verified-commit <SHA>` | Git commit hash to record in `verify.commit` for commit-drift checks.                                   |
-| `--body <TEXT>`           | Inline Markdown body (conflicts with `--body-file`).                                                    |
-| `--body-file <PATH>`      | Read Markdown body from a file path, or `-` for stdin.                                                  |
+| Flag                      | Description                                                                                                                   |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `--slug <SLUG>`           | Explicit slug (derived from `--name` when omitted).                                                                           |
+| `--name <NAME>`           | Human-readable title.                                                                                                         |
+| `--description <TEXT>`    | Short one-line summary for index and search listings.                                                                         |
+| `--kind <KIND>`           | Memory kind, defaulting to `project` (see [Storage]).                                                                         |
+| `--scope <SCOPE>`         | `project` (default) or `user`.                                                                                                |
+| `--ttl <TTL>`             | Relative expiration duration (`24h`, `7d`, `2w`) computing `expires_at` (conflicts with `--clear-ttl`).                       |
+| `--clear-ttl`             | Remove any existing `expires_at` when updating a memory.                                                                      |
+| `--tag <TAG>`             | Attach a tag (repeatable, replacing existing tags on update).                                                                 |
+| `--verify-path <PATH>`    | Repository-relative file path to record in `verify.paths` for drift checks (repeatable, replacing existing paths on update).  |
+| `--verify-symbol <SYM>`   | Symbol name to record in `verify.symbols` and check inside verified paths (repeatable, replacing existing symbols on update). |
+| `--verified-commit <SHA>` | Git commit hash to record in `verify.commit` for commit-drift checks.                                                         |
+| `--body <TEXT>`           | Inline Markdown body (conflicts with `--body-file`).                                                                          |
+| `--body-file <PATH>`      | Read Markdown body from a file path, or `-` for stdin.                                                                        |
 
 ```bash
 agent-memory write \

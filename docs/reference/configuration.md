@@ -17,30 +17,34 @@ Missing files are ignored. Partial overlays merge `[dream]` keys individually, w
 
 Controls auto-dream gate thresholds and pre-consolidation backup retention:
 
-| Key                  | Type      | Default | Description                                                   |
-| -------------------- | --------- | ------- | ------------------------------------------------------------- |
-| `min_interval_hours` | `integer` | `24`    | Minimum hours elapsed since the last consolidation            |
-| `min_sessions`       | `integer` | `5`     | Minimum completed sessions since the last consolidation       |
-| `backup_keep`        | `integer` | `5`     | Number of rolling pre-consolidation backup snapshots retained |
+| Key                  | Type      | Default | Description                                                    |
+| -------------------- | --------- | ------- | -------------------------------------------------------------- |
+| `min_interval_hours` | `integer` | `24`    | Minimum hours elapsed since the last consolidation.            |
+| `min_sessions`       | `integer` | `5`     | Minimum completed sessions since the last consolidation.       |
+| `backup_keep`        | `integer` | `5`     | Number of rolling pre-consolidation backup snapshots retained. |
 
 ## `[[graduation.targets]]`
 
 Defines ordered destinations consulted when promoting mature memories out of the memory store into permanent documentation or configuration:
 
-| Field         | Type     | Default    | Description                                                             |
-| ------------- | -------- | ---------- | ----------------------------------------------------------------------- |
-| `name`        | `string` | Required   | Unique identifier for the target (case-insensitive uniqueness enforced) |
-| `when`        | `string` | Required   | Criteria describing which memories qualify for this destination         |
-| `destination` | `string` | Required   | Target file path or description where promoted rules should land        |
-| `delivery`    | `string` | `proposal` | How to deliver promotions: `proposal`, `pr`, or `direct`                |
+| Field         | Type     | Default    | Description                                                                                       |
+| ------------- | -------- | ---------- | ------------------------------------------------------------------------------------------------- |
+| `name`        | `string` | Required   | Unique identifier for the target (case-insensitive uniqueness enforced).                          |
+| `when`        | `string` | Required   | Criteria describing which memories qualify for this destination.                                  |
+| `destination` | `string` | Required   | Target file path or description where promoted rules should land.                                 |
+| `delivery`    | `string` | `proposal` | Intended delivery mode (`proposal`, `pr`, or `direct`) recorded in `dream --preflight` telemetry. |
 
 Validation rejects empty `name`, `when`, or `destination` values as well as case-insensitive duplicate target names.
 
 ### Delivery Policies
 
+Each target's `delivery` field records the intended promotion workflow in the telemetry emitted by `agent-memory dream --preflight`:
+
 - `proposal`: report the suggested promotion to the user without editing destination files.
-- `pr`: prepare a branch and pull request against the target repository.
-- `direct`: edit the destination file directly during consolidation.
+- `pr`: mark the target for a follow-up branch and pull request against the target repository.
+- `direct`: mark the target for a direct file edit in a follow-up step.
+
+Unattended `memory-dream` consolidation passes keep Git repositories read-only regardless of `delivery` (never editing repository files, creating branches, or pushing automatically) and report qualifying graduation candidates with their configured destination and `delivery` mode in the final summary for follow-up.
 
 ### Built-In Defaults
 

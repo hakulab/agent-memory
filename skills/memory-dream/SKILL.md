@@ -14,8 +14,8 @@ Run periodic memory consolidation for `agent-memory` using the `agent-memory` CL
 
 ## Safety Invariants
 
-- **Preflight before mutation**: always run `agent-memory dream --preflight` before writing, superseding, deleting, or pruning any memory so `agent-memory` acquires `consolidate.lock` and creates a rolling backup snapshot under `backups/`.
-- **Read-only on Git repositories**: never silently edit repository files (`AGENTS.md`, `CLAUDE.md`, documentation, or source files), create branches, or open pull requests during consolidation. Report graduation candidates in the final summary for the user to review and act on.
+- **Preflight before mutation**: always run `agent-memory dream --preflight` before writing, superseding, deleting, or pruning any memory so `agent-memory` serializes preflight with `consolidate.lock` and creates a rolling backup snapshot under `backups/`. (`consolidate.lock` is released before `--preflight` returns and re-acquired during `dream --complete`, so re-read entries before rewriting them in Layer 3.)
+- **Read-only on Git repositories**: never silently edit repository files (`AGENTS.md`, `CLAUDE.md`, documentation, or source files), create branches, or open pull requests during unattended consolidation, regardless of a target's configured `delivery` policy (`proposal`, `pr`, or `direct`). Report graduation candidates with their configured destination and `delivery` mode in the final summary for follow-up.
 - **Shrink-or-hold bias**: aim for net-negative or net-zero memory growth. Prioritize merging duplicates, superseding drifted entries, and pruning stale or one-off noise, and add a new memory only when recent sessions reveal a durable, non-obvious fact not already covered by code or checked-in docs.
 - **Secret safety**: never copy plaintext API keys, tokens, passwords, private keys, or credential blobs from transcripts or working files into memories.
 
@@ -117,7 +117,7 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
 
    - **Verification status**: any remaining stale entries or broken references that need human input.
 
-   - **Graduation candidates**: list mature memories as proposals with target destination and rationale without modifying repository files. A memory qualifies as a graduation candidate only when all of these hold:
+   - **Graduation candidates**: list mature memories as proposals with their configured destination, `delivery` mode, and rationale without modifying repository files. A memory qualifies as a graduation candidate only when all of these hold:
 
      - Its kind is `feedback` or `user`.
      - It contains no model- or snapshot-specific task evidence (those observations stay in project memory).

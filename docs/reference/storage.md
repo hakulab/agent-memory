@@ -25,7 +25,7 @@ Scope is derived from the directory (`projects/<project-key>/` for `project` sco
   - `memories/<slug>.md`: individual project memory documents
   - `.store.lock`: advisory file lock serializing store mutations
   - `dream-state.json`: last consolidation timestamp and session counters
-  - `consolidate.lock`: lock file preventing concurrent dream consolidation runs
+  - `consolidate.lock`: non-blocking advisory lock serializing `dream --preflight` and `dream --complete` calls
   - `backups/`: rolling pre-consolidation snapshots (count bounded by `dream.backup_keep`)
   - `config.toml`: optional project-store configuration overlay
 
@@ -64,26 +64,26 @@ Run `nix develop -c run-hooks` before pushing.
 
 ### Frontmatter
 
-| Field           | Type           | Default   | Description                                                                                       |
-| --------------- | -------------- | --------- | ------------------------------------------------------------------------------------------------- |
-| `name`          | `string`       | Required  | Human-readable title                                                                              |
-| `description`   | `string`       | Required  | One-line summary rendered in `MEMORY.md` and search listings                                      |
-| `kind`          | `enum`         | `project` | `user`, `feedback`, `project`, or `reference`                                                     |
-| `status`        | `enum`         | `active`  | `active`, `stale`, `superseded`, or `expired`                                                     |
-| `tags`          | `list<string>` | None      | Topic and metadata tags (such as `role:*`, `host:*`, or `migrated-from-*`), omitted when empty    |
-| `updated_at`    | `timestamp`    | Required  | RFC 3339 last update time                                                                         |
-| `expires_at`    | `timestamp`    | None      | Expiration instant computed from CLI / tool `--ttl` (`<n>h`, `<n>d`, or `<n>w`), omitted if unset |
-| `superseded_by` | `string`       | None      | Slug of the replacement memory, omitted on active memories                                        |
-| `verify`        | `object`       | None      | Nested verification block (`paths`, `symbols`, `commit`, `verified_at`), omitted when empty       |
+| Field           | Type           | Default   | Description                                                                                        |
+| --------------- | -------------- | --------- | -------------------------------------------------------------------------------------------------- |
+| `name`          | `string`       | Required  | Human-readable title.                                                                              |
+| `description`   | `string`       | Required  | One-line summary rendered in `MEMORY.md` and search listings.                                      |
+| `kind`          | `enum`         | `project` | `user`, `feedback`, `project`, or `reference`.                                                     |
+| `status`        | `enum`         | `active`  | `active`, `stale`, `superseded`, or `expired`.                                                     |
+| `tags`          | `list<string>` | None      | Topic and metadata tags (such as `role:*`, `host:*`, or `migrated-from-*`), omitted when empty.    |
+| `updated_at`    | `timestamp`    | Required  | RFC 3339 last update time.                                                                         |
+| `expires_at`    | `timestamp`    | None      | Expiration instant computed from CLI / tool `--ttl` (`<n>h`, `<n>d`, or `<n>w`), omitted if unset. |
+| `superseded_by` | `string`       | None      | Slug of the replacement memory, omitted on active memories.                                        |
+| `verify`        | `object`       | None      | Nested verification block (`paths`, `symbols`, `commit`, `verified_at`), omitted when empty.       |
 
 When present, the `verify` block carries up to four optional subfields:
 
-| Field                | Type           | Description                                                                                |
-| -------------------- | -------------- | ------------------------------------------------------------------------------------------ |
-| `verify.paths`       | `list<string>` | Repository-relative file or directory paths checked during `verify`                        |
-| `verify.symbols`     | `list<string>` | Symbol names searched inside `verify.paths` (or the repository root when `paths` is empty) |
-| `verify.commit`      | `string`       | Git commit hash at which the memory was last verified                                      |
-| `verify.verified_at` | `timestamp`    | RFC 3339 timestamp of the last clean verification run                                      |
+| Field                | Type           | Description                                                                                 |
+| -------------------- | -------------- | ------------------------------------------------------------------------------------------- |
+| `verify.paths`       | `list<string>` | Repository-relative file or directory paths checked during `verify`.                        |
+| `verify.symbols`     | `list<string>` | Symbol names searched inside `verify.paths` (or the repository root when `paths` is empty). |
+| `verify.commit`      | `string`       | Git commit hash at which the memory was last verified.                                      |
+| `verify.verified_at` | `timestamp`    | RFC 3339 timestamp of the last clean verification run.                                      |
 
 ## Size Bounds
 
@@ -109,12 +109,12 @@ Drifted entries are marked `stale` on disk unless `--dry-run` is passed. Passing
 
 `agent-memory dream --preflight` coordinates safe consolidation:
 
-1. Acquires `consolidate.lock` so concurrent sessions do not overwrite each other's work (skipped under `--dry-run`).
+1. Acquires `consolidate.lock` for the duration of preflight so concurrent `dream --preflight` and `dream --complete` calls cannot race, then drops the lock before returning (skipped under `--dry-run`).
 2. Writes a pre-consolidation snapshot into `backups/` and prunes older snapshots beyond `dream.backup_keep`.
 3. Runs deterministic drift verification, expiry marking, oversized topic file detection, and store health checks.
 4. Emits deterministic preflight telemetry summarizing store health, backup location, drifted and expired entries, oversized topic files, and `[[graduation.targets]]`, followed by a one-line pointer to the bundled `memory-dream` skill. The skill owns the consolidation workflow, read-only transcript inspection, shrink-or-hold pruning rules, and `dream --complete` completion step.
 
-After consolidation finishes, `agent-memory dream --complete` updates `dream-state.json` (resetting `sessions_since_last` and recording `last_consolidated_at`) and releases the consolidation cycle.
+After consolidation finishes, `agent-memory dream --complete` acquires `consolidate.lock` again to update `dream-state.json` (resetting `sessions_since_last`, recording `last_consolidated_at`, and incrementing `consolidated_count`) and releases the lock on return. Because `consolidate.lock` serializes `--preflight` and `--complete` calls (and is not held across the agent consolidation pass), individual store mutations remain serialized by `.store.lock`.
 
 [model-rs]: ../../crates/agent-memory/src/model.rs
 [paths-rs]: ../../crates/agent-memory/src/paths.rs

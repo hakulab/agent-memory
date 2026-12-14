@@ -7,9 +7,9 @@ Documentation for `agent-memory` is organized into migration guides and exact re
 
 ## Guides
 
-| Document             | Topic                                                                |
-| -------------------- | -------------------------------------------------------------------- |
-| [Migrating Memories] | Installing the bundled `memory-migrate` skill and per-harness guides |
+| Document             | Topic                                                            |
+| -------------------- | ---------------------------------------------------------------- |
+| [Migrating Memories] | Model-driven migration workflow and per-harness reference guides |
 
 ## Reference
 
