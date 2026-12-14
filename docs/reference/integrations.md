@@ -79,7 +79,7 @@ Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--ev
 
 ## Bundled Skills
 
-`agent-memory` ships two self-contained, harness-agnostic skills packaged under `packages.<system>.skills` (and `$out/share/agent-memory/skills/` in the full package and release archives):
+`agent-memory` ships two self-contained, harness-agnostic skills packaged at `$out/share/agent-memory/skills/` in `packages.<system>.skills` and the full Nix package, and under `skills/` in release archives:
 
 | Skill            | Path                             | Purpose                                                                                                                                                             |
 | ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

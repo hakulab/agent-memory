@@ -120,7 +120,7 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
    - **Graduation candidates**: list mature memories as proposals with target destination and rationale without modifying repository files. A memory qualifies as a graduation candidate only when all of these hold:
 
      - Its kind is `feedback` or `user`.
-     - It contains no model- or snapshot-specific task evidence (those observations stay in project memory for `model-delegation`).
+     - It contains no model- or snapshot-specific task evidence (those observations stay in project memory).
      - It has proven durable across independent contexts (sessions from the same task do not establish broader applicability), or states an explicit user preference within the scope the user gave it.
      - It routes to the most specific canonical source file matching configured `[[graduation.targets]]`, and never targets a generated file.
      - It does not depend on private material when targeting a public repository (keep private-only rules in memory).
