@@ -5,7 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use indoc::{formatdoc, indoc};
+use indoc::{formatdoc, indoc, writedoc};
 use jiff::Timestamp;
 use serde::Serialize;
 
@@ -271,7 +271,9 @@ pub fn render_consolidation_prompt(
         _ = writeln!(out, "- Oversized topic files (> 8 KiB): {count}");
     }
 
-    out.push_str(&formatdoc! {"
+    _ = writedoc! {
+        out,
+        "
 
         ## Self-Cleaning Objectives
 
@@ -280,7 +282,8 @@ pub fn render_consolidation_prompt(
         3. Supersede outdated or contradicted memories so conflicting guidance does not remain active.
         4. Prune expired, stale, and one-off session notes that no longer earn their keep.
         5. Keep `MEMORY.md` under {md_max_lines} lines and {md_max_bytes} bytes with crisp one-line descriptions.
-    "});
+        "
+    };
 
     append_drifted_and_expired_sections(&mut out, verify, gc);
     append_oversized_section(&mut out, &health.oversized_memories);
@@ -347,6 +350,18 @@ pub(crate) fn find_oversized_memories(
     Ok(oversized)
 }
 
+pub(crate) fn find_all_oversized_memories(paths: &StorePaths) -> Result<Vec<OversizedMemory>> {
+    let mut oversized = find_oversized_memories(paths, MemoryScope::Project)?;
+    oversized.extend(find_oversized_memories(paths, MemoryScope::User)?);
+    oversized.sort_by(|left, right| {
+        right
+            .bytes
+            .cmp(&left.bytes)
+            .then_with(|| left.slug.cmp(&right.slug))
+    });
+    Ok(oversized)
+}
+
 fn compute_health(store: &Store, now: Timestamp) -> Result<StoreHealthSnapshot> {
     let project_memories = store.list(MemoryScope::Project)?;
     let user_memories = store.list(MemoryScope::User)?;
@@ -366,14 +381,7 @@ fn compute_health(store: &Store, now: Timestamp) -> Result<StoreHealthSnapshot> 
     }
 
     let project_memory_md = inspect_memory_md(&store.paths().memory_md(MemoryScope::Project))?;
-    let mut oversized_memories = find_oversized_memories(store.paths(), MemoryScope::Project)?;
-    oversized_memories.extend(find_oversized_memories(store.paths(), MemoryScope::User)?);
-    oversized_memories.sort_by(|left, right| {
-        right
-            .bytes
-            .cmp(&left.bytes)
-            .then_with(|| left.slug.cmp(&right.slug))
-    });
+    let oversized_memories = find_all_oversized_memories(store.paths())?;
 
     Ok(StoreHealthSnapshot {
         project_total: project_memories.len(),

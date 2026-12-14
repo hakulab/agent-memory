@@ -11,11 +11,12 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 
 /// Category of a memory entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryKind {
     User,
     Feedback,
+    #[default]
     Project,
     Reference,
 }
@@ -89,9 +90,10 @@ impl FromStr for MemoryScope {
 }
 
 /// Lifecycle state of a memory entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryStatus {
+    #[default]
     Active,
     Stale,
     Superseded,
@@ -165,7 +167,9 @@ impl VerifySpec {
 pub struct Frontmatter {
     pub name: String,
     pub description: String,
+    #[serde(default)]
     pub kind: MemoryKind,
+    #[serde(default)]
     pub status: MemoryStatus,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,

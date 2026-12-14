@@ -358,7 +358,7 @@ pub struct VerifyArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Update `verified_commit` to `HEAD` on clean memories.
+    /// Update `verify.commit` to `HEAD` on clean memories.
     #[arg(long)]
     pub refresh_commit: bool,
 }

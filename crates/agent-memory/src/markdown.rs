@@ -411,6 +411,25 @@ mod tests {
     }
 
     #[test]
+    fn parse_memory_defaults_omitted_kind_and_status() {
+        let raw = indoc! {r#"
+            ---
+            name: Hand-Authored Note
+            description: Omits kind and status
+            updated_at: "2026-02-01T10:30:00Z"
+            ---
+
+            Body text.
+        "#};
+
+        let parsed = parse_memory(MemoryScope::Project, "hand-authored", raw).unwrap();
+
+        assert_eq!(parsed.frontmatter.kind, MemoryKind::Project);
+        assert_eq!(parsed.frontmatter.status, MemoryStatus::Active);
+        assert_eq!(parsed.body, "Body text.\n");
+    }
+
+    #[test]
     fn parse_memory_rejects_missing_delimiters_invalid_yaml_and_bad_slug() {
         assert!(matches!(
             parse_memory(MemoryScope::Project, "Bad/Slug", "---\n---\n"),

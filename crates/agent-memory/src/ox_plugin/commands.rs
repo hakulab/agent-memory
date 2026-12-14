@@ -13,7 +13,7 @@ use super::protocol::{
 };
 use crate::config::{DreamConfig, load_config};
 use crate::dream::{
-    DreamPreflightOptions, OversizedMemory, find_oversized_memories, run_preflight,
+    DreamPreflightOptions, OversizedMemory, find_all_oversized_memories, run_preflight,
 };
 use crate::error::{Error, Result};
 use crate::fs_util::resolve_repo_root;
@@ -102,14 +102,7 @@ fn handle_memory_status(store: &Store, now: Timestamp) -> Result<PluginCommandOu
     let project = count_scope_memories(store, MemoryScope::Project, now)?;
     let user = count_scope_memories(store, MemoryScope::User, now)?;
     let dream = store.load_dream_state()?;
-    let mut oversized = find_oversized_memories(store.paths(), MemoryScope::Project)?;
-    oversized.extend(find_oversized_memories(store.paths(), MemoryScope::User)?);
-    oversized.sort_by(|left, right| {
-        right
-            .bytes
-            .cmp(&left.bytes)
-            .then_with(|| left.slug.cmp(&right.slug))
-    });
+    let oversized = find_all_oversized_memories(store.paths())?;
 
     Ok(PluginCommandOutput {
         content: render_memory_status(project, user, &dream, &oversized),
