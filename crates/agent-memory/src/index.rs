@@ -34,7 +34,6 @@ pub struct SearchQuery {
 /// Ranked search result returned by [`MemoryIndex::search`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct SearchHit {
-    pub id: String,
     pub slug: String,
     pub scope: MemoryScope,
     pub kind: MemoryKind,
@@ -43,7 +42,7 @@ pub struct SearchHit {
     pub description: String,
     pub tags: Vec<String>,
     pub updated_at: Timestamp,
-    pub expires: Option<Timestamp>,
+    pub expires_at: Option<Timestamp>,
     pub score: f64,
     pub snippet: Option<String>,
 }

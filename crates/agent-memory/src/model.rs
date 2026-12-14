@@ -1,4 +1,4 @@
-//! Core memory domain types, TTL parsing, and deterministic ID generation.
+//! Core memory domain types and TTL parsing.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -9,15 +9,15 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::fs_util::sha256_prefix;
 
-/// Semantic category of a memory entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+/// Category of a memory entry.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryKind {
-    Semantic,
-    Episodic,
+    User,
     Feedback,
+    #[default]
+    Project,
     Reference,
 }
 
@@ -25,9 +25,9 @@ impl MemoryKind {
     /// Returns the canonical snake-case string representation.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Semantic => "semantic",
-            Self::Episodic => "episodic",
+            Self::User => "user",
             Self::Feedback => "feedback",
+            Self::Project => "project",
             Self::Reference => "reference",
         }
     }
@@ -44,9 +44,9 @@ impl FromStr for MemoryKind {
 
     fn from_str(raw: &str) -> Result<Self> {
         match raw {
-            "semantic" => Ok(Self::Semantic),
-            "episodic" => Ok(Self::Episodic),
+            "user" => Ok(Self::User),
             "feedback" => Ok(Self::Feedback),
+            "project" => Ok(Self::Project),
             "reference" => Ok(Self::Reference),
             other => Err(Error::InvalidFrontmatter(format!("unknown kind: {other}"))),
         }
@@ -90,9 +90,10 @@ impl FromStr for MemoryScope {
 }
 
 /// Lifecycle state of a memory entry.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryStatus {
+    #[default]
     Active,
     Stale,
     Superseded,
@@ -133,82 +134,69 @@ impl FromStr for MemoryStatus {
     }
 }
 
-/// Record of a memory promoted into an instruction file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PromotionInfo {
-    pub target: String,
+/// Optional verification targets and last-verified metadata for a memory entry.
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VerifySpec {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub paths: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub symbols: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub pr_url: Option<String>,
+    pub commit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub promoted_at: Option<Timestamp>,
+    pub verified_at: Option<Timestamp>,
 }
 
-/// Record of a pending promotion or consolidation proposal.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProposalInfo {
-    pub id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub rationale: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub proposed_at: Option<Timestamp>,
+impl VerifySpec {
+    /// Returns `true` when no verification fields are populated.
+    pub fn is_empty(&self) -> bool {
+        self.paths.is_empty()
+            && self.symbols.is_empty()
+            && self.commit.is_none()
+            && self.verified_at.is_none()
+    }
+
+    /// Returns `true` when at least one deterministic verification check is configured.
+    pub fn has_checks(&self) -> bool {
+        !self.paths.is_empty() || !self.symbols.is_empty() || self.commit.is_some()
+    }
 }
 
 /// YAML frontmatter stored at the top of a memory Markdown file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frontmatter {
-    pub id: String,
     pub name: String,
     pub description: String,
+    #[serde(default)]
     pub kind: MemoryKind,
-    pub scope: MemoryScope,
+    #[serde(default)]
     pub status: MemoryStatus,
-
-    pub created_at: Timestamp,
-    pub updated_at: Timestamp,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub ttl: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub expires: Option<Timestamp>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub invalidated_at: Option<Timestamp>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub supersedes: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub superseded_by: Option<String>,
-
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub sources: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub verify_paths: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub verify_symbols: Vec<String>,
+    pub updated_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub verified_commit: Option<String>,
+    pub expires_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_verified: Option<Timestamp>,
-
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub promotion: Option<PromotionInfo>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub proposal: Option<ProposalInfo>,
+    pub superseded_by: Option<String>,
+    #[serde(default, skip_serializing_if = "VerifySpec::is_empty")]
+    pub verify: VerifySpec,
 }
 
-/// Full memory document pairing its slug, parsed frontmatter, and Markdown body.
+/// Full memory document pairing its slug, runtime scope, parsed frontmatter, and Markdown body.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Memory {
     pub slug: String,
+    pub scope: MemoryScope,
     pub frontmatter: Frontmatter,
     pub body: String,
 }
 
 impl Memory {
-    /// Returns `true` when `expires` is set and `now` is at or past that instant.
+    /// Returns `true` when `expires_at` is set and `now` is at or past that instant.
     pub fn is_expired(&self, now: Timestamp) -> bool {
         self.frontmatter
-            .expires
-            .is_some_and(|expires| now >= expires)
+            .expires_at
+            .is_some_and(|expires_at| now >= expires_at)
     }
 
     /// Returns [`MemoryStatus::Expired`] when active and past expiration, or the stored status.
@@ -241,10 +229,7 @@ pub struct NewMemory {
     pub body: String,
     pub ttl: Option<String>,
     pub tags: Vec<String>,
-    pub sources: Vec<String>,
-    pub verify_paths: Vec<String>,
-    pub verify_symbols: Vec<String>,
-    pub verified_commit: Option<String>,
+    pub verify: VerifySpec,
 }
 
 /// Partial update applied to an existing memory entry.
@@ -257,13 +242,10 @@ pub struct MemoryPatch {
     pub body: Option<String>,
     pub ttl: Option<Option<String>>,
     pub tags: Option<Vec<String>>,
-    pub sources: Option<Vec<String>>,
     pub verify_paths: Option<Vec<String>>,
     pub verify_symbols: Option<Vec<String>>,
     pub verified_commit: Option<Option<String>>,
-    pub last_verified: Option<Option<Timestamp>>,
-    pub promotion: Option<Option<PromotionInfo>>,
-    pub proposal: Option<Option<ProposalInfo>>,
+    pub verified_at: Option<Option<Timestamp>>,
 }
 
 /// Parses a positive duration string in `<n>h`, `<n>d`, or `<n>w` format.
@@ -298,61 +280,42 @@ pub fn parse_ttl(input: &str) -> Result<SignedDuration> {
     Ok(SignedDuration::from_secs(secs))
 }
 
-/// Generates a deterministic `mem_<sha256_12>` identifier from creation time and slug.
-pub fn generate_memory_id(created_at: Timestamp, slug: &str) -> String {
-    let nanos = created_at.as_nanosecond();
-    let payload = format!("{nanos}:{slug}");
-    let suffix = sha256_prefix(payload.as_bytes(), 12);
-    format!("mem_{suffix}")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn effective_status_transitions_active_to_expired_at_boundary() {
-        let created: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
-        let expires: Timestamp = "2026-01-02T00:00:00Z".parse().unwrap();
+        let updated: Timestamp = "2026-01-01T00:00:00Z".parse().unwrap();
+        let expires_at: Timestamp = "2026-01-02T00:00:00Z".parse().unwrap();
         let before: Timestamp = "2026-01-01T23:59:59Z".parse().unwrap();
         let memory = Memory {
             slug: "ephemeral-note".to_owned(),
+            scope: MemoryScope::Project,
             frontmatter: Frontmatter {
-                id: generate_memory_id(created, "ephemeral-note"),
                 name: "Ephemeral note".to_owned(),
                 description: "Expires after one day".to_owned(),
-                kind: MemoryKind::Episodic,
-                scope: MemoryScope::Project,
+                kind: MemoryKind::Project,
                 status: MemoryStatus::Active,
-                created_at: created,
-                updated_at: created,
-                ttl: Some("1d".to_owned()),
-                expires: Some(expires),
-                invalidated_at: None,
-                supersedes: None,
-                superseded_by: None,
                 tags: Vec::new(),
-                sources: Vec::new(),
-                verify_paths: Vec::new(),
-                verify_symbols: Vec::new(),
-                verified_commit: None,
-                last_verified: None,
-                promotion: None,
-                proposal: None,
+                updated_at: updated,
+                expires_at: Some(expires_at),
+                superseded_by: None,
+                verify: VerifySpec::default(),
             },
             body: String::new(),
         };
 
         assert!(!memory.is_expired(before));
         assert_eq!(memory.effective_status(before), MemoryStatus::Active);
-        assert!(memory.is_expired(expires));
-        assert_eq!(memory.effective_status(expires), MemoryStatus::Expired);
+        assert!(memory.is_expired(expires_at));
+        assert_eq!(memory.effective_status(expires_at), MemoryStatus::Expired);
 
         for status in [MemoryStatus::Stale, MemoryStatus::Superseded] {
             let mut non_active = memory.clone();
             non_active.frontmatter.status = status;
 
-            assert_eq!(non_active.effective_status(expires), status);
+            assert_eq!(non_active.effective_status(expires_at), status);
         }
     }
 
@@ -407,19 +370,5 @@ mod tests {
                 "expected InvalidTtl for `{input}`, got {result:?}"
             );
         }
-    }
-
-    #[test]
-    fn generate_memory_id_is_deterministic_and_prefixed() {
-        let ts: Timestamp = "2026-01-15T12:00:00Z".parse().unwrap();
-
-        let first = generate_memory_id(ts, "cache-invalidation");
-        let second = generate_memory_id(ts, "cache-invalidation");
-        let different = generate_memory_id(ts, "other-slug");
-
-        assert_eq!(first, second);
-        assert_ne!(first, different);
-        assert!(first.starts_with("mem_"));
-        assert_eq!(first.len(), 16);
     }
 }

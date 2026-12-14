@@ -25,8 +25,8 @@ pub use config::{
     load_config_from_paths,
 };
 pub use dream::{
-    BackupReport, DreamPreflightOptions, DreamPreflightReport, MemoryMdHealth, StoreHealthSnapshot,
-    complete_dream, create_backup, render_consolidation_prompt, run_preflight,
+    BackupReport, DreamPreflightOptions, DreamPreflightReport, MemoryMdHealth, OversizedMemory,
+    StoreHealthSnapshot, complete_dream, create_backup, render_consolidation_prompt, run_preflight,
 };
 pub use error::{Error, Result};
 pub use gc::{GcAction, GcEntry, GcOptions, GcReport, run_gc};
@@ -36,12 +36,12 @@ pub use hooks::{
 };
 pub use index::{MemoryIndex, SearchHit, SearchQuery, SyncReport};
 pub use markdown::{
-    MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, parse_memory, render_memory, render_memory_md,
-    slugify, validate_slug,
+    MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, OVERSIZED_MEMORY_BYTES, parse_memory, render_memory,
+    render_memory_md, slugify, validate_slug,
 };
 pub use model::{
-    Frontmatter, Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory,
-    PromotionInfo, ProposalInfo, generate_memory_id, parse_ttl,
+    Frontmatter, Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, VerifySpec,
+    parse_ttl,
 };
 pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git_remote};
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};

@@ -4,13 +4,13 @@
 
 ## Shared Memory Tools
 
-Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same seven tools over newline-delimited JSON-RPC on stdio (implemented in [`tools.rs`](../../crates/agent-memory/src/tools.rs)):
+Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same seven tools over newline-delimited JSON-RPC on stdio (implemented in [`tools.rs`][tools-rs]):
 
 | Tool               | Purpose                                                                       |
 | ------------------ | ----------------------------------------------------------------------------- |
 | `memory_list`      | List memories filtered by scope, kind, status, and expiration.                |
 | `memory_read`      | Read a memory entry by slug and optional scope.                               |
-| `memory_write`     | Create or update a memory with tags, sources, TTL, and verify targets.        |
+| `memory_write`     | Create or update a memory with tags, TTL, and verify targets.                 |
 | `memory_supersede` | Mark an existing memory superseded and write its linked replacement.          |
 | `memory_search`    | Run full-text FTS5 search with BM25 ranking and scope, kind, and tag filters. |
 | `memory_verify`    | Verify tracked paths, symbols, and commits against the working tree.          |
@@ -57,17 +57,17 @@ You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to
 
 - **Slash commands (`command/invoke`)**:
 
-  - `/memory [status | list | search <query> | verify]` (defaults to `status`): inspect counts and dream state, list active memories, search via FTS5, or verify tracked targets.
+  - `/memory [status | list | search <query> | verify]` (defaults to `status`): inspect counts, oversized (`> 8 KiB`) topic advisories, and dream state, list active memories, search via FTS5, or verify tracked targets.
   - `/dream [status | run]` (defaults to `status`): check auto-dream gate readiness and lock state, or run zero-token preflight and return the consolidation prompt.
 
 ### `[plugins.config]` Keys
 
-Supported keys in `initialize` `params.config` (defined in [`ox_plugin/protocol.rs`](../../crates/agent-memory/src/ox_plugin/protocol.rs)):
+Supported keys in `initialize` `params.config` (defined in [`ox_plugin/protocol.rs`][ox-plugin-protocol-rs]):
 
-| Key                   | Type    | Behavior                                                  |
-| --------------------- | ------- | --------------------------------------------------------- |
-| `auto_dream_sessions` | integer | Overrides `dream.min_sessions` for gate evaluation.       |
-| `auto_dream_hours`    | integer | Overrides `dream.min_interval_hours` for gate evaluation. |
+| Key                   | Type      | Description                                              |
+| --------------------- | --------- | -------------------------------------------------------- |
+| `auto_dream_sessions` | `integer` | Overrides `dream.min_sessions` for gate evaluation       |
+| `auto_dream_hours`    | `integer` | Overrides `dream.min_interval_hours` for gate evaluation |
 
 ## Lifecycle Hooks (`agent-memory hook`)
 
@@ -84,4 +84,7 @@ Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--ev
 | Skill            | Path                             | Purpose                                                                                                                                                             |
 | ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `memory-dream`   | `skills/memory-dream/SKILL.md`   | Runs three-layer Auto-Dream consolidation: `dream --preflight`, model-driven read-only transcript inspection, shrink-or-hold consolidation, and `dream --complete`. |
-| `memory-migrate` | `skills/memory-migrate/SKILL.md` | Incrementally migrates durable memories from Claude Code, Pi / OMP, Codex, OpenCode, DeepSeek Harness (DSH), and legacy `ox` stores.                                |
+| `memory-migrate` | `skills/memory-migrate/SKILL.md` | Incrementally migrates durable memories from Claude Code, Pi / OMP, Codex, OpenCode, and DeepSeek Harness (DSH) stores.                                             |
+
+[ox-plugin-protocol-rs]: ../../crates/agent-memory/src/ox_plugin/protocol.rs
+[tools-rs]: ../../crates/agent-memory/src/tools.rs

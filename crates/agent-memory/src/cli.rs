@@ -110,18 +110,18 @@ impl From<ScopeArg> for MemoryScope {
 /// CLI kind argument mapping to [`MemoryKind`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum KindArg {
-    Semantic,
-    Episodic,
+    User,
     Feedback,
+    Project,
     Reference,
 }
 
 impl From<KindArg> for MemoryKind {
     fn from(value: KindArg) -> Self {
         match value {
-            KindArg::Semantic => Self::Semantic,
-            KindArg::Episodic => Self::Episodic,
+            KindArg::User => Self::User,
             KindArg::Feedback => Self::Feedback,
+            KindArg::Project => Self::Project,
             KindArg::Reference => Self::Reference,
         }
     }
@@ -201,7 +201,7 @@ pub struct WriteArgs {
     #[arg(long)]
     pub description: Option<String>,
 
-    /// Knowledge kind (defaults to `semantic` when creating).
+    /// Memory kind (defaults to `project` when creating).
     #[arg(long, value_enum)]
     pub kind: Option<KindArg>,
 
@@ -220,10 +220,6 @@ pub struct WriteArgs {
     /// Tag to attach to the memory (repeatable, replaces existing tags on update).
     #[arg(long = "tag", value_name = "TAG")]
     pub tags: Vec<String>,
-
-    /// Source URL, session ID, or citation for the memory (repeatable).
-    #[arg(long = "source", value_name = "SOURCE")]
-    pub sources: Vec<String>,
 
     /// Repository-relative file path to verify for drift (repeatable).
     #[arg(long = "verify-path", value_name = "PATH")]
@@ -268,8 +264,8 @@ pub struct SupersedeArgs {
     #[arg(long)]
     pub description: String,
 
-    /// Knowledge kind for the replacement memory.
-    #[arg(long, value_enum, default_value_t = KindArg::Semantic)]
+    /// Memory kind for the replacement memory.
+    #[arg(long, value_enum, default_value_t = KindArg::Project)]
     pub kind: KindArg,
 
     /// Relative expiration duration for the replacement memory.
@@ -279,10 +275,6 @@ pub struct SupersedeArgs {
     /// Tag to attach to the replacement memory (repeatable).
     #[arg(long = "tag", value_name = "TAG")]
     pub tags: Vec<String>,
-
-    /// Source URL, session ID, or citation for the replacement memory (repeatable).
-    #[arg(long = "source", value_name = "SOURCE")]
-    pub sources: Vec<String>,
 
     /// Repository-relative file path to verify for drift (repeatable).
     #[arg(long = "verify-path", value_name = "PATH")]
@@ -366,7 +358,7 @@ pub struct VerifyArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Update `verified_commit` to `HEAD` on clean memories.
+    /// Update `verify.commit` to `HEAD` on clean memories.
     #[arg(long)]
     pub refresh_commit: bool,
 }

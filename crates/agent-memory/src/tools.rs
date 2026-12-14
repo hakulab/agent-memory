@@ -154,7 +154,7 @@ pub(super) struct WriteToolArgs {
     pub(super) name: Option<String>,
     /// Short summary for index and search. Required when creating.
     pub(super) description: Option<String>,
-    /// Memory category. Defaults to `semantic` when creating, or keeps the existing kind.
+    /// Memory category. Defaults to `project` when creating, or keeps the existing kind.
     pub(super) kind: Option<MemoryKind>,
     /// Storage scope. Defaults to `project`.
     pub(super) scope: Option<MemoryScope>,
@@ -162,13 +162,11 @@ pub(super) struct WriteToolArgs {
     pub(super) body: Option<String>,
     /// Expiration duration such as 24h, 7d, or 2w.
     pub(super) ttl: Option<String>,
-    /// Remove TTL and expiration when updating an existing memory.
+    /// Remove expiration when updating an existing memory.
     #[serde(default)]
     pub(super) clear_ttl: bool,
     /// Tags attached to the memory.
     pub(super) tags: Option<Vec<String>>,
-    /// Source references supporting the memory.
-    pub(super) sources: Option<Vec<String>>,
     /// Repository-relative paths checked by `memory_verify`.
     pub(super) verify_paths: Option<Vec<String>>,
     /// Fixed symbol strings checked by `memory_verify`.
@@ -192,7 +190,7 @@ pub(super) struct SupersedeToolArgs {
     pub(super) name: String,
     /// Short summary of the replacement memory.
     pub(super) description: String,
-    /// Category of the replacement memory. Defaults to `semantic`.
+    /// Category of the replacement memory. Defaults to `project`.
     pub(super) kind: Option<MemoryKind>,
     /// Markdown body of the replacement memory.
     pub(super) body: Option<String>,
@@ -201,9 +199,6 @@ pub(super) struct SupersedeToolArgs {
     /// Tags attached to the replacement memory.
     #[serde(default)]
     pub(super) tags: Vec<String>,
-    /// Source references for the replacement memory.
-    #[serde(default)]
-    pub(super) sources: Vec<String>,
     /// Repository-relative paths checked by `memory_verify`.
     #[serde(default)]
     pub(super) verify_paths: Vec<String>,
@@ -245,10 +240,10 @@ pub(super) struct VerifyToolArgs {
     pub(super) slug: Option<String>,
     /// Restrict verification to a single scope.
     pub(super) scope: Option<MemoryScope>,
-    /// Persist stale status on drifted entries and update `last_verified` on clean entries.
+    /// Persist stale status on drifted entries and update `verify.verified_at` on clean entries.
     #[serde(default)]
     pub(super) mark_stale: bool,
-    /// Update `verified_commit` to HEAD on clean entries when `mark_stale` is true.
+    /// Update `verify.commit` to HEAD on clean entries when `mark_stale` is true.
     #[serde(default)]
     pub(super) refresh_commit: bool,
 }

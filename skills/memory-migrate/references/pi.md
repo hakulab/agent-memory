@@ -19,11 +19,11 @@ Check both user-global and project-local locations:
 
 ## Kind and Scope Mapping
 
-| Source Artifact                                     | `agent-memory` `kind`    | Default `scope` | Notes                                         |
-| --------------------------------------------------- | ------------------------ | --------------- | --------------------------------------------- |
-| Personal rules in `~/.omp/agent/` or `~/.pi/agent/` | `feedback` or `semantic` | `user`          | Use `feedback` for behavioral corrections     |
-| Project notes in `.omp/`, `.pi/`, or `.agents/`     | `semantic`               | `project`       | Use `reference` for links to external systems |
-| Time-bounded task or debugging notes                | `episodic`               | `project`       | Attach `--ttl` (such as `14d` or `30d`)       |
+| Source Artifact                                     | `agent-memory` `kind` | Default `scope` | Notes                                         |
+| --------------------------------------------------- | --------------------- | --------------- | --------------------------------------------- |
+| Personal rules in `~/.omp/agent/` or `~/.pi/agent/` | `feedback` or `user`  | `user`          | Use `feedback` for behavioral corrections     |
+| Project notes in `.omp/`, `.pi/`, or `.agents/`     | `project`             | `project`       | Use `reference` for links to external systems |
+| Time-bounded task or debugging notes                | `project`             | `project`       | Attach `--ttl` (such as `14d` or `30d`)       |
 
 ## What to Migrate and What to Leave in Place
 
@@ -39,7 +39,4 @@ Check both user-global and project-local locations:
 
 ## Provenance
 
-Attach these flags on every migrated entry:
-
-- `--tag migrated-from-pi-omp`
-- `--source pi-omp:<path>` (use `~` for `$HOME` prefixes, for example `pi-omp:~/.omp/agent/AGENTS.md`)
+Attach `--tag migrated-from-pi` on every migrated entry, preserving any useful topic tags.

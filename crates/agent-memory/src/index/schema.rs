@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::error::Result;
 
-pub(super) const SCHEMA_VERSION: i32 = 2;
+pub(super) const SCHEMA_VERSION: i32 = 3;
 
 const PRAGMAS_SQL: &str = indoc! {"
     PRAGMA journal_mode = WAL;
@@ -24,7 +24,6 @@ const DROP_SCHEMA_SQL: &str = indoc! {"
 const SCHEMA_SQL: &str = indoc! {"
     CREATE TABLE memories (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        memory_id TEXT NOT NULL,
         scope TEXT NOT NULL,
         slug TEXT NOT NULL,
         name TEXT NOT NULL,
@@ -35,11 +34,10 @@ const SCHEMA_SQL: &str = indoc! {"
         tags_json TEXT NOT NULL,
         verify_symbols TEXT NOT NULL,
         body TEXT NOT NULL,
-        created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL,
         updated_at_ms INTEGER NOT NULL,
-        expires TEXT,
-        expires_ms INTEGER,
+        expires_at TEXT,
+        expires_at_ms INTEGER,
         file_mtime_ns INTEGER NOT NULL,
         file_size INTEGER NOT NULL,
         content_sha256 TEXT NOT NULL,
@@ -83,18 +81,17 @@ const SCHEMA_SQL: &str = indoc! {"
 
 pub(super) const UPSERT_ROW_SQL: &str = indoc! {"
     INSERT INTO memories (
-        memory_id, scope, slug, name, description, kind, status,
+        scope, slug, name, description, kind, status,
         tags, tags_json, verify_symbols, body,
-        created_at, updated_at, updated_at_ms, expires, expires_ms,
+        updated_at, updated_at_ms, expires_at, expires_at_ms,
         file_mtime_ns, file_size, content_sha256
     ) VALUES (
-        ?1, ?2, ?3, ?4, ?5, ?6, ?7,
-        ?8, ?9, ?10, ?11,
-        ?12, ?13, ?14, ?15, ?16,
-        ?17, ?18, ?19
+        ?1, ?2, ?3, ?4, ?5, ?6,
+        ?7, ?8, ?9, ?10,
+        ?11, ?12, ?13, ?14,
+        ?15, ?16, ?17
     )
     ON CONFLICT(scope, slug) DO UPDATE SET
-        memory_id = excluded.memory_id,
         name = excluded.name,
         description = excluded.description,
         kind = excluded.kind,
@@ -103,11 +100,10 @@ pub(super) const UPSERT_ROW_SQL: &str = indoc! {"
         tags_json = excluded.tags_json,
         verify_symbols = excluded.verify_symbols,
         body = excluded.body,
-        created_at = excluded.created_at,
         updated_at = excluded.updated_at,
         updated_at_ms = excluded.updated_at_ms,
-        expires = excluded.expires,
-        expires_ms = excluded.expires_ms,
+        expires_at = excluded.expires_at,
+        expires_at_ms = excluded.expires_at_ms,
         file_mtime_ns = excluded.file_mtime_ns,
         file_size = excluded.file_size,
         content_sha256 = excluded.content_sha256"

@@ -12,7 +12,9 @@ use super::protocol::{
     PluginConfigInput,
 };
 use crate::config::{DreamConfig, load_config};
-use crate::dream::{DreamPreflightOptions, run_preflight};
+use crate::dream::{
+    DreamPreflightOptions, OversizedMemory, find_all_oversized_memories, run_preflight,
+};
 use crate::error::{Error, Result};
 use crate::fs_util::resolve_repo_root;
 use crate::hooks::evaluate_gates;
@@ -100,9 +102,10 @@ fn handle_memory_status(store: &Store, now: Timestamp) -> Result<PluginCommandOu
     let project = count_scope_memories(store, MemoryScope::Project, now)?;
     let user = count_scope_memories(store, MemoryScope::User, now)?;
     let dream = store.load_dream_state()?;
+    let oversized = find_all_oversized_memories(store.paths())?;
 
     Ok(PluginCommandOutput {
-        content: render_memory_status(project, user, &dream),
+        content: render_memory_status(project, user, &dream, &oversized),
         description: Some("Memory store status".to_owned()),
         mode: PluginCommandOutputMode::Markdown,
     })
@@ -308,7 +311,12 @@ pub(super) fn count_all_memories(store: &Store, now: Timestamp) -> Result<Memory
     Ok(counts)
 }
 
-fn render_memory_status(project: MemoryCounts, user: MemoryCounts, dream: &DreamState) -> String {
+fn render_memory_status(
+    project: MemoryCounts,
+    user: MemoryCounts,
+    dream: &DreamState,
+    oversized: &[OversizedMemory],
+) -> String {
     let project_total = project.total();
     let project_active = project.active;
     let project_stale = project.stale;
@@ -325,13 +333,29 @@ fn render_memory_status(project: MemoryCounts, user: MemoryCounts, dream: &Dream
         .last_consolidated_at
         .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
 
-    formatdoc! {"
+    let mut out = formatdoc! {"
         ## Memory Status
 
         - **Project**: {project_total} total ({project_active} active, {project_stale} stale, {project_superseded} superseded, {project_expired} expired)
         - **User**: {user_total} total ({user_active} active, {user_stale} stale, {user_superseded} superseded, {user_expired} expired)
         - **Dream**: {sessions_since_last} sessions since last consolidation, {consolidated_count} completed (last: {last_consolidated})
-    "}
+    "};
+
+    if !oversized.is_empty() {
+        let items: Vec<String> = oversized
+            .iter()
+            .map(|entry| {
+                let slug = &entry.slug;
+                let scope = entry.scope;
+                let bytes = entry.bytes;
+                format!("`{slug}` ({scope}, {bytes}B)")
+            })
+            .collect();
+        let joined = items.join(", ");
+        _ = writeln!(out, "- **Oversized (> 8 KiB)**: {joined}");
+    }
+
+    out
 }
 
 fn render_memory_list(memories: &[Memory]) -> String {
@@ -342,7 +366,7 @@ fn render_memory_list(memories: &[Memory]) -> String {
     let mut out = String::from("## Active Memories\n\n");
     for memory in memories {
         let slug = &memory.slug;
-        let scope = memory.frontmatter.scope;
+        let scope = memory.scope;
         let kind = memory.frontmatter.kind;
         let description = &memory.frontmatter.description;
         _ = writeln!(out, "- `{slug}` ({scope}, `{kind}`): {description}");

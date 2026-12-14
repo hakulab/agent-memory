@@ -113,10 +113,10 @@ pub fn verify_store(store: &Store, options: &VerifyOptions) -> Result<VerifyRepo
                 if options.apply {
                     let should_refresh = options.refresh_commit
                         && head_commit.is_some()
-                        && (memory.frontmatter.verified_commit.is_some()
-                            || !memory.frontmatter.verify_paths.is_empty());
+                        && (memory.frontmatter.verify.commit.is_some()
+                            || !memory.frontmatter.verify.paths.is_empty());
                     store.record_verification(
-                        memory.frontmatter.scope,
+                        memory.scope,
                         &memory.slug,
                         options.now,
                         if should_refresh {
@@ -132,12 +132,12 @@ pub fn verify_store(store: &Store, options: &VerifyOptions) -> Result<VerifyRepo
                 report.drifted += 1;
                 if options.apply {
                     store.invalidate_at_without_rebuild(
-                        memory.frontmatter.scope,
+                        memory.scope,
                         &memory.slug,
                         MemoryStatus::Stale,
                         options.now,
                     )?;
-                    dirty_scopes.insert(memory.frontmatter.scope);
+                    dirty_scopes.insert(memory.scope);
                 }
             }
             VerifyOutcome::Skipped => {
@@ -162,15 +162,12 @@ pub fn verify_memory(
     head_commit: Option<&str>,
     now: Timestamp,
 ) -> VerifyEntry {
-    let fm = &memory.frontmatter;
-    let has_checks = !fm.verify_paths.is_empty()
-        || !fm.verify_symbols.is_empty()
-        || fm.verified_commit.is_some();
+    let verify = &memory.frontmatter.verify;
 
-    if memory.effective_status(now) != MemoryStatus::Active || !has_checks {
+    if memory.effective_status(now) != MemoryStatus::Active || !verify.has_checks() {
         return VerifyEntry {
             slug: memory.slug.clone(),
-            scope: fm.scope,
+            scope: memory.scope,
             outcome: VerifyOutcome::Skipped,
             reasons: Vec::new(),
         };
@@ -186,16 +183,16 @@ pub fn verify_memory(
             });
             return VerifyEntry {
                 slug: memory.slug.clone(),
-                scope: fm.scope,
+                scope: memory.scope,
                 outcome: VerifyOutcome::Drifted,
                 reasons,
             };
         }
     };
 
-    let valid_paths = verify_paths(&canonical_root, &fm.verify_paths, &mut reasons);
+    let valid_paths = verify_paths(&canonical_root, &verify.paths, &mut reasons);
 
-    if let Some(commit) = &fm.verified_commit {
+    if let Some(commit) = &verify.commit {
         verify_commit(
             &canonical_root,
             commit,
@@ -205,12 +202,12 @@ pub fn verify_memory(
         );
     }
 
-    if !fm.verify_symbols.is_empty() {
+    if !verify.symbols.is_empty() {
         verify_symbols(
             &canonical_root,
-            &fm.verify_paths,
+            &verify.paths,
             &valid_paths,
-            &fm.verify_symbols,
+            &verify.symbols,
             head_commit.is_some(),
             &mut reasons,
         );
@@ -224,7 +221,7 @@ pub fn verify_memory(
 
     VerifyEntry {
         slug: memory.slug.clone(),
-        scope: fm.scope,
+        scope: memory.scope,
         outcome,
         reasons,
     }
@@ -540,7 +537,7 @@ mod tests {
     use std::os::unix::fs::symlink;
 
     use super::*;
-    use crate::model::{MemoryKind, NewMemory};
+    use crate::model::{MemoryKind, NewMemory, VerifySpec};
     use crate::test_support::test_store;
 
     fn run_git(dir: &Path, args: &[&str]) -> String {
@@ -578,15 +575,17 @@ mod tests {
                 slug: Some(slug.to_owned()),
                 name: format!("Memory {slug}"),
                 description: "Verification test entry".to_owned(),
-                kind: MemoryKind::Semantic,
+                kind: MemoryKind::Project,
                 scope: MemoryScope::Project,
                 body: "Details.\n".to_owned(),
                 ttl: None,
                 tags: Vec::new(),
-                sources: Vec::new(),
-                verify_paths: verify_paths.into_iter().map(str::to_owned).collect(),
-                verify_symbols: verify_symbols.into_iter().map(str::to_owned).collect(),
-                verified_commit: verified_commit.map(str::to_owned),
+                verify: VerifySpec {
+                    paths: verify_paths.into_iter().map(str::to_owned).collect(),
+                    symbols: verify_symbols.into_iter().map(str::to_owned).collect(),
+                    commit: verified_commit.map(str::to_owned),
+                    verified_at: None,
+                },
             })
             .unwrap()
     }
@@ -631,9 +630,9 @@ mod tests {
             updated.frontmatter.updated_at,
             seeded.frontmatter.updated_at
         );
-        assert_eq!(updated.frontmatter.last_verified, Some(now));
+        assert_eq!(updated.frontmatter.verify.verified_at, Some(now));
         assert_eq!(
-            updated.frontmatter.verified_commit.as_deref(),
+            updated.frontmatter.verify.commit.as_deref(),
             Some(head.as_str())
         );
     }
@@ -690,7 +689,6 @@ mod tests {
 
         let after = store.get(MemoryScope::Project, "drifted-entry").unwrap();
         assert_eq!(after.frontmatter.status, MemoryStatus::Stale);
-        assert!(after.frontmatter.invalidated_at.is_some());
     }
 
     #[test]

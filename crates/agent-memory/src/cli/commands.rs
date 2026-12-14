@@ -14,8 +14,8 @@ use crate::cli::{
 };
 use crate::config::load_config;
 use crate::dream::{
-    DreamPreflightOptions, complete_dream, inspect_memory_md as inspect_memory_md_health,
-    run_preflight,
+    DreamPreflightOptions, OversizedMemory, complete_dream, find_oversized_memories,
+    inspect_memory_md as inspect_memory_md_health, run_preflight,
 };
 use crate::error::{Error, Result};
 use crate::fs_util::resolve_repo_root;
@@ -25,7 +25,7 @@ use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{parse_memory, slugify, validate_slug};
 use crate::mcp;
 use crate::model::{
-    Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, parse_ttl,
+    Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, VerifySpec, parse_ttl,
 };
 use crate::ox_plugin;
 use crate::paths::StorePaths;
@@ -55,9 +55,9 @@ pub(crate) struct IndexOutput {
 
 #[derive(Debug, Default, Serialize)]
 pub(crate) struct KindCounts {
-    pub semantic: usize,
-    pub episodic: usize,
+    pub user: usize,
     pub feedback: usize,
+    pub project: usize,
     pub reference: usize,
 }
 
@@ -86,6 +86,8 @@ pub(crate) struct ScopeStatus {
     pub by_status: StatusCounts,
     pub expired_unmarked: usize,
     pub memory_md: MemoryMdStatus,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub oversized: Vec<OversizedMemory>,
 }
 
 #[derive(Debug, Serialize)]
@@ -175,7 +177,7 @@ pub(crate) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
         return Ok(());
     }
 
-    let memory = parse_memory(&args.slug, &raw)?;
+    let memory = parse_memory(scope, &args.slug, &raw)?;
     output::print_read(&memory, Timestamp::now(), ctx.json)
 }
 
@@ -233,7 +235,6 @@ fn write_update(
         body,
         ttl,
         tags: (!args.tags.is_empty()).then_some(args.tags),
-        sources: (!args.sources.is_empty()).then_some(args.sources),
         verify_paths: (!args.verify_paths.is_empty()).then_some(args.verify_paths),
         verify_symbols: (!args.verify_symbols.is_empty()).then_some(args.verify_symbols),
         verified_commit: args.verified_commit.map(Some),
@@ -255,15 +256,17 @@ fn write_create(
         slug: Some(slug),
         name,
         description,
-        kind: args.kind.map_or(MemoryKind::Semantic, MemoryKind::from),
+        kind: args.kind.map_or(MemoryKind::Project, MemoryKind::from),
         scope,
         body: body.unwrap_or_default(),
         ttl: args.ttl,
         tags: args.tags,
-        sources: args.sources,
-        verify_paths: args.verify_paths,
-        verify_symbols: args.verify_symbols,
-        verified_commit: args.verified_commit,
+        verify: VerifySpec {
+            paths: args.verify_paths,
+            symbols: args.verify_symbols,
+            commit: args.verified_commit,
+            verified_at: None,
+        },
     };
     store.create(input)
 }
@@ -282,10 +285,12 @@ pub(crate) fn supersede(ctx: &CliContext, args: SupersedeArgs) -> Result<()> {
         body,
         ttl: args.ttl,
         tags: args.tags,
-        sources: args.sources,
-        verify_paths: args.verify_paths,
-        verify_symbols: args.verify_symbols,
-        verified_commit: args.verified_commit,
+        verify: VerifySpec {
+            paths: args.verify_paths,
+            symbols: args.verify_symbols,
+            commit: args.verified_commit,
+            verified_at: None,
+        },
     };
 
     let (superseded, replacement) = store.supersede(scope, &args.old_slug, replacement)?;
@@ -509,9 +514,9 @@ fn inspect_scope_readonly(
 
     for memory in &memories {
         match memory.frontmatter.kind {
-            MemoryKind::Semantic => by_kind.semantic += 1,
-            MemoryKind::Episodic => by_kind.episodic += 1,
+            MemoryKind::User => by_kind.user += 1,
             MemoryKind::Feedback => by_kind.feedback += 1,
+            MemoryKind::Project => by_kind.project += 1,
             MemoryKind::Reference => by_kind.reference += 1,
         }
 
@@ -529,6 +534,7 @@ fn inspect_scope_readonly(
 
     let md_path = paths.memory_md(scope);
     let md_health = inspect_memory_md_health(&md_path)?;
+    let oversized = find_oversized_memories(paths, scope)?;
     let memory_md = MemoryMdStatus {
         path: md_path,
         exists: md_health.exists,
@@ -543,6 +549,7 @@ fn inspect_scope_readonly(
         by_status,
         expired_unmarked,
         memory_md,
+        oversized,
     })
 }
 

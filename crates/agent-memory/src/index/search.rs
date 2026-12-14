@@ -23,8 +23,8 @@ const INDEXED_COLUMNS: [(&str, f64); 5] = [
 ];
 
 const SEARCH_FTS_SELECT_SQL: &str = indoc! {"
-    SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description,
-           m.tags_json, m.updated_at, m.expires,
+    SELECT m.slug, m.scope, m.kind, m.status, m.name, m.description,
+           m.tags_json, m.updated_at, m.expires_at,
            -bm25(memories_fts, 10.0, 8.0, 5.0, 4.0, 1.0) AS score,
            snippet(memories_fts, -1, '[', ']', '...', 16) AS snippet
     FROM memories_fts
@@ -33,16 +33,16 @@ const SEARCH_FTS_SELECT_SQL: &str = indoc! {"
 };
 
 const SEARCH_BROWSE_SELECT_SQL: &str = indoc! {"
-    SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description,
-           m.tags_json, m.updated_at, m.expires,
+    SELECT m.slug, m.scope, m.kind, m.status, m.name, m.description,
+           m.tags_json, m.updated_at, m.expires_at,
            0.0 AS score, NULL AS snippet
     FROM memories m
     WHERE 1 = 1"
 };
 
 const SEARCH_LIKE_SELECT_PREFIX_SQL: &str = indoc! {"
-    SELECT m.memory_id, m.slug, m.scope, m.kind, m.status, m.name, m.description,
-           m.tags_json, m.updated_at, m.expires,
+    SELECT m.slug, m.scope, m.kind, m.status, m.name, m.description,
+           m.tags_json, m.updated_at, m.expires_at,
            ("
 };
 
@@ -111,7 +111,9 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64, limit: usize) -> (String, 
     append_in_clause(&mut sql, &mut values, "m.status", &statuses);
 
     if !query.include_expired {
-        sql.push_str(" AND (m.status != 'active' OR m.expires_ms IS NULL OR m.expires_ms >= ?)");
+        sql.push_str(
+            " AND (m.status != 'active' OR m.expires_at_ms IS NULL OR m.expires_at_ms >= ?)",
+        );
         values.push(Value::Integer(now_ms));
     }
 
@@ -217,7 +219,6 @@ fn append_in_clause(sql: &mut String, values: &mut Vec<Value>, column: &str, ite
 }
 
 struct RawHit {
-    id: String,
     slug: String,
     scope: String,
     kind: String,
@@ -226,25 +227,24 @@ struct RawHit {
     description: String,
     tags_json: String,
     updated_at: String,
-    expires: Option<String>,
+    expires_at: Option<String>,
     rank_score: f64,
     snippet: Option<String>,
 }
 
 fn read_raw_hit(row: &Row<'_>) -> rusqlite::Result<RawHit> {
     Ok(RawHit {
-        id: row.get(0)?,
-        slug: row.get(1)?,
-        scope: row.get(2)?,
-        kind: row.get(3)?,
-        status: row.get(4)?,
-        name: row.get(5)?,
-        description: row.get(6)?,
-        tags_json: row.get(7)?,
-        updated_at: row.get(8)?,
-        expires: row.get(9)?,
-        rank_score: row.get(10)?,
-        snippet: row.get(11)?,
+        slug: row.get(0)?,
+        scope: row.get(1)?,
+        kind: row.get(2)?,
+        status: row.get(3)?,
+        name: row.get(4)?,
+        description: row.get(5)?,
+        tags_json: row.get(6)?,
+        updated_at: row.get(7)?,
+        expires_at: row.get(8)?,
+        rank_score: row.get(9)?,
+        snippet: row.get(10)?,
     })
 }
 
@@ -266,9 +266,9 @@ fn decode_search_hit(
     let kind: MemoryKind = raw.kind.parse()?;
     let mut status: MemoryStatus = raw.status.parse()?;
     let updated_at = parse_timestamp(&raw.updated_at)?;
-    let expires = raw.expires.as_deref().map(parse_timestamp).transpose()?;
+    let expires_at = raw.expires_at.as_deref().map(parse_timestamp).transpose()?;
 
-    if status == MemoryStatus::Active && expires.is_some_and(|exp| now >= exp) {
+    if status == MemoryStatus::Active && expires_at.is_some_and(|exp| now >= exp) {
         if !include_expired {
             return Ok(None);
         }
@@ -276,7 +276,6 @@ fn decode_search_hit(
     }
 
     Ok(Some(SearchHit {
-        id: raw.id,
         slug: raw.slug,
         scope,
         kind,
@@ -285,7 +284,7 @@ fn decode_search_hit(
         description: raw.description,
         tags,
         updated_at,
-        expires,
+        expires_at,
         score: raw.rank_score,
         snippet: raw.snippet,
     }))

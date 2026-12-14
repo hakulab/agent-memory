@@ -3,13 +3,16 @@
 use jiff::Timestamp;
 
 use crate::error::{Error, Result};
-use crate::model::{Frontmatter, Memory, MemoryStatus};
+use crate::model::{Frontmatter, Memory, MemoryScope, MemoryStatus};
 
 /// Maximum number of lines allowed in a rendered `MEMORY.md` index.
 pub const MAX_MEMORY_MD_LINES: usize = 150;
 
 /// Maximum UTF-8 byte size allowed in a rendered `MEMORY.md` index.
 pub const MAX_MEMORY_MD_BYTES: usize = 8192;
+
+/// Soft advisory threshold in bytes above which a topic memory file is reported as oversized.
+pub const OVERSIZED_MEMORY_BYTES: usize = 8192;
 
 /// Converts arbitrary text into a lowercase ASCII hyphen-separated slug.
 pub fn slugify(input: &str) -> String {
@@ -50,11 +53,12 @@ pub fn validate_slug(slug: &str) -> Result<()> {
     }
 }
 
-/// Parses a memory Markdown document with YAML frontmatter.
+/// Parses a memory Markdown document with YAML frontmatter and attaches its directory-derived
+/// `scope`.
 ///
 /// Handles LF and CRLF endings without rewriting body line endings, and stops frontmatter scanning
 /// at the first closing `---` or `...` line so horizontal rules inside the body stay intact.
-pub fn parse_memory(slug: &str, raw: &str) -> Result<Memory> {
+pub fn parse_memory(scope: MemoryScope, slug: &str, raw: &str) -> Result<Memory> {
     validate_slug(slug)?;
 
     let Some(rest) = raw
@@ -72,6 +76,7 @@ pub fn parse_memory(slug: &str, raw: &str) -> Result<Memory> {
 
     Ok(Memory {
         slug: slug.to_owned(),
+        scope,
         frontmatter,
         body,
     })
@@ -245,33 +250,27 @@ mod tests {
     use indoc::indoc;
 
     use super::*;
-    use crate::model::{MemoryKind, MemoryScope, generate_memory_id};
+    use crate::model::{MemoryKind, VerifySpec};
 
     fn sample_memory(slug: &str, name: &str, description: &str, updated_at: Timestamp) -> Memory {
         Memory {
             slug: slug.to_owned(),
+            scope: MemoryScope::Project,
             frontmatter: Frontmatter {
-                id: generate_memory_id(updated_at, slug),
                 name: name.to_owned(),
                 description: description.to_owned(),
-                kind: MemoryKind::Semantic,
-                scope: MemoryScope::Project,
+                kind: MemoryKind::Project,
                 status: MemoryStatus::Active,
-                created_at: updated_at,
-                updated_at,
-                ttl: None,
-                expires: None,
-                invalidated_at: None,
-                supersedes: None,
-                superseded_by: None,
                 tags: vec!["rust".to_owned(), "sqlite".to_owned()],
-                sources: vec!["session-1".to_owned()],
-                verify_paths: vec!["crates/agent-memory/src/index.rs".to_owned()],
-                verify_symbols: vec!["MemoryIndex".to_owned()],
-                verified_commit: Some("abc1234".to_owned()),
-                last_verified: Some(updated_at),
-                promotion: None,
-                proposal: None,
+                updated_at,
+                expires_at: None,
+                superseded_by: None,
+                verify: VerifySpec {
+                    paths: vec!["crates/agent-memory/src/index.rs".to_owned()],
+                    symbols: vec!["MemoryIndex".to_owned()],
+                    commit: Some("abc1234".to_owned()),
+                    verified_at: Some(updated_at),
+                },
             },
             body: indoc! {"
                 # Notes
@@ -333,36 +332,123 @@ mod tests {
         let original = sample_memory("fts5-notes", "FTS5 Notes", "BM25 ranking", ts);
 
         let rendered = render_memory(&original).unwrap();
-        let parsed = parse_memory(&original.slug, &rendered).unwrap();
+        let parsed = parse_memory(original.scope, &original.slug, &rendered).unwrap();
         let crlf = rendered.replace('\n', "\r\n");
-        let parsed_crlf = parse_memory(&original.slug, &crlf).unwrap();
+        let parsed_crlf = parse_memory(original.scope, &original.slug, &crlf).unwrap();
 
         assert_eq!(parsed, original);
         assert_eq!(parsed_crlf.frontmatter, original.frontmatter);
         assert_eq!(parsed_crlf.body, original.body.replace('\n', "\r\n"));
         assert!(parsed.body.contains("\n---\n"));
+        insta::assert_snapshot!(rendered, @r#"
+        ---
+        name: FTS5 Notes
+        description: BM25 ranking
+        kind: project
+        status: active
+        tags:
+        - rust
+        - sqlite
+        updated_at: "2026-02-01T10:30:00Z"
+        verify:
+          paths:
+          - crates/agent-memory/src/index.rs
+          symbols:
+          - MemoryIndex
+          commit: abc1234
+          verified_at: "2026-02-01T10:30:00Z"
+        ---
+
+        # Notes
+
+        First paragraph.
+
+        ---
+
+        Second paragraph after a horizontal rule.
+        "#);
 
         let ellipsis = rendered.replacen("\n---\n", "\n...\n", 1);
-        let parsed_ellipsis = parse_memory(&original.slug, &ellipsis).unwrap();
+        let parsed_ellipsis = parse_memory(original.scope, &original.slug, &ellipsis).unwrap();
         assert_eq!(parsed_ellipsis, original);
+    }
+
+    #[test]
+    fn minimal_frontmatter_omits_empty_optional_fields_and_round_trips() {
+        let ts: Timestamp = "2026-02-01T10:30:00Z".parse().unwrap();
+        let minimal = Memory {
+            slug: "minimal-note".to_owned(),
+            scope: MemoryScope::User,
+            frontmatter: Frontmatter {
+                name: "Minimal Note".to_owned(),
+                description: "Compact YAML output".to_owned(),
+                kind: MemoryKind::User,
+                status: MemoryStatus::Active,
+                tags: Vec::new(),
+                updated_at: ts,
+                expires_at: None,
+                superseded_by: None,
+                verify: VerifySpec::default(),
+            },
+            body: "Concise body.\n".to_owned(),
+        };
+
+        let rendered = render_memory(&minimal).unwrap();
+        let parsed = parse_memory(MemoryScope::User, &minimal.slug, &rendered).unwrap();
+
+        assert_eq!(parsed, minimal);
+        insta::assert_snapshot!(rendered, @r#"
+        ---
+        name: Minimal Note
+        description: Compact YAML output
+        kind: user
+        status: active
+        updated_at: "2026-02-01T10:30:00Z"
+        ---
+
+        Concise body.
+        "#);
+    }
+
+    #[test]
+    fn parse_memory_defaults_omitted_kind_and_status() {
+        let raw = indoc! {r#"
+            ---
+            name: Hand-Authored Note
+            description: Omits kind and status
+            updated_at: "2026-02-01T10:30:00Z"
+            ---
+
+            Body text.
+        "#};
+
+        let parsed = parse_memory(MemoryScope::Project, "hand-authored", raw).unwrap();
+
+        assert_eq!(parsed.frontmatter.kind, MemoryKind::Project);
+        assert_eq!(parsed.frontmatter.status, MemoryStatus::Active);
+        assert_eq!(parsed.body, "Body text.\n");
     }
 
     #[test]
     fn parse_memory_rejects_missing_delimiters_invalid_yaml_and_bad_slug() {
         assert!(matches!(
-            parse_memory("Bad/Slug", "---\n---\n"),
+            parse_memory(MemoryScope::Project, "Bad/Slug", "---\n---\n"),
             Err(Error::InvalidSlug(_))
         ));
         assert!(matches!(
-            parse_memory("valid", "no opening delimiter\n"),
+            parse_memory(MemoryScope::Project, "valid", "no opening delimiter\n"),
             Err(Error::InvalidFrontmatter(_))
         ));
         assert!(matches!(
-            parse_memory("valid", "---\nname: unclosed\n"),
+            parse_memory(MemoryScope::Project, "valid", "---\nname: unclosed\n"),
             Err(Error::InvalidFrontmatter(_))
         ));
         assert!(matches!(
-            parse_memory("valid", "---\nnot: valid: yaml\n---\n"),
+            parse_memory(
+                MemoryScope::Project,
+                "valid",
+                "---\nnot: valid: yaml\n---\n"
+            ),
             Err(Error::Yaml(_))
         ));
     }
@@ -405,7 +491,7 @@ mod tests {
         memories.push(stale);
 
         let mut expired = sample_memory("expired-entry", "Expired", "Should be omitted", base);
-        expired.frontmatter.expires = Some(base);
+        expired.frontmatter.expires_at = Some(base);
         memories.push(expired);
 
         let now = base

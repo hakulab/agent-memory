@@ -6,6 +6,7 @@ envrc
 hakula
 hakulab
 indoc
+insta
 nixfmt
 nixos
 nixpkgs

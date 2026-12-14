@@ -5,7 +5,7 @@ use std::fs;
 use serde_json::{Value, json};
 
 use super::{ToolContext, ToolDispatchError, ToolResult, dispatch, tool_specs};
-use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory};
+use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory, VerifySpec};
 use crate::test_support::{test_env, test_store};
 
 fn parse_result_json(result: &ToolResult) -> Value {
@@ -63,16 +63,13 @@ fn memory_list_filters_by_scope_kind_status_and_limit() {
         .create(NewMemory {
             slug: Some("alpha".to_owned()),
             name: "Alpha".to_owned(),
-            description: "Active semantic".to_owned(),
-            kind: MemoryKind::Semantic,
+            description: "Active project memory".to_owned(),
+            kind: MemoryKind::Project,
             scope: MemoryScope::Project,
             body: "Body\n".to_owned(),
             ttl: None,
             tags: Vec::new(),
-            sources: Vec::new(),
-            verify_paths: Vec::new(),
-            verify_symbols: Vec::new(),
-            verified_commit: None,
+            verify: VerifySpec::default(),
         })
         .unwrap();
     store
@@ -85,10 +82,7 @@ fn memory_list_filters_by_scope_kind_status_and_limit() {
             body: "Body\n".to_owned(),
             ttl: None,
             tags: Vec::new(),
-            sources: Vec::new(),
-            verify_paths: Vec::new(),
-            verify_symbols: Vec::new(),
-            verified_commit: None,
+            verify: VerifySpec::default(),
         })
         .unwrap();
     store
@@ -149,10 +143,7 @@ fn memory_read_resolves_scope_and_reports_runtime_errors() {
             body: "Hello\n".to_owned(),
             ttl: None,
             tags: Vec::new(),
-            sources: Vec::new(),
-            verify_paths: Vec::new(),
-            verify_symbols: Vec::new(),
-            verified_commit: None,
+            verify: VerifySpec::default(),
         })
         .unwrap();
 

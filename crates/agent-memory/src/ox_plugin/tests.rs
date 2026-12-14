@@ -15,7 +15,8 @@ use super::prompts::format_due_reason;
 use super::serve;
 use crate::hooks::{GateChecks, GateStatus};
 use crate::jsonrpc::{self, Response, read_line};
-use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory};
+use crate::markdown::OVERSIZED_MEMORY_BYTES;
+use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory, VerifySpec};
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
 use crate::store::Store;
@@ -140,15 +141,12 @@ fn seed_memory(temp: &TempDir, scope: MemoryScope, name: &str, description: &str
             slug: None,
             name: name.to_owned(),
             description: description.to_owned(),
-            kind: MemoryKind::Semantic,
+            kind: MemoryKind::Project,
             scope,
             body: format!("Body for {name}.\n"),
             ttl: None,
             tags: vec!["test".to_owned()],
-            sources: Vec::new(),
-            verify_paths: Vec::new(),
-            verify_symbols: Vec::new(),
-            verified_commit: None,
+            verify: VerifySpec::default(),
         })
         .unwrap();
     store
@@ -338,10 +336,10 @@ fn memory_command_dispatches_status_list_search_and_verify() {
             body: "Missing file reference.\n".to_owned(),
             ttl: None,
             tags: Vec::new(),
-            sources: Vec::new(),
-            verify_paths: vec!["does-not-exist.rs".to_owned()],
-            verify_symbols: Vec::new(),
-            verified_commit: None,
+            verify: VerifySpec {
+                paths: vec!["does-not-exist.rs".to_owned()],
+                ..VerifySpec::default()
+            },
         })
         .unwrap();
     let input = indoc! {r#"
@@ -380,6 +378,48 @@ fn memory_command_dispatches_status_list_search_and_verify() {
     assert!(verify_content.contains("1 drift finding"));
     assert!(verify_content.contains("  - missing path `does-not-exist.rs`"));
     assert_eq!(responses[4].result.as_ref().unwrap()["mode"], "system");
+}
+
+#[test]
+fn memory_status_surfaces_oversized_files_as_advisory() {
+    let temp = TempDir::new().unwrap();
+    let env = test_env(&temp);
+    let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+    let store = Store::open(paths).unwrap();
+    store
+        .create(NewMemory {
+            slug: Some("huge-note".to_owned()),
+            name: "Huge Note".to_owned(),
+            description: "Exceeds 8 KiB".to_owned(),
+            kind: MemoryKind::Project,
+            scope: MemoryScope::Project,
+            body: "z".repeat(OVERSIZED_MEMORY_BYTES + 64),
+            ttl: None,
+            tags: Vec::new(),
+            verify: VerifySpec::default(),
+        })
+        .unwrap();
+
+    let responses = run_oneway(
+        &temp,
+        r#"{"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"memory","args":"status"}}"#,
+    );
+
+    let content = responses[0].result.as_ref().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    let bytes = fs::metadata(store.paths().memory_file(MemoryScope::Project, "huge-note"))
+        .unwrap()
+        .len();
+    let normalized = content.replace(&format!("{bytes}B"), "<BYTES>");
+    insta::assert_snapshot!(normalized, @"
+    ## Memory Status
+
+    - **Project**: 1 total (1 active, 0 stale, 0 superseded, 0 expired)
+    - **User**: 0 total (0 active, 0 stale, 0 superseded, 0 expired)
+    - **Dream**: 0 sessions since last consolidation, 0 completed (last: never)
+    - **Oversized (> 8 KiB)**: `huge-note` (project, <BYTES>)
+    ");
 }
 
 #[test]
@@ -448,10 +488,10 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
             body: "Missing path.\n".to_owned(),
             ttl: None,
             tags: Vec::new(),
-            sources: Vec::new(),
-            verify_paths: vec!["absent.rs".to_owned()],
-            verify_symbols: Vec::new(),
-            verified_commit: None,
+            verify: VerifySpec {
+                paths: vec!["absent.rs".to_owned()],
+                ..VerifySpec::default()
+            },
         })
         .unwrap();
     let initial_state = DreamState {

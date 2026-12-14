@@ -1,6 +1,6 @@
 # Storage Reference
 
-`agent-memory` persists memories as human-readable Markdown files with YAML frontmatter, pairs each scope with a bounded `MEMORY.md` index, and maintains a rebuildable SQLite FTS5 cache. Path resolution lives in [`paths.rs`](../../crates/agent-memory/src/paths.rs) and the data model lives in [`model.rs`](../../crates/agent-memory/src/model.rs).
+`agent-memory` persists memories as human-readable Markdown files with minimal YAML frontmatter, pairs each scope with a bounded `MEMORY.md` index, and maintains a rebuildable SQLite FTS5 cache. Path resolution lives in [`paths.rs`][paths-rs] and the data model lives in [`model.rs`][model-rs].
 
 ## Project Key Resolution
 
@@ -16,6 +16,8 @@ Every workspace resolves to a stable `<slug>-<sha256_12>` project key in the fol
 Linked Git worktrees of the same repository share one project store automatically. Moving or re-cloning a repository with the same normalized `origin` remote also maps to the same project key.
 
 ## Directory Layout
+
+Scope is derived from the directory (`projects/<project-key>/` for `project` scope, `global/` for `user` scope) and is omitted from frontmatter.
 
 - **Project store**: `$XDG_DATA_HOME/agent-memory/projects/<project-key>/` (or `$AGENT_MEMORY_DIR` when set)
 
@@ -41,24 +43,20 @@ Each memory file is `<slug>.md` where `<slug>` is non-empty lowercase ASCII `[a-
 
 ```markdown
 ---
-id: mem_a1b2c3d4e5f6
 name: Build Hooks
 description: Run repository hooks before pushing
-kind: semantic
-scope: project
+kind: project
 status: active
-created_at: 2026-04-01T12:00:00Z
-updated_at: 2026-04-01T12:00:00Z
 tags:
   - ci
-sources:
-  - claude-code:~/.claude/projects/-home-u-src-app/memory/ci.md
-verify_paths:
-  - flake.nix
-verify_symbols:
-  - run-hooks
-verified_commit: 0123456789abcdef
-last_verified: 2026-04-01T12:00:00Z
+updated_at: "2026-04-01T12:00:00Z"
+verify:
+  paths:
+    - flake.nix
+  symbols:
+    - run-hooks
+  commit: 0123456789abcdef
+  verified_at: "2026-04-01T12:00:00Z"
 ---
 
 Run `nix develop -c run-hooks` before pushing.
@@ -66,33 +64,32 @@ Run `nix develop -c run-hooks` before pushing.
 
 ### Frontmatter Fields
 
-| Field             | Type           | Notes                                                                     |
-| ----------------- | -------------- | ------------------------------------------------------------------------- |
-| `id`              | string         | Deterministic `mem_<sha256_12>` derived from creation timestamp and slug. |
-| `name`            | string         | Human-readable title.                                                     |
-| `description`     | string         | One-line summary rendered in `MEMORY.md` and search listings.             |
-| `kind`            | enum           | `semantic`, `episodic`, `feedback`, or `reference`.                       |
-| `scope`           | enum           | `project` or `user`.                                                      |
-| `status`          | enum           | `active`, `stale`, `superseded`, or `expired`.                            |
-| `created_at`      | timestamp      | RFC 3339 creation time.                                                   |
-| `updated_at`      | timestamp      | RFC 3339 last update time.                                                |
-| `ttl`             | string?        | Optional positive duration (`<n>h`, `<n>d`, or `<n>w`).                   |
-| `expires`         | timestamp?     | Computed expiration instant when `ttl` is set.                            |
-| `invalidated_at`  | timestamp?     | Timestamp when the memory ceased to be active.                            |
-| `supersedes`      | string?        | Slug of the memory replaced by this entry.                                |
-| `superseded_by`   | string?        | Slug of the replacement memory.                                           |
-| `tags`            | list\<string\> | Optional topic and provenance tags.                                       |
-| `sources`         | list\<string\> | Optional citations, file paths, URLs, or session IDs.                     |
-| `verify_paths`    | list\<string\> | Repository-relative paths checked during `verify`.                        |
-| `verify_symbols`  | list\<string\> | Symbol names checked inside verified paths during `verify`.               |
-| `verified_commit` | string?        | Git commit hash last verified against the repository.                     |
-| `last_verified`   | timestamp?     | Timestamp of the last clean verification run.                             |
-| `promotion`       | object?        | Graduation record (`target`, optional `pr_url`, `promoted_at`).           |
-| `proposal`        | object?        | Pending proposal metadata (`id`, optional `rationale`, `proposed_at`).    |
+| Field           | Type           | Default   | Description                                                                                       |
+| --------------- | -------------- | --------- | ------------------------------------------------------------------------------------------------- |
+| `name`          | `string`       | Required  | Human-readable title                                                                              |
+| `description`   | `string`       | Required  | One-line summary rendered in `MEMORY.md` and search listings                                      |
+| `kind`          | `enum`         | `project` | `user`, `feedback`, `project`, or `reference`                                                     |
+| `status`        | `enum`         | `active`  | `active`, `stale`, `superseded`, or `expired`                                                     |
+| `tags`          | `list<string>` | None      | Topic and metadata tags (such as `role:*`, `host:*`, or `migrated-from-*`), omitted when empty    |
+| `updated_at`    | `timestamp`    | Required  | RFC 3339 last update time                                                                         |
+| `expires_at`    | `timestamp`    | None      | Expiration instant computed from CLI / tool `--ttl` (`<n>h`, `<n>d`, or `<n>w`), omitted if unset |
+| `superseded_by` | `string`       | None      | Slug of the replacement memory, omitted on active memories                                        |
+| `verify`        | `object`       | None      | Nested verification block (`paths`, `symbols`, `commit`, `verified_at`), omitted when empty       |
 
-## `MEMORY.md` Index Bounds
+When present, the `verify` block carries up to four optional subfields:
+
+| Field                | Type           | Description                                                                                |
+| -------------------- | -------------- | ------------------------------------------------------------------------------------------ |
+| `verify.paths`       | `list<string>` | Repository-relative file or directory paths checked during `verify`                        |
+| `verify.symbols`     | `list<string>` | Symbol names searched inside `verify.paths` (or the repository root when `paths` is empty) |
+| `verify.commit`      | `string`       | Git commit hash at which the memory was last verified                                      |
+| `verify.verified_at` | `timestamp`    | RFC 3339 timestamp of the last clean verification run                                      |
+
+## `MEMORY.md` Index Bounds and Topic File Size Advisory
 
 `MEMORY.md` lists active memories ordered by `updated_at DESC` (breaking ties by `slug ASC`). Rendering enforces hard bounds of **150 lines** and **8 KiB** (`8192` UTF-8 bytes) so prompt injection stays predictable across harnesses. Run `agent-memory index --memory-md` to regenerate both scope indexes.
+
+Individual topic files under `memories/<slug>.md` have no hard size cap on writes. Instead, `agent-memory status`, `agent-memory dream --preflight`, and the `oxide-code` plugin's `/memory status` command surface a soft advisory whenever a topic file exceeds **8 KiB** (`OVERSIZED_MEMORY_BYTES = 8192` bytes) so consolidation (`/memory-dream`) can prune or split it naturally.
 
 ## SQLite FTS5 Search Index
 
@@ -102,11 +99,11 @@ The search cache at `index.sqlite` indexes active and historical memories with S
 
 `agent-memory verify` checks each verifiable memory against the repository root with zero LLM tokens:
 
-- Validates that every entry in `verify_paths` is a safe repository-relative path and exists on disk.
-- Searches for every entry in `verify_symbols` within the verified paths (scanning files up to 4 MiB and skipping `.git`, `target`, and `node_modules`).
-- Checks whether `verified_commit` is behind `HEAD` on any tracked `verify_paths`.
+- Validates that every entry in `verify.paths` is a safe repository-relative path and exists on disk.
+- Searches for every entry in `verify.symbols` within the verified paths (scanning files up to 4 MiB and skipping `.git`, `target`, and `node_modules`).
+- Checks whether `verify.commit` is behind `HEAD` on any tracked `verify.paths`.
 
-Drifted entries are marked `stale` on disk unless `--dry-run` is passed. Passing `--refresh-commit` advances `verified_commit` to `HEAD` on clean entries.
+Drifted entries are marked `stale` on disk unless `--dry-run` is passed. Passing `--refresh-commit` advances `verify.commit` to `HEAD` and updates `verify.verified_at` on clean entries.
 
 ## Dream Preflight, Locks, and Backups
 
@@ -114,7 +111,10 @@ Drifted entries are marked `stale` on disk unless `--dry-run` is passed. Passing
 
 1. Acquires `consolidate.lock` so concurrent sessions do not overwrite each other's work (skipped under `--dry-run`).
 2. Writes a pre-consolidation snapshot into `backups/` and prunes older snapshots beyond `dream.backup_keep`.
-3. Runs deterministic drift verification, expiry marking, and store health checks.
-4. Emits a consolidation prompt summarizing store health, drifted and expired entries, and `[[graduation.targets]]`, with shrink-or-hold self-cleaning objectives and a reminder to run `agent-memory dream --complete` afterward. The bundled `memory-dream` skill pairs this preflight output with read-only inspection of recent session transcripts.
+3. Runs deterministic drift verification, expiry marking, oversized topic file detection (`> 8 KiB`), and store health checks.
+4. Emits a consolidation prompt summarizing store health, drifted and expired entries, oversized topic files, and `[[graduation.targets]]`, with shrink-or-hold self-cleaning objectives and a reminder to run `agent-memory dream --complete` afterward. The bundled `memory-dream` skill pairs this preflight output with read-only inspection of recent session transcripts.
 
 After consolidation finishes, `agent-memory dream --complete` updates `dream-state.json` (resetting `sessions_since_last` and recording `last_consolidated_at`) and releases the consolidation cycle.
+
+[model-rs]: ../../crates/agent-memory/src/model.rs
+[paths-rs]: ../../crates/agent-memory/src/paths.rs
