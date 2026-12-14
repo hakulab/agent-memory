@@ -14,7 +14,6 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::migrate::encode_claude_project_path;
 use crate::paths::PathEnv;
 
 const DEFAULT_MAX_TRANSCRIPTS: usize = 20;
@@ -451,6 +450,19 @@ fn scan_claude(
             report.transcripts.push(summary);
         }
     }
+}
+
+fn encode_claude_project_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch == '-' {
+                ch
+            } else {
+                '-'
+            }
+        })
+        .collect()
 }
 
 fn scan_codex(
@@ -1323,5 +1335,23 @@ mod tests {
         assert_eq!(report.transcripts.len(), 1);
         assert_eq!(report.transcripts[0].message_count, 2);
         assert_eq!(report.transcripts[0].excerpt, "Fallback text after message");
+    }
+
+    #[test]
+    fn encode_claude_project_path_normalizes_separators_and_punctuation() {
+        let cases = [
+            ("/home/u/src/my_app", "-home-u-src-my-app"),
+            ("/Users/dev/work.dir/foo-bar", "-Users-dev-work-dir-foo-bar"),
+            ("/tmp/with space/v1.0", "-tmp-with-space-v1-0"),
+            ("", ""),
+        ];
+
+        for (input, expected) in cases {
+            assert_eq!(
+                encode_claude_project_path(Path::new(input)),
+                expected,
+                "unexpected encoding for `{input}`"
+            );
+        }
     }
 }

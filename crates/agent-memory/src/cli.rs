@@ -87,9 +87,6 @@ pub enum Command {
     /// Show store health, counts, index size, and dream state without mutating disk.
     Status,
 
-    /// Import memories from a Claude Code memory directory.
-    MigrateClaude(MigrateClaudeArgs),
-
     /// Run a protocol server over stdio.
     Serve(ServeArgs),
 }
@@ -491,22 +488,6 @@ pub struct HookArgs {
     pub event: Option<HookEventArg>,
 }
 
-/// Arguments for `agent-memory migrate-claude`.
-#[derive(Debug, Args)]
-pub struct MigrateClaudeArgs {
-    /// Source Claude Code memory directory (auto-discovered when omitted).
-    #[arg(long, value_name = "DIR")]
-    pub from: Option<PathBuf>,
-
-    /// Override target scope for all imported memories.
-    #[arg(long, value_enum)]
-    pub scope: Option<ScopeArg>,
-
-    /// Preview migration actions without writing memories to disk.
-    #[arg(long)]
-    pub dry_run: bool,
-}
-
 /// Arguments for `agent-memory serve`.
 #[derive(Debug, Args)]
 #[command(group(
@@ -560,7 +541,6 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Dream(args) => commands::dream(&ctx, &args),
         Command::Hook(args) => commands::hook(&ctx, &args),
         Command::Status => commands::status(&ctx),
-        Command::MigrateClaude(args) => commands::migrate_claude(&ctx, args),
         Command::Serve(args) => commands::serve(&ctx, &args),
     }
 }

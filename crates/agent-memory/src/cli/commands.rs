@@ -9,8 +9,8 @@ use serde::Serialize;
 
 use crate::cli::output;
 use crate::cli::{
-    CliContext, DeleteArgs, DreamArgs, GcArgs, HookArgs, IndexArgs, ListArgs, MigrateClaudeArgs,
-    ReadArgs, SearchArgs, ServeArgs, SupersedeArgs, VerifyArgs, WriteArgs,
+    CliContext, DeleteArgs, DreamArgs, GcArgs, HookArgs, IndexArgs, ListArgs, ReadArgs, SearchArgs,
+    ServeArgs, SupersedeArgs, VerifyArgs, WriteArgs,
 };
 use crate::config::load_config;
 use crate::dream::{
@@ -24,7 +24,6 @@ use crate::hooks::{HookEvent, handle_hook, parse_event_from_stdin};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{parse_memory, slugify, validate_slug};
 use crate::mcp;
-use crate::migrate::{MigrateClaudeOptions, migrate_claude as run_migrate_claude};
 use crate::model::{
     Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, parse_ttl,
 };
@@ -453,22 +452,6 @@ pub(crate) fn status(ctx: &CliContext) -> Result<()> {
     };
 
     output::print_status(&status_out, ctx.json)
-}
-
-pub(crate) fn migrate_claude(ctx: &CliContext, args: MigrateClaudeArgs) -> Result<()> {
-    let store = open_store(&ctx.paths, args.dry_run)?;
-    let report = run_migrate_claude(
-        &store,
-        &MigrateClaudeOptions {
-            from_dir: args.from,
-            cwd: Some(ctx.cwd.clone()),
-            home: ctx.env.home.clone(),
-            scope_override: args.scope.map(MemoryScope::from),
-            dry_run: args.dry_run,
-        },
-    )?;
-
-    output::print_migrate_claude(&report, ctx.json)
 }
 
 pub(crate) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {
