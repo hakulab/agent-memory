@@ -36,7 +36,7 @@ git push origin vX.Y.Z
 The [Release workflow] runs these stages in order:
 
 1. **Tagged CI gate (`tagged-ci`)**: waits for a successful `ci.yml` run on the tagged commit via `hakulab/devkit/.github/actions/tagged-ci@v7`.
-2. **Release builds (`build`)**: compiles `agent-memory` for `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`, generates `THIRD-PARTY-NOTICES` with `cargo-about` using `about.toml` and `licenses/about.hbs`, and packages `agent-memory-<target>.tar.gz` (bundling `agent-memory`, `LICENSE`, `THIRD-PARTY-NOTICES`, and `skills/`) with its `.sha256` sidecar.
+2. **Release builds (`build`)**: compiles `agent-memory` for `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`, generates `THIRD-PARTY-NOTICES` with `cargo-about` using `about.toml` and `licenses/about.hbs`, and packages `agent-memory-<target>.tar.gz` with its `.sha256` sidecar.
 3. **Nix cache pin (`nix`)**: runs `hakulab/devkit/.github/workflows/nix-cache.yml@v7` to build and pin `packages.default` in the `cache.hakula.xyz` Nix binary cache on `x86_64-linux` and `aarch64-darwin`.
 4. **GitHub Release (`publish`)**: attests both `.tar.gz` archives with `actions/attest@v4` and publishes the GitHub Release and notes from `CHANGELOG.md` via `hakulab/devkit/.github/actions/publish-release@v7`.
 
@@ -45,8 +45,18 @@ The [Release workflow] runs these stages in order:
 After the workflow finishes, verify the release:
 
 - Check that all four release assets (two `.tar.gz` archives and two `.sha256` sidecars) are attached.
-- Run `gh attestation verify <archive> --repo hakulab/agent-memory` on an archive.
-- Confirm `nix run github:hakulab/agent-memory/vX.Y.Z -- --version` prints the released version.
+
+- Verify the build provenance attestation on an archive:
+
+  ```bash
+  gh attestation verify <archive> --repo hakulab/agent-memory
+  ```
+
+- Confirm the released flake prints the new version:
+
+  ```bash
+  nix run github:hakulab/agent-memory/vX.Y.Z -- --version
+  ```
 
 If recovery or note updates are needed:
 

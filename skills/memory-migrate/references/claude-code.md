@@ -26,20 +26,20 @@ Check symlinked or canonical paths if the first encoded path does not exist, and
 
 Claude Code memory files under `memory/*.md` use optional YAML frontmatter with `name`, `description`, and `type`. Claude Code `type` values map 1:1 to `agent-memory` `kind` values:
 
-| Claude Code `type` | `agent-memory` `kind` | Default `scope` | Notes                                                    |
-| ------------------ | --------------------- | --------------- | -------------------------------------------------------- |
-| `user`             | `user`                | `user`          | Cross-project user profile, role, or habits              |
-| `feedback`         | `feedback`            | `project`       | Use `user` scope if the rule applies across all repos    |
-| `project`          | `project`             | `project`       | Repository facts, decisions, or ongoing context          |
-| `reference`        | `reference`           | `project`       | Pointers to external docs, dashboards, or issue trackers |
-| _(absent)_         | `project`             | `project`       | Infer `user`, `feedback`, or `reference` when indicated  |
+| Claude Code `type` | `agent-memory` `kind` | Default `scope` | Notes                                                                      |
+| ------------------ | --------------------- | --------------- | -------------------------------------------------------------------------- |
+| `user`             | `user`                | `user`          | Cross-project user profile, role, or habits                                |
+| `feedback`         | `feedback`            | `project`       | Behavioral corrections (`user` scope when cross-repo)                      |
+| `project`          | `project`             | `project`       | Repository facts, decisions, or ongoing context                            |
+| `reference`        | `reference`           | `project`       | Pointers to external docs, dashboards, or issue trackers                   |
+| _(absent)_         | `project`             | `project`       | Default fallback (infer `user`, `feedback`, or `reference` when indicated) |
 
 ## What to Migrate and What to Leave in Place
 
 - **Migrate**:
 
-  - Topic files in `~/.claude/projects/<encoded-cwd>/memory/*.md` (excluding `MEMORY.md`).
-  - Durable personal preferences or recurring workflow notes in `~/.claude/CLAUDE.md` (`user` scope) and `<repo>/CLAUDE.local.md` (`project` scope) when they represent learned memories.
+  - Topic files in `~/.claude/projects/<encoded-cwd>/memory/*.md` (excluding `MEMORY.md`)
+  - Durable personal preferences or recurring workflow notes in `~/.claude/CLAUDE.md` (`user` scope) and `<repo>/CLAUDE.local.md` (`project` scope) when they represent learned memories
 
 - **Skip or leave in place**:
 
