@@ -56,6 +56,8 @@ pub struct GraduationTarget {
     pub destination: String,
     #[serde(default)]
     pub delivery: DeliveryPolicy,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto_merge: bool,
 }
 
 /// Graduation policy listing the ordered targets consulted during consolidation.
@@ -75,6 +77,7 @@ impl Default for GraduationConfig {
                     destination: "AGENTS.md or project documentation in the current repository"
                         .to_owned(),
                     delivery: DeliveryPolicy::Proposal,
+                    auto_merge: false,
                 },
                 GraduationTarget {
                     name: "global".to_owned(),
@@ -82,6 +85,7 @@ impl Default for GraduationConfig {
                         .to_owned(),
                     destination: "User-level agent instructions or shared configuration".to_owned(),
                     delivery: DeliveryPolicy::Proposal,
+                    auto_merge: false,
                 },
             ],
         }
@@ -114,7 +118,7 @@ pub struct Config {
 }
 
 impl Config {
-    /// Validates graduation target fields and checks for duplicate target names.
+    /// Validates graduation target fields, delivery options, and duplicate target names.
     pub fn validate(&self) -> Result<()> {
         let mut seen = HashSet::new();
         for (idx, target) in self.graduation.targets.iter().enumerate() {
@@ -132,6 +136,11 @@ impl Config {
             if target.destination.trim().is_empty() {
                 return Err(Error::InvalidConfig(format!(
                     "graduation.targets[{idx}].destination for `{name}` must not be empty"
+                )));
+            }
+            if target.auto_merge && target.delivery != DeliveryPolicy::Pr {
+                return Err(Error::InvalidConfig(format!(
+                    "graduation.targets[{idx}].auto_merge for `{name}` requires delivery = \"pr\""
                 )));
             }
             let key = name.to_ascii_lowercase();
@@ -240,11 +249,13 @@ mod tests {
             config.graduation.targets[0].delivery,
             DeliveryPolicy::Proposal
         );
+        assert!(!config.graduation.targets[0].auto_merge);
         assert_eq!(config.graduation.targets[1].name, "global");
         assert_eq!(
             config.graduation.targets[1].delivery,
             DeliveryPolicy::Proposal
         );
+        assert!(!config.graduation.targets[1].auto_merge);
     }
 
     #[test]
@@ -342,6 +353,7 @@ mod tests {
                     when: "When stable".to_owned(),
                     destination: "AGENTS.md".to_owned(),
                     delivery: DeliveryPolicy::Proposal,
+                    auto_merge: false,
                 }],
             ),
             (
@@ -351,6 +363,7 @@ mod tests {
                     when: String::new(),
                     destination: "AGENTS.md".to_owned(),
                     delivery: DeliveryPolicy::Proposal,
+                    auto_merge: false,
                 }],
             ),
             (
@@ -360,6 +373,7 @@ mod tests {
                     when: "When stable".to_owned(),
                     destination: "\t".to_owned(),
                     delivery: DeliveryPolicy::Proposal,
+                    auto_merge: false,
                 }],
             ),
             (
@@ -370,12 +384,14 @@ mod tests {
                         when: "Rule one".to_owned(),
                         destination: "AGENTS.md".to_owned(),
                         delivery: DeliveryPolicy::Proposal,
+                        auto_merge: false,
                     },
                     GraduationTarget {
                         name: "repo".to_owned(),
                         when: "Rule two".to_owned(),
                         destination: "docs/rules.md".to_owned(),
                         delivery: DeliveryPolicy::Pr,
+                        auto_merge: false,
                     },
                 ],
             ),
@@ -394,5 +410,87 @@ mod tests {
                 "expected InvalidConfig for case `{label}`, got {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn validate_enforces_auto_merge_requires_pr_delivery() {
+        let cases = [
+            ("pr with auto_merge", DeliveryPolicy::Pr, true, true),
+            ("pr without auto_merge", DeliveryPolicy::Pr, false, true),
+            (
+                "proposal with auto_merge",
+                DeliveryPolicy::Proposal,
+                true,
+                false,
+            ),
+            (
+                "direct with auto_merge",
+                DeliveryPolicy::Direct,
+                true,
+                false,
+            ),
+        ];
+
+        for (label, delivery, auto_merge, should_succeed) in cases {
+            let config = Config {
+                graduation: GraduationConfig {
+                    targets: vec![GraduationTarget {
+                        name: "docs".to_owned(),
+                        when: "Stable API contracts.".to_owned(),
+                        destination: "docs/architecture.md".to_owned(),
+                        delivery,
+                        auto_merge,
+                    }],
+                },
+                ..Config::default()
+            };
+
+            let result = config.validate();
+
+            if should_succeed {
+                assert!(
+                    result.is_ok(),
+                    "expected Ok for case `{label}`, got {result:?}"
+                );
+            } else {
+                assert!(
+                    matches!(result, Err(Error::InvalidConfig(ref msg)) if msg.contains("auto_merge") && msg.contains("pr")),
+                    "expected InvalidConfig mentioning auto_merge and pr for case `{label}`, got {result:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn graduation_target_auto_merge_defaults_to_false_and_skips_serializing_when_false() {
+        let omitted_toml = indoc! {r#"
+            name = "docs"
+            when = "Stable API contracts."
+            destination = "docs/architecture.md"
+            delivery = "pr"
+        "#};
+
+        let omitted: GraduationTarget = toml::from_str(omitted_toml).unwrap();
+        let serialized_false = serde_json::to_value(&omitted).unwrap();
+
+        assert!(!omitted.auto_merge);
+        assert!(serialized_false.get("auto_merge").is_none());
+
+        let enabled_toml = indoc! {r#"
+            name = "docs"
+            when = "Stable API contracts."
+            destination = "docs/architecture.md"
+            delivery = "pr"
+            auto_merge = true
+        "#};
+
+        let enabled: GraduationTarget = toml::from_str(enabled_toml).unwrap();
+        let serialized_true = serde_json::to_value(&enabled).unwrap();
+
+        assert!(enabled.auto_merge);
+        assert_eq!(
+            serialized_true.get("auto_merge"),
+            Some(&serde_json::json!(true))
+        );
     }
 }
