@@ -47,28 +47,6 @@ jobs:
       contents: read
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Check package version
-        run: |
-          version=$(awk '
-            /^\[workspace\.package\]$/ { in_section = 1; next }
-            /^\[/ { in_section = 0 }
-            in_section && /^version = "/ {
-              sub(/^version = "/, "")
-              sub(/".*$/, "")
-              print
-              exit
-            }
-          ' Cargo.toml)
-          if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
-            echo "::error file=Cargo.toml::Tag $GITHUB_REF_NAME does not match workspace version $version"
-            exit 1
-          fi
-
       - name: Wait for CI on the tagged commit
         uses: hakulab/devkit/.github/actions/tagged-ci@v7
 

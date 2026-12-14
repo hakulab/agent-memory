@@ -35,7 +35,7 @@ git push origin vX.Y.Z
 
 The [Release workflow] runs these stages in order:
 
-1. **Tagged CI gate (`tagged-ci`)**: verifies that `[workspace.package].version` in `Cargo.toml` matches the tag and waits for a successful `ci.yml` run on the tagged commit via `hakulab/devkit/.github/actions/tagged-ci@v7`.
+1. **Tagged CI gate (`tagged-ci`)**: waits for a successful `ci.yml` run on the tagged commit via `hakulab/devkit/.github/actions/tagged-ci@v7`.
 2. **Release builds (`build`)**: compiles `agent-memory` for `x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`, generates `THIRD-PARTY-NOTICES` with `cargo-about` using `about.toml` and `licenses/about.hbs`, and packages `agent-memory-<target>.tar.gz` (bundling `agent-memory`, `LICENSE`, `THIRD-PARTY-NOTICES`, and `skills/`) with its `.sha256` sidecar.
 3. **Nix cache pin (`nix`)**: runs `hakulab/devkit/.github/workflows/nix-cache.yml@v7` to build and pin `packages.default` in the `cache.hakula.xyz` Nix binary cache on `x86_64-linux` and `aarch64-darwin`.
 4. **GitHub Release (`publish`)**: attests both `.tar.gz` archives with `actions/attest@v4` and publishes the GitHub Release and notes from `CHANGELOG.md` via `hakulab/devkit/.github/actions/publish-release@v7`.
