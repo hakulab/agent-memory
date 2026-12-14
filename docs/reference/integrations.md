@@ -47,7 +47,11 @@ auto_dream_sessions = 10
 auto_dream_hours = 48
 ```
 
-You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to override `[plugins.config]`. When installing only the `agent-memory` binary, set `command = ["agent-memory", "serve", "--ox-plugin"]`.
+You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to override `[plugins.config]`. When installing only the `agent-memory` binary, set `command` in `[[plugins]]`:
+
+```toml
+command = ["agent-memory", "serve", "--ox-plugin"]
+```
 
 ### Capabilities
 
@@ -71,17 +75,21 @@ Supported keys in `initialize` `params.config` (defined in [`ox_plugin/protocol.
 
 ## Lifecycle Hooks
 
-Harnesses that support shell hooks can invoke `agent-memory hook <harness> [--event <event>]` directly (implemented in [`hooks.rs`][hooks-rs], with supported harnesses and events listed in [CLI]).
+Harnesses that support shell hooks can invoke `hook` directly (implemented in [`hooks.rs`][hooks-rs], with supported harnesses and events listed in [CLI]):
+
+```bash
+agent-memory hook <harness> [--event <event>]
+```
 
 - **Stdin contract**: when `--event` is omitted, `hook` reads a JSON object from stdin containing a string `hook_event_name` or `event` field (normalized case-insensitively with `-` converted to `_`, accepting `SessionStart`, `SessionEnd`, or `Stop`). Passing `--event` skips reading stdin.
 - **State and gates**: `session_end` increments `sessions_since_last` in `dream-state.json`, while `session_start` also counts current `stale` and `expired` memories to enrich the nudge. Every event evaluates the three auto-dream gates (`time_ready`, `sessions_ready`, and `lock_free`) against the configured `[dream]` thresholds in [Configuration].
 - **Stdout contract**: when any gate does not pass, stdout is empty (unless global `--json` is passed, which always emits the structured `HookOutcome`). When all three gates pass, stdout depends on `<harness>`:
 
-| Harness        | Stdout on Trigger          | Notes                                                                                                     |
-| -------------- | -------------------------- | --------------------------------------------------------------------------------------------------------- |
-| `ox`, `claude` | `{"systemMessage": "..."}` | JSON envelope for native hook ingestion.                                                                  |
-| `codex`, `omp` | Plain-text nudge           | Direct stdout message when all gates pass.                                                                |
-| `generic`      | Plain-text nudge           | Fallback adapter for custom shell wrappers, scheduled jobs, or harnesses without a dedicated integration. |
+| Harness        | Stdout on Trigger          | Notes                                                                                                    |
+| -------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `ox`, `claude` | `{"systemMessage": "..."}` | JSON envelope for native hook ingestion                                                                  |
+| `codex`, `omp` | Plain-text nudge           | Direct stdout message when all gates pass                                                                |
+| `generic`      | Plain-text nudge           | Fallback adapter for custom shell wrappers, scheduled jobs, or harnesses without a dedicated integration |
 
 ## Bundled Skills
 

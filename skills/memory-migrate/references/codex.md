@@ -20,24 +20,24 @@ Check both user-global and project-local locations:
 
 ## Kind and Scope Mapping
 
-| Source Artifact                            | `agent-memory` `kind`   | Default `scope` | Notes                                                    |
-| ------------------------------------------ | ----------------------- | --------------- | -------------------------------------------------------- |
-| `~/.codex/memories/*.md`                   | `user` or `project`     | `user`          | Use `project` when the note is specific to one repo      |
-| `~/.codex/AGENTS.md`, `AGENTS.override.md` | `feedback` or `user`    | `user`          | Split distinct durable preferences into focused memories |
-| `<repo>/AGENTS.override.md`, `.codex/`     | `feedback` or `project` | `project`       | Capture local overrides and repository-specific habits   |
-| External tool or URL pointers              | `reference`             | `project`       | Use `user` when the reference applies across repos       |
+| Source Artifact                            | `agent-memory` `kind`   | Default `scope` | Notes                                                     |
+| ------------------------------------------ | ----------------------- | --------------- | --------------------------------------------------------- |
+| `~/.codex/memories/*.md`                   | `user` or `project`     | `user`          | Use `project` when the note is specific to one repo.      |
+| `~/.codex/AGENTS.md`, `AGENTS.override.md` | `feedback` or `user`    | `user`          | Split distinct durable preferences into focused memories. |
+| `<repo>/AGENTS.override.md`, `.codex/`     | `feedback` or `project` | `project`       | Capture local overrides and repository-specific habits.   |
+| External tool or URL pointers              | `reference`             | `project`       | Use `user` when the reference applies across repos.       |
 
 ## What to Migrate and What to Leave in Place
 
 - **Migrate**:
 
-  - Durable notes from `~/.codex/memories/` and personal guidance from `~/.codex/AGENTS.md`, `~/.codex/AGENTS.override.md`, and `<repo>/AGENTS.override.md`.
+  - Durable notes from `~/.codex/memories/` and personal guidance from `~/.codex/AGENTS.md`, `~/.codex/AGENTS.override.md`, and `<repo>/AGENTS.override.md`
 
 - **Skip or leave in place**:
 
   - Checked-in `<repo>/AGENTS.md`: keep shared repository instructions in place as the version-controlled source of truth.
   - `~/.codex/sessions/`: inspect Codex session transcripts read-only during Auto-Dream via the `memory-dream` skill, and do not import raw transcripts as memories.
-  - `~/.codex/auth.json`, `~/.codex/config.toml`, and any token or credential files.
+  - `~/.codex/auth.json`, `~/.codex/config.toml`, and any token or credential files: skip authentication, configuration, and secret files.
 
 ## Provenance
 

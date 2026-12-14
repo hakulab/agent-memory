@@ -2,8 +2,8 @@
 
 Documentation for `agent-memory` is organized into migration guides and exact reference specifications:
 
-- **`guides/`**: Model-driven migration workflows using the bundled `memory-migrate` skill.
-- **`reference/`**: Specifications for the CLI, layered configuration, on-disk storage, and harness integrations.
+- **`guides/`**: Model-driven migration workflows using the bundled `memory-migrate` skill
+- **`reference/`**: Specifications for the CLI, layered configuration, on-disk storage, and harness integrations
 
 ## Guides
 
