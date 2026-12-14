@@ -1,9 +1,9 @@
 //! End-to-end integration tests for the `agent-memory` binary.
 
 use std::fs;
-use std::io::Write as _;
+use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 
 use indoc::indoc;
 use serde_json::Value;
@@ -38,7 +38,7 @@ impl TestEnv {
         self.cmd_with_stdin(args, None)
     }
 
-    fn cmd_with_stdin(&self, args: &[&str], stdin_data: Option<&str>) -> Output {
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(BIN);
         command
             .arg("--cwd")
@@ -51,6 +51,20 @@ impl TestEnv {
             .env("AGENT_MEMORY_DIR", self.project_store())
             .env("AGENT_MEMORY_CACHE_DIR", self.cache_dir())
             .env_remove("OX_SESSION_DB");
+        command
+    }
+
+    fn spawn_piped(&self, args: &[&str]) -> Child {
+        self.command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("binary should spawn")
+    }
+
+    fn cmd_with_stdin(&self, args: &[&str], stdin_data: Option<&str>) -> Output {
+        let mut command = self.command(args);
 
         if stdin_data.is_some() {
             command.stdin(Stdio::piped());
@@ -398,39 +412,93 @@ fn gc_include_stale_requires_prune_or_older_than() {
 
 #[test]
 fn serve_mcp_handles_stdio_session_end_to_end() {
+    fn send_line(stdin: &mut impl Write, line: &str) {
+        writeln!(stdin, "{line}").expect("stdin write should succeed");
+        stdin.flush().expect("stdin flush should succeed");
+    }
+
+    fn request(stdin: &mut impl Write, stdout: &mut impl BufRead, line: &str) -> Value {
+        send_line(stdin, line);
+        let mut reply = String::new();
+        let bytes = stdout
+            .read_line(&mut reply)
+            .expect("stdout read should succeed");
+        assert!(bytes > 0, "unexpected EOF waiting for reply to: {line}");
+        serde_json::from_str(reply.trim_end()).expect("reply should be valid JSON")
+    }
+
     let env = TestEnv::new();
-    let session = indoc! {r#"
-        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}
-        {"jsonrpc":"2.0","method":"notifications/initialized"}
-        {"jsonrpc":"2.0","id":2,"method":"tools/list"}
-        {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_write","arguments":{"name":"Stdio Memory","description":"Stored through MCP","body":"Persisted over stdio.\n"}}}
-        {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"Persisted"}}}
-        {"jsonrpc":"2.0","id":5,"method":"ping"}
-        "#
-    };
+    let mut child = env.spawn_piped(&["serve", "--mcp"]);
+    let mut stdin = child.stdin.take().expect("stdin should be piped");
+    let mut stdout = BufReader::new(child.stdout.take().expect("stdout should be piped"));
 
-    let output = env.cmd_with_stdin(&["serve", "--mcp"], Some(session));
+    let init = request(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}"#,
+    );
+    assert_eq!(init["id"], 1);
+    assert_eq!(init["result"]["protocolVersion"], "2025-03-26");
 
+    send_line(
+        &mut stdin,
+        r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+    );
+
+    let list_tools = request(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
+    );
+    assert_eq!(list_tools["id"], 2);
+    assert_eq!(list_tools["result"]["tools"].as_array().unwrap().len(), 7);
+
+    let write = request(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_write","arguments":{"name":"Stdio Memory","description":"Stored through MCP","body":"Persisted over stdio.\n"}}}"#,
+    );
+    assert_eq!(write["id"], 3);
+    assert_eq!(write["result"]["isError"], false);
+
+    let search = request(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memory_search","arguments":{"query":"Persisted"}}}"#,
+    );
+    assert_eq!(search["id"], 4);
+    let hits_text = search["result"]["content"][0]["text"].as_str().unwrap();
+    let hits: Value = serde_json::from_str(hits_text).unwrap();
+    assert_eq!(hits.as_array().unwrap().len(), 1);
+    assert_eq!(hits[0]["slug"], "stdio-memory");
+
+    let ping = request(
+        &mut stdin,
+        &mut stdout,
+        r#"{"jsonrpc":"2.0","id":5,"method":"ping"}"#,
+    );
+    assert_eq!(ping["id"], 5);
+    assert_eq!(ping["result"], serde_json::json!({}));
+
+    drop(stdin);
+    let mut trailing = String::new();
+    stdout
+        .read_line(&mut trailing)
+        .expect("stdout EOF check should succeed");
+    assert!(
+        trailing.is_empty(),
+        "unexpected trailing stdout: {trailing:?}"
+    );
+    drop(stdout);
+
+    let output = child
+        .wait_with_output()
+        .expect("binary should finish running");
     assert!(
         output.status.success(),
         "serve --mcp failed: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    let replies: Vec<Value> = String::from_utf8(output.stdout)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect();
-    assert_eq!(replies.len(), 5);
-    assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
-    assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 7);
-    assert_eq!(replies[2]["result"]["isError"], false);
-
-    let hits_text = replies[3]["result"]["content"][0]["text"].as_str().unwrap();
-    let hits: Value = serde_json::from_str(hits_text).unwrap();
-    assert_eq!(hits.as_array().unwrap().len(), 1);
-    assert_eq!(hits[0]["slug"], "stdio-memory");
-    assert_eq!(replies[4]["result"], serde_json::json!({}));
 }
 
 #[test]

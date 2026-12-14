@@ -18,7 +18,7 @@ Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the 
 
 ## MCP Server
 
-Start the Model Context Protocol server with `agent-memory serve --mcp` (supports protocol versions `2025-03-26` and `2024-11-05`):
+Start the Model Context Protocol server with `agent-memory serve --mcp` over stdio:
 
 ```json
 {

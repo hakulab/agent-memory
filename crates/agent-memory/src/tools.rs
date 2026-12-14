@@ -405,14 +405,10 @@ fn input_schema<T: JsonSchema>() -> Value {
         s.inline_subschemas = true;
         s.meta_schema = None;
     });
-    let schema = settings.into_generator().into_root_schema_for::<T>();
-    let mut value =
-        serde_json::to_value(schema).expect("derived JsonSchema should always serialize to JSON");
-    if let Some(obj) = value.as_object_mut() {
-        obj.remove("title");
-        obj.remove("description");
-    }
-    value
+    let mut schema = settings.into_generator().into_root_schema_for::<T>();
+    schema.remove("title");
+    schema.remove("description");
+    schema.to_value()
 }
 
 fn parse_args<T: DeserializeOwned>(args: Value) -> std::result::Result<T, ToolDispatchError> {
