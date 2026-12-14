@@ -94,8 +94,8 @@ Map each durable memory to the `agent-memory` schema:
    agent-memory write \
      --name "<Title>" \
      --description "<One-line summary>" \
-     --scope <project|user> \
-     --kind <user|feedback|project|reference> \
+     --scope <scope> \
+     --kind <kind> \
      --tag migrated-from-<harness> \
      --verify-path "<repo-relative-path>" \
      --verify-symbol "<symbol>" \
