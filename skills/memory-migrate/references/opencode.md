@@ -23,11 +23,11 @@ Check user-global and project-local locations:
 
 ## Kind and Scope Mapping
 
-| Source Artifact                                        | `agent-memory` `kind`    | Default `scope` | Notes                                               |
-| ------------------------------------------------------ | ------------------------ | --------------- | --------------------------------------------------- |
-| Global `AGENTS.md` or user instruction files           | `feedback` or `semantic` | `user`          | Split distinct preferences into focused entries     |
-| Project-local `.opencode/` notes or local instructions | `semantic` or `feedback` | `project`       | Attach `--verify-path` when citing repository files |
-| External dashboard, issue, or documentation pointers   | `reference`              | `project`       | Use `user` scope for cross-project references       |
+| Source Artifact                                        | `agent-memory` `kind`   | Default `scope` | Notes                                               |
+| ------------------------------------------------------ | ----------------------- | --------------- | --------------------------------------------------- |
+| Global `AGENTS.md` or user instruction files           | `feedback` or `user`    | `user`          | Split distinct preferences into focused entries     |
+| Project-local `.opencode/` notes or local instructions | `project` or `feedback` | `project`       | Attach `--verify-path` when citing repository files |
+| External dashboard, issue, or documentation pointers   | `reference`             | `project`       | Use `user` scope for cross-project references       |
 
 ## What to Migrate and What to Leave in Place
 
@@ -42,7 +42,4 @@ Check user-global and project-local locations:
 
 ## Provenance
 
-Attach these flags on every migrated entry:
-
-- `--tag migrated-from-opencode`
-- `--source opencode:<path>` (use `~` for `$HOME` prefixes, for example `opencode:~/.config/opencode/AGENTS.md`)
+Attach `--tag migrated-from-opencode` on every migrated entry, preserving any useful topic tags.

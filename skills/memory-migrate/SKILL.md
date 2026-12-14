@@ -18,21 +18,20 @@ Read the matching reference before scanning or translating any source store:
 | Harness                | Reference                                              | Provenance Tag              |
 | ---------------------- | ------------------------------------------------------ | --------------------------- |
 | Claude Code            | [references/claude-code.md](references/claude-code.md) | `migrated-from-claude-code` |
-| Pi / OMP               | [references/pi-omp.md](references/pi-omp.md)           | `migrated-from-pi-omp`      |
+| Pi / OMP               | [references/pi.md](references/pi.md)                   | `migrated-from-pi`          |
 | Codex                  | [references/codex.md](references/codex.md)             | `migrated-from-codex`       |
 | OpenCode               | [references/opencode.md](references/opencode.md)       | `migrated-from-opencode`    |
 | DeepSeek Harness (DSH) | [references/dsh.md](references/dsh.md)                 | `migrated-from-dsh`         |
-| Legacy `ox` memory     | [references/ox-legacy.md](references/ox-legacy.md)     | `migrated-from-ox-legacy`   |
 
 ## Target Model
 
 Map each durable memory to the `agent-memory` schema:
 
-- **Scopes**: `project` (stored under `<project-store>/memories/`) for repository-specific facts, decisions, and feedback, or `user` (stored under `$XDG_DATA_HOME/agent-memory/global/memories/`) for cross-project preferences and habits.
-- **Kinds**: `semantic` (durable facts, architecture, conventions), `episodic` (time-bounded events or investigations), `feedback` (behavioral corrections and working preferences), and `reference` (pointers to external docs, dashboards, tickets, or tools).
+- **Scopes**: `project` (stored under `<project-store>/memories/`) for repository-specific facts, decisions, and feedback, or `user` (stored under `$XDG_DATA_HOME/agent-memory/global/memories/`) for cross-project preferences and habits. Scope is encoded by directory location and omitted from frontmatter.
+- **Kinds**: `user` (cross-project user profile, role, preferences, and habits), `feedback` (behavioral corrections and working preferences), `project` (default, for repository facts, architecture, decisions, and ongoing context), and `reference` (pointers to external docs, dashboards, tickets, or tools).
 - **Slugs**: lowercase ASCII `[a-z0-9-]` with no leading or trailing hyphen (for example `build-hooks`). Leave `--slug` omitted to derive it from `--name`, or pass an explicit slug when updating an existing entry.
-- **Expiration**: attach `--ttl` (`<n>h`, `<n>d`, or `<n>w`) for time-bounded episodic or temporary notes. Omit `--ttl` for durable memories.
-- **Provenance**: attach `--source <harness>:<source-path>` and `--tag migrated-from-<harness>` on every migrated entry, preserving any useful topic tags.
+- **Expiration**: attach `--ttl` (`<n>h`, `<n>d`, or `<n>w`) for time-bounded or temporary notes (stored as `expires_at` in frontmatter). Omit `--ttl` for durable memories.
+- **Provenance**: attach `--tag migrated-from-<harness>` on every migrated entry, preserving any useful topic or metadata tags (such as `role:*` or `host:*`).
 - **Verification**: when an entry references specific repository files or symbols, attach `--verify-path <repo-relative-path>` and `--verify-symbol <symbol>`, plus `--verified-commit <sha>` when the entry is verified against the current working tree.
 
 ## Safety and Re-Run Contract
@@ -96,9 +95,8 @@ Map each durable memory to the `agent-memory` schema:
      --name "<Title>" \
      --description "<One-line summary>" \
      --scope <project|user> \
-     --kind <semantic|episodic|feedback|reference> \
+     --kind <user|feedback|project|reference> \
      --tag migrated-from-<harness> \
-     --source "<harness>:<path>" \
      --verify-path "<repo-relative-path>" \
      --verify-symbol "<symbol>" \
      --body-file - <<'EOF'

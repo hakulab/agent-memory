@@ -1,12 +1,12 @@
 # Configuration Reference
 
-`agent-memory` loads layered TOML configuration for dream consolidation thresholds and memory graduation targets. Defaults and validation rules live in [`config.rs`](../../crates/agent-memory/src/config.rs).
+`agent-memory` loads layered TOML configuration for dream consolidation thresholds and memory graduation targets. Defaults and validation rules live in [`config.rs`][config-rs].
 
 ## Layer Precedence
 
 Configuration layers load in ascending precedence order (later layers override earlier ones):
 
-1. Built-in defaults in [`config.rs`](../../crates/agent-memory/src/config.rs).
+1. Built-in defaults in [`config.rs`][config-rs].
 2. User global config: `$XDG_CONFIG_HOME/agent-memory/config.toml` (falling back to `$HOME/.config/agent-memory/config.toml`).
 3. Project store config: `<project-store>/config.toml`.
 4. Repository config: `<repo-root>/.agent-memory.toml`.
@@ -17,22 +17,22 @@ Missing files are ignored. Partial overlays merge `[dream]` keys individually, w
 
 Controls auto-dream gate thresholds and pre-consolidation backup retention:
 
-| Key                  | Type    | Default | Description                                                    |
-| -------------------- | ------- | ------- | -------------------------------------------------------------- |
-| `min_interval_hours` | integer | `24`    | Minimum hours elapsed since the last consolidation.            |
-| `min_sessions`       | integer | `5`     | Minimum completed sessions since the last consolidation.       |
-| `backup_keep`        | integer | `5`     | Number of rolling pre-consolidation backup snapshots retained. |
+| Key                  | Type      | Default | Description                                                   |
+| -------------------- | --------- | ------- | ------------------------------------------------------------- |
+| `min_interval_hours` | `integer` | `24`    | Minimum hours elapsed since the last consolidation            |
+| `min_sessions`       | `integer` | `5`     | Minimum completed sessions since the last consolidation       |
+| `backup_keep`        | `integer` | `5`     | Number of rolling pre-consolidation backup snapshots retained |
 
 ## `[[graduation.targets]]`
 
 Defines ordered destinations consulted when promoting mature memories out of the memory store into permanent documentation or configuration:
 
-| Field         | Type   | Default      | Description                                                              |
-| ------------- | ------ | ------------ | ------------------------------------------------------------------------ |
-| `name`        | string | _(required)_ | Unique identifier for the target (case-insensitive uniqueness enforced). |
-| `when`        | string | _(required)_ | Criteria describing which memories qualify for this destination.         |
-| `destination` | string | _(required)_ | Target file path or description where promoted rules should land.        |
-| `delivery`    | string | `proposal`   | How to deliver promotions: `proposal`, `pr`, or `direct`.                |
+| Field         | Type     | Default    | Description                                                             |
+| ------------- | -------- | ---------- | ----------------------------------------------------------------------- |
+| `name`        | `string` | Required   | Unique identifier for the target (case-insensitive uniqueness enforced) |
+| `when`        | `string` | Required   | Criteria describing which memories qualify for this destination         |
+| `destination` | `string` | Required   | Target file path or description where promoted rules should land        |
+| `delivery`    | `string` | `proposal` | How to deliver promotions: `proposal`, `pr`, or `direct`                |
 
 Validation rejects empty `name`, `when`, or `destination` values as well as case-insensitive duplicate target names.
 
@@ -73,3 +73,5 @@ delivery = "proposal"
 | `HOME`                   | Fallback root for XDG data, cache, and config paths.                                   |
 | `AGENT_MEMORY_DIR`       | Explicit project store directory override (bypasses automatic project-key resolution). |
 | `AGENT_MEMORY_CACHE_DIR` | Explicit cache root override for `<project-key>/index.sqlite`.                         |
+
+[config-rs]: ../../crates/agent-memory/src/config.rs

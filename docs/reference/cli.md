@@ -1,6 +1,6 @@
 # CLI Reference
 
-`agent-memory` exposes every memory, verification, indexing, garbage-collection, consolidation, hook, and server operation through subcommands defined in [`cli.rs`](../../crates/agent-memory/src/cli.rs).
+`agent-memory` exposes every memory, verification, indexing, garbage-collection, consolidation, hook, and server operation through subcommands defined in [`cli.rs`][cli-rs].
 
 ## Global Flags
 
@@ -23,7 +23,7 @@ agent-memory resolve --json
 
 ### `status`
 
-Show store health, memory counts by status, index size, and dream state without mutating disk.
+Show store health, memory counts by status and kind, `MEMORY.md` budget usage, oversized (`> 8 KiB`) topic file advisories, index size, and dream state without mutating disk.
 
 ```bash
 agent-memory status --json
@@ -36,7 +36,7 @@ List memories with optional filters.
 | Flag                | Description                                                           |
 | ------------------- | --------------------------------------------------------------------- |
 | `--scope <SCOPE>`   | Filter by `project` or `user`.                                        |
-| `--kind <KIND>`     | Filter by `semantic`, `episodic`, `feedback`, or `reference`.         |
+| `--kind <KIND>`     | Filter by `user`, `feedback`, `project`, or `reference`.              |
 | `--status <STATUS>` | Filter by `active`, `stale`, `superseded`, or `expired`.              |
 | `--include-expired` | Include expired memories when no explicit `--status` filter is given. |
 | `--tag <TAG>`       | Require every specified tag (repeatable).                             |
@@ -60,24 +60,23 @@ agent-memory read build-hooks --raw
 
 ### `write`
 
-Create a new memory or update an existing one. `--name` and `--description` are required when creating a new memory, while `--kind` defaults to `semantic` and `--scope` defaults to `project`.
+Create a new memory or update an existing one. `--name` and `--description` are required when creating a new memory, while `--kind` defaults to `project` and `--scope` defaults to `project`.
 
-| Flag                      | Description                                                                               |
-| ------------------------- | ----------------------------------------------------------------------------------------- |
-| `--slug <SLUG>`           | Explicit slug (derived from `--name` when omitted).                                       |
-| `--name <NAME>`           | Human-readable title.                                                                     |
-| `--description <TEXT>`    | Short one-line summary for index and search listings.                                     |
-| `--kind <KIND>`           | `semantic`, `episodic`, `feedback`, or `reference`.                                       |
-| `--scope <SCOPE>`         | `project` (default) or `user`.                                                            |
-| `--ttl <TTL>`             | Relative expiration duration such as `24h`, `7d`, or `2w` (conflicts with `--clear-ttl`). |
-| `--clear-ttl`             | Remove any existing TTL when updating a memory.                                           |
-| `--tag <TAG>`             | Attach a tag (repeatable, replacing existing tags on update).                             |
-| `--source <SOURCE>`       | Attach a source citation, path, or session ID (repeatable).                               |
-| `--verify-path <PATH>`    | Repository-relative file path to check for drift (repeatable).                            |
-| `--verify-symbol <SYM>`   | Symbol name to verify inside verified paths (repeatable).                                 |
-| `--verified-commit <SHA>` | Git commit hash at which the memory was verified.                                         |
-| `--body <TEXT>`           | Inline Markdown body (conflicts with `--body-file`).                                      |
-| `--body-file <PATH>`      | Read Markdown body from a file path, or `-` for stdin.                                    |
+| Flag                      | Description                                                                                             |
+| ------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `--slug <SLUG>`           | Explicit slug (derived from `--name` when omitted).                                                     |
+| `--name <NAME>`           | Human-readable title.                                                                                   |
+| `--description <TEXT>`    | Short one-line summary for index and search listings.                                                   |
+| `--kind <KIND>`           | `user`, `feedback`, `project` (default), or `reference`.                                                |
+| `--scope <SCOPE>`         | `project` (default) or `user`.                                                                          |
+| `--ttl <TTL>`             | Relative expiration duration (`24h`, `7d`, `2w`) computing `expires_at` (conflicts with `--clear-ttl`). |
+| `--clear-ttl`             | Remove any existing `expires_at` when updating a memory.                                                |
+| `--tag <TAG>`             | Attach a tag (repeatable, replacing existing tags on update).                                           |
+| `--verify-path <PATH>`    | Repository-relative file path to record in `verify.paths` for drift checks (repeatable).                |
+| `--verify-symbol <SYM>`   | Symbol name to record in `verify.symbols` and check inside verified paths (repeatable).                 |
+| `--verified-commit <SHA>` | Git commit hash to record in `verify.commit` for commit-drift checks.                                   |
+| `--body <TEXT>`           | Inline Markdown body (conflicts with `--body-file`).                                                    |
+| `--body-file <PATH>`      | Read Markdown body from a file path, or `-` for stdin.                                                  |
 
 ```bash
 agent-memory write \
@@ -99,13 +98,12 @@ Mark an existing memory `superseded` and create its linked replacement in the sa
 | `--slug <SLUG>`           | Explicit replacement slug (derived from `--name` if omitted). |
 | `--name <NAME>`           | Title for the replacement memory (required).                  |
 | `--description <TEXT>`    | One-line summary for the replacement memory (required).       |
-| `--kind <KIND>`           | `semantic` (default), `episodic`, `feedback`, or `reference`. |
-| `--ttl <TTL>`             | Relative expiration duration for the replacement memory.      |
+| `--kind <KIND>`           | `user`, `feedback`, `project` (default), or `reference`.      |
+| `--ttl <TTL>`             | Relative expiration duration computing `expires_at`.          |
 | `--tag <TAG>`             | Repeatable tag.                                               |
-| `--source <SOURCE>`       | Repeatable source citation.                                   |
-| `--verify-path <PATH>`    | Repeatable repository-relative verification path.             |
-| `--verify-symbol <SYM>`   | Repeatable symbol to verify.                                  |
-| `--verified-commit <SHA>` | Git commit hash at which the replacement was verified.        |
+| `--verify-path <PATH>`    | Repeatable repository-relative path for `verify.paths`.       |
+| `--verify-symbol <SYM>`   | Repeatable symbol for `verify.symbols`.                       |
+| `--verified-commit <SHA>` | Git commit hash for `verify.commit`.                          |
 | `--body <TEXT>`           | Inline Markdown body (conflicts with `--body-file`).          |
 | `--body-file <PATH>`      | Read Markdown body from a file path, or `-` for stdin.        |
 
@@ -148,14 +146,14 @@ agent-memory search "run-hooks" --limit 10
 
 ### `verify`
 
-Check tracked `verify_paths`, `verify_symbols`, and `verified_commit` targets against the repository and mark drifted entries `stale`.
+Check tracked `verify.paths`, `verify.symbols`, and `verify.commit` targets against the repository and mark drifted entries `stale`.
 
-| Flag               | Description                                           |
-| ------------------ | ----------------------------------------------------- |
-| `--scope <SCOPE>`  | Limit verification to `project` or `user`.            |
-| `--slug <SLUG>`    | Verify only the named memory.                         |
-| `--dry-run`        | Report drift without mutating files on disk.          |
-| `--refresh-commit` | Update `verified_commit` to `HEAD` on clean memories. |
+| Flag               | Description                                         |
+| ------------------ | --------------------------------------------------- |
+| `--scope <SCOPE>`  | Limit verification to `project` or `user`.          |
+| `--slug <SLUG>`    | Verify only the named memory.                       |
+| `--dry-run`        | Report drift without mutating files on disk.        |
+| `--refresh-commit` | Update `verify.commit` to `HEAD` on clean memories. |
 
 ```bash
 agent-memory verify --refresh-commit
@@ -231,3 +229,5 @@ Run a stdio JSON-RPC server. Exactly one of `--mcp` or `--ox-plugin` is required
 agent-memory serve --mcp
 agent-memory serve --ox-plugin
 ```
+
+[cli-rs]: ../../crates/agent-memory/src/cli.rs

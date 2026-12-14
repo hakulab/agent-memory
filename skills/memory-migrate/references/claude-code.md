@@ -24,15 +24,15 @@ Check symlinked or canonical paths if the first encoded path does not exist, and
 
 ## Frontmatter and Type Mapping
 
-Claude Code memory files under `memory/*.md` use optional YAML frontmatter with `name`, `description`, and `type`:
+Claude Code memory files under `memory/*.md` use optional YAML frontmatter with `name`, `description`, and `type`. Claude Code `type` values map 1:1 to `agent-memory` `kind` values:
 
 | Claude Code `type` | `agent-memory` `kind` | Default `scope` | Notes                                                    |
 | ------------------ | --------------------- | --------------- | -------------------------------------------------------- |
-| `user`             | `semantic`            | `user`          | Cross-project user profile, role, or habits              |
+| `user`             | `user`                | `user`          | Cross-project user profile, role, or habits              |
 | `feedback`         | `feedback`            | `project`       | Use `user` scope if the rule applies across all repos    |
+| `project`          | `project`             | `project`       | Repository facts, decisions, or ongoing context          |
 | `reference`        | `reference`           | `project`       | Pointers to external docs, dashboards, or issue trackers |
-| `project`          | `semantic`            | `project`       | Repository facts, decisions, or ongoing context          |
-| _(absent)_         | `semantic`            | `project`       | Infer `feedback` or `reference` when clearly indicated   |
+| _(absent)_         | `project`             | `project`       | Infer `user`, `feedback`, or `reference` when indicated  |
 
 ## What to Migrate and What to Leave in Place
 
@@ -49,7 +49,4 @@ Claude Code memory files under `memory/*.md` use optional YAML frontmatter with 
 
 ## Provenance
 
-Attach these flags on every migrated entry:
-
-- `--tag migrated-from-claude-code`
-- `--source claude-code:<path>` (use `~` for `$HOME` prefixes, for example `claude-code:~/.claude/projects/-home-u-src-my-app/memory/testing.md`)
+Attach `--tag migrated-from-claude-code` on every migrated entry, preserving any useful topic tags.

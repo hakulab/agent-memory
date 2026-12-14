@@ -40,6 +40,7 @@ Review the preflight report before taking further action:
 - Note the backup path and `dream_state` (`last_consolidated_at` and `sessions_since_last`).
 - Inspect any memories marked `stale` by `verify` or `expired` by `gc`.
 - Check `MEMORY.md` line and byte counts against the 150-line / 8 KiB budget.
+- Check any oversized (`> 8 KiB`) topic files surfaced in the preflight report (`health.oversized_memories` / `## Oversized Memories`).
 - Read the configured `graduation_targets` criteria so you can flag mature memories at the end.
 
 ### Layer 2: Read-Only Transcript Inspection
@@ -78,7 +79,8 @@ Treat all transcript stores as strictly read-only:
    - **Merge duplicates**: combine overlapping memories into one focused entry with `agent-memory write` (or `memory_write`) and remove redundant duplicates with `agent-memory delete <slug>`.
    - **Supersede contradictions and drifted entries**: verify stale claims against the current repository and replace any `stale` or outdated entry with `agent-memory supersede <old-slug>` (or `memory_supersede`) so the replacement entry is `active` with refreshed `--verify-path`, `--verify-symbol`, and `--verified-commit` targets. Reserve in-place `agent-memory write` (or `memory_write`) updates for entries that are still `active`, since `write` preserves an existing `stale` status.
    - **Prune expired and inactive noise**: delete one-off scratch notes and run `agent-memory gc --prune` when appropriate.
-   - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope`, `--kind`, `--ttl` (for time-bounded notes), and verification targets.
+   - **Prune or split oversized topic files**: when preflight flags a topic file over 8 KiB, trim stale detail or split distinct topics into focused entries so individual memories stay concise.
+   - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope`, `--kind` (`user`, `feedback`, `project`, or `reference`), `--ttl` (for time-bounded notes), and verification targets.
 
 3. **Keep `MEMORY.md` concise and rebuild indexes.**
 
