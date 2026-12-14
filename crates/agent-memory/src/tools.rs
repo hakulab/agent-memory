@@ -6,6 +6,8 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
+use schemars::JsonSchema;
+use schemars::generate::SchemaSettings;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -76,7 +78,7 @@ pub struct ToolContext<'a> {
     pub env: &'a PathEnv,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum ScopeFilter {
     Project,
@@ -95,7 +97,7 @@ impl ScopeFilter {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 enum IndexAction {
     #[default]
@@ -114,99 +116,150 @@ impl fmt::Display for IndexAction {
     }
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 struct ListToolArgs {
+    /// Scope to list: project, user, or all.
     #[serde(default)]
     scope: ScopeFilter,
+    /// Filter by memory kind.
     kind: Option<MemoryKind>,
+    /// Filter by exact effective status.
     status: Option<MemoryStatus>,
+    /// Include stale memories when status is not specified.
     #[serde(default)]
     include_stale: bool,
+    /// Include superseded memories when status is not specified.
     #[serde(default)]
     include_superseded: bool,
+    /// Include expired memories when status is not specified.
     #[serde(default)]
     include_expired: bool,
+    /// Maximum number of memories to return.
     limit: Option<usize>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct ReadToolArgs {
+    /// Memory slug to read.
     slug: String,
+    /// Optional scope when the slug exists in both scopes.
     scope: Option<MemoryScope>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct WriteToolArgs {
+    /// Target memory slug. Derived from name when omitted.
     slug: Option<String>,
+    /// Human-readable memory title. Required when creating.
     name: Option<String>,
+    /// Short summary for index and search. Required when creating.
     description: Option<String>,
+    /// Memory category. Defaults to `semantic` when creating; preserves existing kind when
+    /// updating.
     kind: Option<MemoryKind>,
+    /// Storage scope. Defaults to `project`.
     scope: Option<MemoryScope>,
+    /// Markdown body content.
     body: Option<String>,
+    /// Expiration duration such as 24h, 7d, or 2w.
     ttl: Option<String>,
+    /// Remove TTL and expiration when updating an existing memory.
     #[serde(default)]
     clear_ttl: bool,
+    /// Tags attached to the memory.
     tags: Option<Vec<String>>,
+    /// Source references supporting the memory.
     sources: Option<Vec<String>>,
+    /// Repository-relative paths checked by `memory_verify`.
     verify_paths: Option<Vec<String>>,
+    /// Fixed symbol strings checked by `memory_verify`.
     verify_symbols: Option<Vec<String>>,
+    /// Git commit SHA at which the memory was verified.
     verified_commit: Option<String>,
+    /// Update an existing memory with the same slug instead of failing.
     #[serde(default)]
     overwrite: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct SupersedeToolArgs {
+    /// Slug of the existing memory to supersede.
     old_slug: String,
+    /// Scope containing the memory to supersede. Defaults to `project`.
     scope: Option<MemoryScope>,
+    /// Replacement slug. Derived from name when omitted.
     slug: Option<String>,
+    /// Title of the replacement memory.
     name: String,
+    /// Short summary of the replacement memory.
     description: String,
+    /// Category of the replacement memory. Defaults to `semantic`.
     kind: Option<MemoryKind>,
+    /// Markdown body of the replacement memory.
     body: Option<String>,
+    /// Optional expiration duration such as 7d or 2w.
     ttl: Option<String>,
+    /// Tags attached to the replacement memory.
     #[serde(default)]
     tags: Vec<String>,
+    /// Source references for the replacement memory.
     #[serde(default)]
     sources: Vec<String>,
+    /// Repository-relative paths checked by `memory_verify`.
     #[serde(default)]
     verify_paths: Vec<String>,
+    /// Fixed symbol strings checked by `memory_verify`.
     #[serde(default)]
     verify_symbols: Vec<String>,
+    /// Git commit SHA at which the replacement was verified.
     verified_commit: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct SearchToolArgs {
+    /// Search query string. Empty string browses by recency.
     query: String,
+    /// Scope to search: project, user, or all.
     #[serde(default)]
     scope: ScopeFilter,
+    /// Filter by memory kind.
     kind: Option<MemoryKind>,
+    /// Require all listed tags to be present.
     #[serde(default)]
     tags: Vec<String>,
+    /// Include stale memories in results.
     #[serde(default)]
     include_stale: bool,
+    /// Include superseded memories in results.
     #[serde(default)]
     include_superseded: bool,
+    /// Include expired memories in results.
     #[serde(default)]
     include_expired: bool,
+    /// Maximum number of hits to return.
     limit: Option<usize>,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, JsonSchema)]
 struct VerifyToolArgs {
+    /// Verify a single memory by slug.
     slug: Option<String>,
+    /// Restrict verification to a single scope.
     scope: Option<MemoryScope>,
+    /// Persist stale status on drifted entries and update `last_verified` on clean entries.
     #[serde(default)]
     mark_stale: bool,
+    /// Update `verified_commit` to HEAD on clean entries when `mark_stale` is true.
     #[serde(default)]
     refresh_commit: bool,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct IndexToolArgs {
+    /// Action to perform: read, sync, or rebuild.
     #[serde(default)]
     action: IndexAction,
+    /// Scope whose MEMORY.md is read or rebuilt.
     #[serde(default = "default_project_scope_filter")]
     scope: ScopeFilter,
 }
@@ -260,13 +313,48 @@ struct IndexSyncOutput {
 /// Returns the ordered specifications for all 7 shared memory tools.
 pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
-        memory_list_spec(),
-        memory_read_spec(),
-        memory_write_spec(),
-        memory_supersede_spec(),
-        memory_search_spec(),
-        memory_verify_spec(),
-        memory_index_spec(),
+        ToolSpec {
+            name: "memory_list",
+            description: "List memories filtered by scope, kind, and status.",
+            display_arg: Some("scope"),
+            input_schema: input_schema::<ListToolArgs>(),
+        },
+        ToolSpec {
+            name: "memory_read",
+            description: "Read a single memory by slug with frontmatter and body.",
+            display_arg: Some("slug"),
+            input_schema: input_schema::<ReadToolArgs>(),
+        },
+        ToolSpec {
+            name: "memory_write",
+            description: "Create a memory or update an existing one when overwrite is true, then sync the search index.",
+            display_arg: Some("slug"),
+            input_schema: input_schema::<WriteToolArgs>(),
+        },
+        ToolSpec {
+            name: "memory_supersede",
+            description: "Mark an existing memory superseded and create its linked replacement, then sync the search index.",
+            display_arg: Some("old_slug"),
+            input_schema: input_schema::<SupersedeToolArgs>(),
+        },
+        ToolSpec {
+            name: "memory_search",
+            description: "Incrementally sync and search the SQLite FTS5 memory index with BM25 ranking.",
+            display_arg: Some("query"),
+            input_schema: input_schema::<SearchToolArgs>(),
+        },
+        ToolSpec {
+            name: "memory_verify",
+            description: "Verify memory paths, commits, and symbols against the repository.",
+            display_arg: Some("slug"),
+            input_schema: input_schema::<VerifyToolArgs>(),
+        },
+        ToolSpec {
+            name: "memory_index",
+            description: "Read MEMORY.md or sync or rebuild MEMORY.md and the SQLite FTS5 search cache.",
+            display_arg: Some("action"),
+            input_schema: input_schema::<IndexToolArgs>(),
+        },
     ]
 }
 
@@ -312,340 +400,19 @@ pub fn dispatch(
     }
 }
 
-fn memory_list_spec() -> ToolSpec {
-    ToolSpec {
-        name: "memory_list",
-        description: "List memories filtered by scope, kind, and status.",
-        display_arg: Some("scope"),
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "scope": {
-                    "type": "string",
-                    "enum": ["project", "user", "all"],
-                    "default": "all",
-                    "description": "Scope to list: project, user, or all."
-                },
-                "kind": {
-                    "type": "string",
-                    "enum": ["semantic", "episodic", "feedback", "reference"],
-                    "description": "Filter by memory kind."
-                },
-                "status": {
-                    "type": "string",
-                    "enum": ["active", "stale", "superseded", "expired"],
-                    "description": "Filter by exact effective status."
-                },
-                "include_stale": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Include stale memories when status is not specified."
-                },
-                "include_superseded": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Include superseded memories when status is not specified."
-                },
-                "include_expired": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Include expired memories when status is not specified."
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "Maximum number of memories to return."
-                }
-            }
-        }),
+fn input_schema<T: JsonSchema>() -> Value {
+    let settings = SchemaSettings::draft2020_12().with(|s| {
+        s.inline_subschemas = true;
+        s.meta_schema = None;
+    });
+    let schema = settings.into_generator().into_root_schema_for::<T>();
+    let mut value =
+        serde_json::to_value(schema).expect("derived JsonSchema should always serialize to JSON");
+    if let Some(obj) = value.as_object_mut() {
+        obj.remove("title");
+        obj.remove("description");
     }
-}
-
-fn memory_read_spec() -> ToolSpec {
-    ToolSpec {
-        name: "memory_read",
-        description: "Read a single memory by slug with frontmatter and body.",
-        display_arg: Some("slug"),
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "slug": {
-                    "type": "string",
-                    "description": "Memory slug to read."
-                },
-                "scope": {
-                    "type": "string",
-                    "enum": ["project", "user"],
-                    "description": "Optional scope when the slug exists in both scopes."
-                }
-            },
-            "required": ["slug"]
-        }),
-    }
-}
-
-fn memory_write_spec() -> ToolSpec {
-    ToolSpec {
-        name: "memory_write",
-        description: "Create a memory or update an existing one when overwrite is true, then sync the search index.",
-        display_arg: Some("slug"),
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "slug": {
-                    "type": "string",
-                    "description": "Target memory slug. Derived from name when omitted."
-                },
-                "name": {
-                    "type": "string",
-                    "description": "Human-readable memory title. Required when creating."
-                },
-                "description": {
-                    "type": "string",
-                    "description": "Short summary for index and search. Required when creating."
-                },
-                "kind": {
-                    "type": "string",
-                    "enum": ["semantic", "episodic", "feedback", "reference"],
-                    "default": "semantic",
-                    "description": "Memory category."
-                },
-                "scope": {
-                    "type": "string",
-                    "enum": ["project", "user"],
-                    "default": "project",
-                    "description": "Storage scope."
-                },
-                "body": {
-                    "type": "string",
-                    "description": "Markdown body content."
-                },
-                "ttl": {
-                    "type": "string",
-                    "description": "Expiration duration such as 24h, 7d, or 2w."
-                },
-                "clear_ttl": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Remove TTL and expiration when updating an existing memory."
-                },
-                "tags": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Tags attached to the memory."
-                },
-                "sources": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Source references supporting the memory."
-                },
-                "verify_paths": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Repository-relative paths checked by memory_verify."
-                },
-                "verify_symbols": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Fixed symbol strings checked by memory_verify."
-                },
-                "verified_commit": {
-                    "type": "string",
-                    "description": "Git commit SHA at which the memory was verified."
-                },
-                "overwrite": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Update an existing memory with the same slug instead of failing."
-                }
-            }
-        }),
-    }
-}
-
-fn memory_supersede_spec() -> ToolSpec {
-    ToolSpec {
-        name: "memory_supersede",
-        description: "Mark an existing memory superseded and create its linked replacement, then sync the search index.",
-        display_arg: Some("old_slug"),
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "old_slug": {
-                    "type": "string",
-                    "description": "Slug of the existing memory to supersede."
-                },
-                "scope": {
-                    "type": "string",
-                    "enum": ["project", "user"],
-                    "default": "project",
-                    "description": "Scope containing the memory to supersede."
-                },
-                "slug": {
-                    "type": "string",
-                    "description": "Replacement slug. Derived from name when omitted."
-                },
-                "name": {
-                    "type": "string",
-                    "description": "Title of the replacement memory."
-                },
-                "description": {
-                    "type": "string",
-                    "description": "Short summary of the replacement memory."
-                },
-                "kind": {
-                    "type": "string",
-                    "enum": ["semantic", "episodic", "feedback", "reference"],
-                    "default": "semantic",
-                    "description": "Category of the replacement memory."
-                },
-                "body": {
-                    "type": "string",
-                    "description": "Markdown body of the replacement memory."
-                },
-                "ttl": {
-                    "type": "string",
-                    "description": "Optional expiration duration such as 7d or 2w."
-                },
-                "tags": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Tags attached to the replacement memory."
-                },
-                "sources": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Source references for the replacement memory."
-                },
-                "verify_paths": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Repository-relative paths checked by memory_verify."
-                },
-                "verify_symbols": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Fixed symbol strings checked by memory_verify."
-                },
-                "verified_commit": {
-                    "type": "string",
-                    "description": "Git commit SHA at which the replacement was verified."
-                }
-            },
-            "required": ["old_slug", "name", "description"]
-        }),
-    }
-}
-
-fn memory_search_spec() -> ToolSpec {
-    ToolSpec {
-        name: "memory_search",
-        description: "Incrementally sync and search the SQLite FTS5 memory index with BM25 ranking.",
-        display_arg: Some("query"),
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "query": {
-                    "type": "string",
-                    "description": "Search query string. Empty string browses by recency."
-                },
-                "scope": {
-                    "type": "string",
-                    "enum": ["project", "user", "all"],
-                    "default": "all",
-                    "description": "Scope to search: project, user, or all."
-                },
-                "kind": {
-                    "type": "string",
-                    "enum": ["semantic", "episodic", "feedback", "reference"],
-                    "description": "Filter by memory kind."
-                },
-                "tags": {
-                    "type": "array",
-                    "items": { "type": "string" },
-                    "description": "Require all listed tags to be present."
-                },
-                "include_stale": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Include stale memories in results."
-                },
-                "include_superseded": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Include superseded memories in results."
-                },
-                "include_expired": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Include expired memories in results."
-                },
-                "limit": {
-                    "type": "integer",
-                    "minimum": 0,
-                    "description": "Maximum number of hits to return."
-                }
-            },
-            "required": ["query"]
-        }),
-    }
-}
-
-fn memory_verify_spec() -> ToolSpec {
-    ToolSpec {
-        name: "memory_verify",
-        description: "Verify memory paths, commits, and symbols against the repository.",
-        display_arg: Some("slug"),
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "slug": {
-                    "type": "string",
-                    "description": "Verify a single memory by slug."
-                },
-                "scope": {
-                    "type": "string",
-                    "enum": ["project", "user"],
-                    "description": "Restrict verification to a single scope."
-                },
-                "mark_stale": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Persist stale status on drifted entries and update last_verified on clean entries."
-                },
-                "refresh_commit": {
-                    "type": "boolean",
-                    "default": false,
-                    "description": "Update verified_commit to HEAD on clean entries when mark_stale is true."
-                }
-            }
-        }),
-    }
-}
-
-fn memory_index_spec() -> ToolSpec {
-    ToolSpec {
-        name: "memory_index",
-        description: "Read MEMORY.md or sync or rebuild MEMORY.md and the SQLite FTS5 search cache.",
-        display_arg: Some("action"),
-        input_schema: json!({
-            "type": "object",
-            "properties": {
-                "action": {
-                    "type": "string",
-                    "enum": ["read", "sync", "rebuild"],
-                    "default": "read",
-                    "description": "Action to perform: read, sync, or rebuild."
-                },
-                "scope": {
-                    "type": "string",
-                    "enum": ["project", "user", "all"],
-                    "default": "project",
-                    "description": "Scope whose MEMORY.md is read or rebuilt."
-                }
-            }
-        }),
-    }
+    value
 }
 
 fn parse_args<T: DeserializeOwned>(args: Value) -> std::result::Result<T, ToolDispatchError> {
@@ -995,6 +762,35 @@ mod tests {
         serde_json::from_str(&result.content).unwrap()
     }
 
+    fn spec_by_name<'a>(specs: &'a [ToolSpec], name: &str) -> &'a ToolSpec {
+        specs
+            .iter()
+            .find(|spec| spec.name == name)
+            .unwrap_or_else(|| panic!("missing tool spec `{name}`"))
+    }
+
+    fn schema_enum_variants(prop: &Value) -> Vec<&str> {
+        let variants = prop
+            .get("enum")
+            .or_else(|| {
+                prop.get("anyOf")
+                    .and_then(Value::as_array)
+                    .and_then(|branches| branches.iter().find_map(|branch| branch.get("enum")))
+            })
+            .and_then(Value::as_array)
+            .unwrap_or_else(|| panic!("expected enum variants in property schema: {prop}"));
+
+        variants
+            .iter()
+            .filter(|value| !value.is_null())
+            .map(|value| {
+                value
+                    .as_str()
+                    .unwrap_or_else(|| panic!("unexpected non-string enum variant in {prop}"))
+            })
+            .collect()
+    }
+
     #[test]
     fn tool_specs_registers_all_seven_tools_in_order() {
         let specs = tool_specs();
@@ -1012,11 +808,184 @@ mod tests {
                 "memory_index",
             ]
         );
-        assert!(
-            specs
-                .iter()
-                .all(|spec| spec.input_schema["type"] == "object")
-        );
+        for spec in &specs {
+            let schema = &spec.input_schema;
+            assert_eq!(schema["type"], "object", "{}", spec.name);
+            assert!(
+                schema.get("$defs").is_none(),
+                "{}: unexpected $defs",
+                spec.name
+            );
+            assert!(
+                schema.get("$schema").is_none(),
+                "{}: unexpected $schema",
+                spec.name
+            );
+            assert!(
+                schema.get("title").is_none(),
+                "{}: unexpected top-level title",
+                spec.name
+            );
+            assert!(
+                schema.get("description").is_none(),
+                "{}: unexpected top-level description",
+                spec.name
+            );
+        }
+    }
+
+    #[test]
+    fn tool_specs_schemas_declare_required_fields_defaults_and_descriptions() {
+        let specs = tool_specs();
+
+        let expected_required: [(&str, &[&str]); 7] = [
+            ("memory_list", &[]),
+            ("memory_read", &["slug"]),
+            ("memory_write", &[]),
+            ("memory_supersede", &["old_slug", "name", "description"]),
+            ("memory_search", &["query"]),
+            ("memory_verify", &[]),
+            ("memory_index", &[]),
+        ];
+        for (name, expected) in expected_required {
+            let spec = spec_by_name(&specs, name);
+            let actual: Vec<&str> = spec
+                .input_schema
+                .get("required")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|v| v.as_str().expect("required entry should be a string"))
+                        .collect()
+                })
+                .unwrap_or_default();
+            assert_eq!(actual, expected, "unexpected required fields for `{name}`");
+        }
+
+        let list_props = &spec_by_name(&specs, "memory_list").input_schema["properties"];
+        let search_props = &spec_by_name(&specs, "memory_search").input_schema["properties"];
+        let index_props = &spec_by_name(&specs, "memory_index").input_schema["properties"];
+
+        assert_eq!(list_props["scope"]["default"], "all");
+        assert_eq!(list_props["include_stale"]["default"], false);
+        assert_eq!(search_props["scope"]["default"], "all");
+        assert_eq!(search_props["include_stale"]["default"], false);
+        assert_eq!(index_props["scope"]["default"], "project");
+        assert_eq!(index_props["action"]["default"], "read");
+
+        assert_eq!(list_props["limit"]["minimum"], 0);
+        assert_eq!(search_props["limit"]["minimum"], 0);
+
+        for spec in &specs {
+            let props = spec.input_schema["properties"]
+                .as_object()
+                .unwrap_or_else(|| panic!("`{}` schema missing properties object", spec.name));
+            assert!(
+                !props.is_empty(),
+                "`{}` schema has no properties",
+                spec.name
+            );
+            for (prop_name, prop_schema) in props {
+                let description = prop_schema
+                    .get("description")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                assert!(
+                    !description.trim().is_empty(),
+                    "`{}.{prop_name}` missing non-empty description",
+                    spec.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tool_specs_schemas_declare_snake_case_enum_variants() {
+        let specs = tool_specs();
+
+        let list_props = &spec_by_name(&specs, "memory_list").input_schema["properties"];
+        let read_props = &spec_by_name(&specs, "memory_read").input_schema["properties"];
+        let write_props = &spec_by_name(&specs, "memory_write").input_schema["properties"];
+        let supersede_props = &spec_by_name(&specs, "memory_supersede").input_schema["properties"];
+        let search_props = &spec_by_name(&specs, "memory_search").input_schema["properties"];
+        let verify_props = &spec_by_name(&specs, "memory_verify").input_schema["properties"];
+        let index_props = &spec_by_name(&specs, "memory_index").input_schema["properties"];
+
+        let expected_enums: [(&str, &Value, &[&str]); 13] = [
+            (
+                "memory_list.scope",
+                &list_props["scope"],
+                &["project", "user", "all"],
+            ),
+            (
+                "memory_list.kind",
+                &list_props["kind"],
+                &["semantic", "episodic", "feedback", "reference"],
+            ),
+            (
+                "memory_list.status",
+                &list_props["status"],
+                &["active", "stale", "superseded", "expired"],
+            ),
+            (
+                "memory_read.scope",
+                &read_props["scope"],
+                &["project", "user"],
+            ),
+            (
+                "memory_write.kind",
+                &write_props["kind"],
+                &["semantic", "episodic", "feedback", "reference"],
+            ),
+            (
+                "memory_write.scope",
+                &write_props["scope"],
+                &["project", "user"],
+            ),
+            (
+                "memory_supersede.scope",
+                &supersede_props["scope"],
+                &["project", "user"],
+            ),
+            (
+                "memory_supersede.kind",
+                &supersede_props["kind"],
+                &["semantic", "episodic", "feedback", "reference"],
+            ),
+            (
+                "memory_search.scope",
+                &search_props["scope"],
+                &["project", "user", "all"],
+            ),
+            (
+                "memory_search.kind",
+                &search_props["kind"],
+                &["semantic", "episodic", "feedback", "reference"],
+            ),
+            (
+                "memory_verify.scope",
+                &verify_props["scope"],
+                &["project", "user"],
+            ),
+            (
+                "memory_index.action",
+                &index_props["action"],
+                &["read", "sync", "rebuild"],
+            ),
+            (
+                "memory_index.scope",
+                &index_props["scope"],
+                &["project", "user", "all"],
+            ),
+        ];
+        for (label, prop, expected) in expected_enums {
+            assert_eq!(
+                schema_enum_variants(prop),
+                expected,
+                "unexpected enum variants for `{label}`"
+            );
+        }
     }
 
     #[test]

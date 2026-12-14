@@ -14,12 +14,14 @@ oxalica
 pkgs
 pname
 replacen
+rmcp
 rsplit
 rusqlite
 rustc
 rustfmt
 rustup
 saphyr
+schemars
 serde
 shfmt
 stdenv

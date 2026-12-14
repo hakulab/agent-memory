@@ -400,7 +400,7 @@ fn gc_include_stale_requires_prune_or_older_than() {
 fn serve_mcp_handles_stdio_session_end_to_end() {
     let env = TestEnv::new();
     let session = indoc! {r#"
-        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26"}}
+        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}
         {"jsonrpc":"2.0","method":"notifications/initialized"}
         {"jsonrpc":"2.0","id":2,"method":"tools/list"}
         {"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_write","arguments":{"name":"Stdio Memory","description":"Stored through MCP","body":"Persisted over stdio.\n"}}}
@@ -424,7 +424,7 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
     assert_eq!(replies.len(), 5);
     assert_eq!(replies[0]["result"]["protocolVersion"], "2025-03-26");
     assert_eq!(replies[1]["result"]["tools"].as_array().unwrap().len(), 7);
-    assert!(replies[2]["result"].get("isError").is_none());
+    assert_eq!(replies[2]["result"]["isError"], false);
 
     let hits_text = replies[3]["result"]["content"][0]["text"].as_str().unwrap();
     let hits: Value = serde_json::from_str(hits_text).unwrap();

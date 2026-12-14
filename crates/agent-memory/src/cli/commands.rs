@@ -455,11 +455,11 @@ pub(crate) fn status(ctx: &CliContext) -> Result<()> {
 }
 
 pub(crate) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {
-    let stdin = io::stdin();
-    let stdout = io::stdout();
     if args.mcp {
-        mcp::serve(stdin.lock(), stdout.lock(), &ctx.cwd, &ctx.env)?;
+        mcp::serve(&ctx.cwd, &ctx.env)?;
     } else if args.ox_plugin {
+        let stdin = io::stdin();
+        let stdout = io::stdout();
         ox_plugin::serve(stdin.lock(), stdout.lock(), &ctx.cwd, &ctx.env)?;
     }
     Ok(())
