@@ -86,7 +86,7 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
    - **Resolve relative dates**: resolve relative dates against when the memory was written (using its text or `updated_at` / file mtime). Once the date has passed, delete the memory if the event is done or no longer applies. Otherwise, rewrite it with the absolute date.
    - **Apply the trigger-recurrence test**: delete memories whose triggering situation can no longer recur (a finished migration, a removed file, or a one-off incident), even when the recorded facts remain accurate. Keep memories that still describe live behavior or an ongoing constraint.
    - **Supersede contradictions and drifted entries**: verify stale claims against the current repository and replace any `stale` or outdated entry with `agent-memory supersede <old-slug>` (or `memory_supersede`) so the replacement entry is `active` with refreshed `--verify-path`, `--verify-symbol`, and `--verified-commit` targets. Reserve in-place `agent-memory write` (or `memory_write`) updates for entries that are still `active`, since `write` preserves an existing `stale` status.
-   - **Prune expired and inactive noise**: delete one-off scratch notes and prune expired or superseded entries with `agent-memory gc` when appropriate.
+   - **Prune expired and inactive noise**: delete one-off scratch notes and run `agent-memory gc --prune` when appropriate.
    - **Prune or split oversized topic files**: when preflight flags an oversized topic file, trim stale detail or split distinct topics into focused entries so individual memories stay concise.
    - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope`, `--kind`, `--ttl` (for time-bounded notes), and verification targets.
 
@@ -117,7 +117,7 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
 
    - **Verification status**: any remaining stale entries or broken references that need human input
 
-   - **Graduation**: handle each qualifying memory according to its matching target's configured policy, then report the destination, action taken, and rationale in the summary. For `proposal` targets, report the candidate without modifying repository files. For `pr` targets with `auto_merge = false`, open a pull request targeting the destination file and wait for user approval. For `pr` targets with `auto_merge = true`, open a pull request targeting the destination file and merge it automatically once review and CI pass. For `direct` targets, edit the destination file directly. A memory qualifies for graduation only when all of these hold:
+   - **Graduation**: handle each qualifying memory according to the per-target delivery rules in [Safety Invariants](#safety-invariants), then report its destination, action taken, and rationale in the summary. A memory qualifies for graduation only when all of these hold:
 
      - Its kind is `feedback` or `user`.
      - It contains no model- or snapshot-specific task evidence, since those observations stay in project memory.

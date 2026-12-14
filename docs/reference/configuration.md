@@ -7,7 +7,7 @@
 Configuration layers load in ascending precedence order (later layers override earlier ones):
 
 1. Built-in defaults in [`config.rs`][config-rs]
-2. User global config: `$XDG_CONFIG_HOME/agent-memory/config.toml` (falling back to `$HOME/.config/agent-memory/config.toml`)
+2. User global config: `$XDG_CONFIG_HOME/agent-memory/config.toml`
 3. Project store config: `<project-store>/config.toml`
 4. Repository config: `<repo-root>/.agent-memory.toml`
 
