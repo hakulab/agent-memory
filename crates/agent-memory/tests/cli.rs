@@ -664,21 +664,6 @@ impl TestEnv {
     }
 }
 
-fn mcp_request(stdin: &mut impl Write, stdout: &mut impl BufRead, line: &str) -> Value {
-    send_mcp_line(stdin, line);
-    let mut reply = String::new();
-    let bytes = stdout
-        .read_line(&mut reply)
-        .expect("stdout read should succeed");
-    assert!(bytes > 0, "unexpected EOF waiting for reply to: {line}");
-    serde_json::from_str(reply.trim_end()).expect("reply should be valid JSON")
-}
-
-fn send_mcp_line(stdin: &mut impl Write, line: &str) {
-    writeln!(stdin, "{line}").expect("stdin write should succeed");
-    stdin.flush().expect("stdin flush should succeed");
-}
-
 fn parse_json(output: &Output) -> Value {
     let code = output.status.code();
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -699,4 +684,19 @@ fn run_git(dir: &Path, args: &[&str]) -> String {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(output.status.success(), "git {args:?} failed: {stderr}");
     String::from_utf8_lossy(&output.stdout).trim().to_owned()
+}
+
+fn mcp_request(stdin: &mut impl Write, stdout: &mut impl BufRead, line: &str) -> Value {
+    send_mcp_line(stdin, line);
+    let mut reply = String::new();
+    let bytes = stdout
+        .read_line(&mut reply)
+        .expect("stdout read should succeed");
+    assert!(bytes > 0, "unexpected EOF waiting for reply to: {line}");
+    serde_json::from_str(reply.trim_end()).expect("reply should be valid JSON")
+}
+
+fn send_mcp_line(stdin: &mut impl Write, line: &str) {
+    writeln!(stdin, "{line}").expect("stdin write should succeed");
+    stdin.flush().expect("stdin flush should succeed");
 }

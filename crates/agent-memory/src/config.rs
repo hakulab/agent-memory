@@ -13,10 +13,10 @@ use crate::fs_util::resolve_repo_root;
 use crate::paths::{PathEnv, StorePaths};
 
 /// Default minimum hours elapsed between automatic dream nudges.
-pub(crate) const DEFAULT_MIN_INTERVAL_HOURS: u64 = 24;
+const DEFAULT_MIN_INTERVAL_HOURS: u64 = 24;
 
 /// Default minimum completed sessions before an automatic dream nudge.
-pub(crate) const DEFAULT_MIN_SESSIONS: u64 = 5;
+const DEFAULT_MIN_SESSIONS: u64 = 5;
 
 /// Default number of pre-consolidation backup snapshots retained on disk.
 const DEFAULT_BACKUP_KEEP: usize = 5;

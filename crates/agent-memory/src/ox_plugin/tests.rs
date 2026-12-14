@@ -26,14 +26,16 @@ use crate::verify::VerifyReport;
 #[test]
 fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits() {
     let temp = TempDir::new().unwrap();
-    let input = indoc! {r#"
+    let input = indoc! {
+        r#"
         {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":3,"auto_dream_hours":12}}}
         {"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocol_version":2}}
         {"jsonrpc":"2.0","method":"notifications/ignored"}
         {"jsonrpc":"2.0","id":3,"method":"unknown/method"}
         {"jsonrpc":"2.0","id":4,"method":"shutdown"}
         {"jsonrpc":"2.0","id":5,"method":"prompt/sections"}
-    "#};
+        "#
+    };
 
     let responses = run_oneway(&temp, input);
 
@@ -108,11 +110,13 @@ fn prompt_sections_enforces_untrusted_isolation_and_renders_trusted_indexes() {
         "User Preference",
         "Global style preference",
     );
-    let input = indoc! {r#"
+    let input = indoc! {
+        r#"
         {"jsonrpc":"2.0","id":1,"method":"prompt/sections","params":{"trusted":false}}
         {"jsonrpc":"2.0","id":2,"method":"prompt/sections","params":{"trusted":true}}
         {"jsonrpc":"2.0","id":3,"method":"prompt/sections"}
-    "#};
+        "#
+    };
 
     let responses = run_oneway(&temp, input);
 
@@ -235,13 +239,15 @@ fn memory_command_dispatches_status_list_search_and_verify() {
             },
         })
         .unwrap();
-    let input = indoc! {r#"
+    let input = indoc! {
+        r#"
         {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"memory","args":"status"}}
         {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"memory","args":"list"}}
         {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"memory","args":"search Alpha"}}
         {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"verify"}}
         {"jsonrpc":"2.0","id":5,"method":"command/invoke","params":{"name":"memory","args":"bogus"}}
-    "#};
+        "#
+    };
 
     let responses = run_oneway(&temp, input);
 
@@ -309,10 +315,12 @@ fn memory_list_and_search_use_singular_descriptions_for_single_match() {
         "Solo Guide",
         "Describes a single entry",
     );
-    let input = indoc! {r#"
+    let input = indoc! {
+        r#"
         {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"memory","args":"list"}}
         {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"memory","args":"search Solo"}}
-    "#};
+        "#
+    };
 
     let responses = run_oneway(&temp, input);
 
@@ -445,12 +453,14 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
         ..DreamState::default()
     };
     store.save_dream_state(&initial_state).unwrap();
-    let input = indoc! {r#"
+    let input = indoc! {
+        r#"
         {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":5}}}
         {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"dream","args":"status"}}
         {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"dream","args":"run"}}
         {"jsonrpc":"2.0","id":4,"method":"shutdown"}
-    "#};
+        "#
+    };
 
     let responses = run_oneway(&temp, input);
 
@@ -512,11 +522,13 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
     let temp = TempDir::new().unwrap();
     fs::write(
         temp.path().join(".agent-memory.toml"),
-        indoc! {"
+        indoc! {
+            "
             [dream]
             min_sessions = 2
             min_interval_hours = 24
-        "},
+            "
+        },
     )
     .unwrap();
     let store = seed_memory(
@@ -535,10 +547,12 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
     let held_lock = store.try_lock_consolidate().unwrap();
     let locked_responses = run_oneway(
         &temp,
-        indoc! {r#"
+        indoc! {
+            r#"
             {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"dream","args":"status"}}
             {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"dream","args":"run"}}
-        "#},
+            "#
+        },
     );
 
     insta::assert_snapshot!(
@@ -565,11 +579,13 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
     drop(held_lock);
     let unlocked_responses = run_oneway(
         &temp,
-        indoc! {r#"
+        indoc! {
+            r#"
             {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"dream","args":"status"}}
             {"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":5}}}
             {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"dream","args":"status"}}
-        "#},
+            "#
+        },
     );
 
     insta::assert_snapshot!(
@@ -754,6 +770,83 @@ fn format_due_reason_formats_ready_gates_and_omits_when_not_due() {
     }
 }
 
+fn run_oneway(temp: &TempDir, input: &str) -> Vec<Response> {
+    let env = test_env(temp);
+    let mut out = Vec::new();
+    serve(Cursor::new(input.as_bytes()), &mut out, temp.path(), &env).unwrap();
+
+    String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect()
+}
+
+fn seed_memory(temp: &TempDir, scope: MemoryScope, name: &str, description: &str) -> Store {
+    let env = test_env(temp);
+    let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+    let store = Store::open(paths).unwrap();
+    store
+        .create(NewMemory {
+            slug: None,
+            name: name.to_owned(),
+            description: description.to_owned(),
+            kind: MemoryKind::Project,
+            scope,
+            body: format!("Body for {name}.\n"),
+            ttl: None,
+            tags: vec!["test".to_owned()],
+            verify: VerifySpec::default(),
+        })
+        .unwrap();
+    store
+}
+
+struct MockHost {
+    to_plugin: Sender<Vec<u8>>,
+    from_plugin: BufReader<ChannelReader>,
+    handle: Option<thread::JoinHandle<io::Result<()>>>,
+}
+
+impl MockHost {
+    fn spawn(cwd: PathBuf, env: PathEnv) -> Self {
+        let (to_plugin_tx, to_plugin_rx) = mpsc::channel();
+        let (from_plugin_tx, from_plugin_rx) = mpsc::channel();
+
+        let handle = thread::spawn(move || {
+            let reader = BufReader::new(ChannelReader::new(to_plugin_rx));
+            let writer = ChannelWriter { tx: from_plugin_tx };
+            serve(reader, writer, &cwd, &env)
+        });
+
+        Self {
+            to_plugin: to_plugin_tx,
+            from_plugin: BufReader::new(ChannelReader::new(from_plugin_rx)),
+            handle: Some(handle),
+        }
+    }
+
+    fn send_json(&self, value: &Value) {
+        let mut line = serde_json::to_string(value).unwrap();
+        line.push('\n');
+        self.to_plugin.send(line.into_bytes()).unwrap();
+    }
+
+    fn recv_json(&mut self) -> Value {
+        let line = read_line(&mut self.from_plugin)
+            .unwrap()
+            .expect("plugin should emit a JSON line");
+        serde_json::from_str(&line).unwrap()
+    }
+
+    fn finish(mut self) {
+        drop(self.to_plugin);
+        if let Some(handle) = self.handle.take() {
+            handle.join().unwrap().unwrap();
+        }
+    }
+}
+
 struct ChannelReader {
     rx: Receiver<Vec<u8>>,
     buf: Vec<u8>,
@@ -804,81 +897,4 @@ impl Write for ChannelWriter {
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
-}
-
-struct MockHost {
-    to_plugin: Sender<Vec<u8>>,
-    from_plugin: BufReader<ChannelReader>,
-    handle: Option<thread::JoinHandle<io::Result<()>>>,
-}
-
-impl MockHost {
-    fn spawn(cwd: PathBuf, env: PathEnv) -> Self {
-        let (to_plugin_tx, to_plugin_rx) = mpsc::channel();
-        let (from_plugin_tx, from_plugin_rx) = mpsc::channel();
-
-        let handle = thread::spawn(move || {
-            let reader = BufReader::new(ChannelReader::new(to_plugin_rx));
-            let writer = ChannelWriter { tx: from_plugin_tx };
-            serve(reader, writer, &cwd, &env)
-        });
-
-        Self {
-            to_plugin: to_plugin_tx,
-            from_plugin: BufReader::new(ChannelReader::new(from_plugin_rx)),
-            handle: Some(handle),
-        }
-    }
-
-    fn send_json(&self, value: &Value) {
-        let mut line = serde_json::to_string(value).unwrap();
-        line.push('\n');
-        self.to_plugin.send(line.into_bytes()).unwrap();
-    }
-
-    fn recv_json(&mut self) -> Value {
-        let line = read_line(&mut self.from_plugin)
-            .unwrap()
-            .expect("plugin should emit a JSON line");
-        serde_json::from_str(&line).unwrap()
-    }
-
-    fn finish(mut self) {
-        drop(self.to_plugin);
-        if let Some(handle) = self.handle.take() {
-            handle.join().unwrap().unwrap();
-        }
-    }
-}
-
-fn run_oneway(temp: &TempDir, input: &str) -> Vec<Response> {
-    let env = test_env(temp);
-    let mut out = Vec::new();
-    serve(Cursor::new(input.as_bytes()), &mut out, temp.path(), &env).unwrap();
-
-    String::from_utf8(out)
-        .unwrap()
-        .lines()
-        .map(|line| serde_json::from_str(line).unwrap())
-        .collect()
-}
-
-fn seed_memory(temp: &TempDir, scope: MemoryScope, name: &str, description: &str) -> Store {
-    let env = test_env(temp);
-    let paths = StorePaths::resolve(temp.path(), &env).unwrap();
-    let store = Store::open(paths).unwrap();
-    store
-        .create(NewMemory {
-            slug: None,
-            name: name.to_owned(),
-            description: description.to_owned(),
-            kind: MemoryKind::Project,
-            scope,
-            body: format!("Body for {name}.\n"),
-            ttl: None,
-            tags: vec!["test".to_owned()],
-            verify: VerifySpec::default(),
-        })
-        .unwrap();
-    store
 }

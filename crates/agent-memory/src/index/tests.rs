@@ -1,3 +1,5 @@
+//! Unit tests for the SQLite FTS5 search index.
+
 use std::collections::HashSet;
 use std::fs;
 

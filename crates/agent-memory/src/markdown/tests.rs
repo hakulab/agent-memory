@@ -132,7 +132,8 @@ fn minimal_frontmatter_omits_empty_optional_fields_and_round_trips() {
 
 #[test]
 fn parse_memory_defaults_omitted_kind_and_status() {
-    let raw = indoc! {r#"
+    let raw = indoc! {
+        r#"
         ---
         name: Hand-Authored Note
         description: Omits kind and status
@@ -140,7 +141,8 @@ fn parse_memory_defaults_omitted_kind_and_status() {
         ---
 
         Body text.
-    "#};
+        "#
+    };
 
     let parsed = parse_memory(MemoryScope::Project, "hand-authored", raw).unwrap();
 
@@ -267,7 +269,8 @@ fn sample_memory(slug: &str, name: &str, description: &str, updated_at: Timestam
                 verified_at: Some(updated_at),
             },
         },
-        body: indoc! {"
+        body: indoc! {
+            "
             # Notes
 
             First paragraph.
@@ -275,7 +278,8 @@ fn sample_memory(slug: &str, name: &str, description: &str, updated_at: Timestam
             ---
 
             Second paragraph after a horizontal rule.
-        "}
+            "
+        }
         .to_owned(),
     }
 }
