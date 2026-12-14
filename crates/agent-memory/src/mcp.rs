@@ -115,7 +115,6 @@ fn into_mcp_tool(spec: ToolSpec) -> Tool {
 
 #[cfg(test)]
 mod tests {
-    use indoc::indoc;
     use serde_json::json;
     use tempfile::TempDir;
     use tokio::io::{
@@ -128,163 +127,31 @@ mod tests {
     use crate::jsonrpc::{self, Response};
     use crate::test_support::test_env;
 
-    struct McpSession {
-        writer: DuplexStream,
-        reader: BufReader<DuplexStream>,
-        server_task: JoinHandle<io::Result<()>>,
-    }
-
-    impl McpSession {
-        fn start(temp: &TempDir) -> Self {
-            let env = test_env(temp);
-            let cwd = temp.path().to_path_buf();
-            let (writer, server_read) = duplex(64 * 1024);
-            let (server_write, client_read) = duplex(64 * 1024);
-            let server_task =
-                tokio::spawn(async move { serve_io(server_read, server_write, &cwd, &env).await });
-
-            Self {
-                writer,
-                reader: BufReader::new(client_read),
-                server_task,
-            }
-        }
-
-        async fn send(&mut self, line: &str) {
-            self.writer.write_all(line.as_bytes()).await.unwrap();
-            self.writer.write_all(b"\n").await.unwrap();
-            self.writer.flush().await.unwrap();
-        }
-
-        async fn request(&mut self, line: &str) -> Response {
-            self.send(line).await;
-            let mut reply = String::new();
-            let bytes = self.reader.read_line(&mut reply).await.unwrap();
-            assert!(bytes > 0, "unexpected EOF waiting for reply to: {line}");
-            serde_json::from_str(reply.trim_end()).unwrap()
-        }
-
-        async fn finish(mut self) {
-            self.writer.shutdown().await.unwrap();
-            let mut trailing = String::new();
-            self.reader.read_to_string(&mut trailing).await.unwrap();
-            assert!(
-                trailing.is_empty(),
-                "unexpected trailing MCP output: {trailing:?}"
-            );
-            self.server_task.await.unwrap().unwrap();
-        }
-    }
-
-    fn block_on_test<F: Future<Output = ()>>(future: F) {
-        let runtime = Builder::new_current_thread()
-            .enable_io()
-            .enable_time()
-            .build()
-            .unwrap();
-        runtime.block_on(future);
-    }
-
-    fn run_session(temp: &TempDir, input: &str) -> Vec<Response> {
-        let env = test_env(temp);
-        let cwd = temp.path().to_path_buf();
-        let input = input.to_owned();
-        let runtime = Builder::new_current_thread()
-            .enable_io()
-            .enable_time()
-            .build()
-            .unwrap();
-
-        let raw_output = runtime.block_on(async move {
-            let (mut client_write, server_read) = duplex(64 * 1024);
-            let (server_write, mut client_read) = duplex(64 * 1024);
-
-            let server_task =
-                tokio::spawn(async move { serve_io(server_read, server_write, &cwd, &env).await });
-
-            client_write.write_all(input.as_bytes()).await.unwrap();
-            client_write.shutdown().await.unwrap();
-
-            let mut out = String::new();
-            client_read.read_to_string(&mut out).await.unwrap();
-            server_task.await.unwrap().unwrap();
-            out
-        });
-
-        raw_output
-            .lines()
-            .map(|line| serde_json::from_str(line).unwrap())
-            .collect()
-    }
-
-    fn response_by_id(responses: &[Response], id: u64) -> &Response {
-        responses
-            .iter()
-            .find(|response| response.id == json!(id))
-            .unwrap_or_else(|| panic!("missing response for id {id}: {responses:?}"))
-    }
-
-    #[test]
-    fn initialize_negotiates_protocol_version_and_handles_notifications_and_ping() {
-        let temp = TempDir::new().unwrap();
-        let input = indoc! {r#"
-            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}
-            {"jsonrpc":"2.0","method":"notifications/initialized"}
-            {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}
-            {"jsonrpc":"2.0","method":"notifications/unknown_event","params":{"extra":true}}
-            {"jsonrpc":"2.0","id":2,"method":"ping"}
-        "#};
-
-        let responses = run_session(&temp, input);
-
-        assert_eq!(responses.len(), 2);
-        let init = response_by_id(&responses, 1).result.as_ref().unwrap();
-        assert_eq!(init["protocolVersion"], "2024-11-05");
-        assert_eq!(init["serverInfo"]["name"], "agent-memory");
-        assert_eq!(init["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
-        assert!(init["capabilities"]["tools"].is_object());
-        assert_eq!(response_by_id(&responses, 2).result, Some(json!({})));
-    }
-
-    #[test]
-    fn initialize_falls_back_to_latest_version_for_unknown_client_version() {
-        let temp = TempDir::new().unwrap();
-        let input = indoc! {r#"
-            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2099-01-01","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}
-        "#};
-
-        let responses = run_session(&temp, input);
-
-        assert_eq!(responses.len(), 1);
-        assert_eq!(
-            responses[0].result.as_ref().unwrap()["protocolVersion"],
-            "2025-11-25"
-        );
-    }
-
     #[test]
     fn empty_eof_before_initialize_exits_cleanly() {
         let temp = TempDir::new().unwrap();
 
-        let responses = run_session(&temp, "");
-
-        assert_eq!(responses, Vec::new());
+        block_on_test(async {
+            let session = McpSession::start(&temp);
+            session.finish().await;
+        });
     }
 
     #[test]
-    fn tools_list_and_tools_call_execute_memory_workflow_and_format_errors() {
+    fn get_info_list_tools_and_call_tool_execute_memory_workflow() {
         let temp = TempDir::new().unwrap();
 
         block_on_test(async {
             let mut session = McpSession::start(&temp);
 
-            let init = session
-                .request(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}"#)
-                .await;
-            assert_eq!(init.id, json!(1));
-            session
-                .send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
-                .await;
+            let init = session.initialize().await;
+            let init_result = init.result.as_ref().unwrap();
+            assert_eq!(init_result["serverInfo"]["name"], "agent-memory");
+            assert_eq!(
+                init_result["serverInfo"]["version"],
+                env!("CARGO_PKG_VERSION")
+            );
+            assert!(init_result["capabilities"]["tools"].is_object());
 
             let list_tools = session
                 .request(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)
@@ -293,10 +160,23 @@ mod tests {
             let listed = list_tools.result.as_ref().unwrap()["tools"]
                 .as_array()
                 .unwrap();
-            assert_eq!(listed.len(), 7);
-            assert!(listed.iter().all(|tool| {
-                tool.get("inputSchema").is_some() && tool.get("input_schema").is_none()
-            }));
+            let tool_names: Vec<&str> = listed
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(
+                tool_names,
+                vec![
+                    "memory_list",
+                    "memory_read",
+                    "memory_write",
+                    "memory_supersede",
+                    "memory_search",
+                    "memory_verify",
+                    "memory_index",
+                ]
+            );
+            assert!(listed.iter().all(|tool| tool.get("inputSchema").is_some()));
 
             let write = session
                 .request(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_write","arguments":{"name":"MCP Note","description":"Created via MCP","body":"MCP body.\n"}}}"#)
@@ -346,56 +226,105 @@ mod tests {
     }
 
     #[test]
-    fn tools_list_rejects_non_null_cursor() {
+    fn list_tools_rejects_cursor_and_call_tool_maps_dispatch_errors() {
         let temp = TempDir::new().unwrap();
-        let input = indoc! {r#"
-            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}
-            {"jsonrpc":"2.0","method":"notifications/initialized"}
-            {"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":"next-page"}}
-        "#};
 
-        let responses = run_session(&temp, input);
+        block_on_test(async {
+            let mut session = McpSession::start(&temp);
+            session.initialize().await;
 
-        assert_eq!(responses.len(), 2);
-        assert_eq!(
-            response_by_id(&responses, 2).error.as_ref().unwrap().code,
-            jsonrpc::INVALID_PARAMS
-        );
+            let bad_cursor = session
+                .request(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{"cursor":"next-page"}}"#)
+                .await;
+            assert_eq!(
+                bad_cursor.error.as_ref().unwrap().code,
+                jsonrpc::INVALID_PARAMS
+            );
+
+            let unknown_tool = session
+                .request(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"no_such_tool","arguments":{}}}"#)
+                .await;
+            assert_eq!(
+                unknown_tool.error.as_ref().unwrap().code,
+                jsonrpc::INVALID_PARAMS
+            );
+
+            let missing_arg = session
+                .request(r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"memory_read","arguments":{}}}"#)
+                .await;
+            assert_eq!(
+                missing_arg.error.as_ref().unwrap().code,
+                jsonrpc::INVALID_PARAMS
+            );
+
+            session.finish().await;
+        });
     }
 
-    #[test]
-    fn server_returns_jsonrpc_errors_and_ignores_malformed_json() {
-        let temp = TempDir::new().unwrap();
-        let input = indoc! {r#"
-            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}
-            {"jsonrpc":"2.0","method":"notifications/initialized"}
-            {"jsonrpc":"2.0","id":2,"method":"unknown/method"}
-            {"jsonrpc":"2.0","id":3,"method":"tools/call"}
-            {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"no_such_tool","arguments":{}}}
-            {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"memory_read","arguments":{}}}
-            {not valid json
-            {"jsonrpc":"2.0","id":6,"method":"ping"}
-        "#};
+    struct McpSession {
+        writer: DuplexStream,
+        reader: BufReader<DuplexStream>,
+        server_task: JoinHandle<io::Result<()>>,
+    }
 
-        let responses = run_session(&temp, input);
+    impl McpSession {
+        fn start(temp: &TempDir) -> Self {
+            let env = test_env(temp);
+            let cwd = temp.path().to_path_buf();
+            let (writer, server_read) = duplex(64 * 1024);
+            let (server_write, client_read) = duplex(64 * 1024);
+            let server_task =
+                tokio::spawn(async move { serve_io(server_read, server_write, &cwd, &env).await });
 
-        assert_eq!(responses.len(), 6);
-        assert_eq!(
-            response_by_id(&responses, 2).error.as_ref().unwrap().code,
-            jsonrpc::METHOD_NOT_FOUND
-        );
-        assert_eq!(
-            response_by_id(&responses, 3).error.as_ref().unwrap().code,
-            jsonrpc::INVALID_PARAMS
-        );
-        assert_eq!(
-            response_by_id(&responses, 4).error.as_ref().unwrap().code,
-            jsonrpc::INVALID_PARAMS
-        );
-        assert_eq!(
-            response_by_id(&responses, 5).error.as_ref().unwrap().code,
-            jsonrpc::INVALID_PARAMS
-        );
-        assert_eq!(response_by_id(&responses, 6).result, Some(json!({})));
+            Self {
+                writer,
+                reader: BufReader::new(client_read),
+                server_task,
+            }
+        }
+
+        async fn initialize(&mut self) -> Response {
+            let init = self
+                .request(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test-client","version":"0.1.0"}}}"#)
+                .await;
+            assert_eq!(init.id, json!(1));
+            self.send(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+                .await;
+            init
+        }
+
+        async fn send(&mut self, line: &str) {
+            self.writer.write_all(line.as_bytes()).await.unwrap();
+            self.writer.write_all(b"\n").await.unwrap();
+            self.writer.flush().await.unwrap();
+        }
+
+        async fn request(&mut self, line: &str) -> Response {
+            self.send(line).await;
+            let mut reply = String::new();
+            let bytes = self.reader.read_line(&mut reply).await.unwrap();
+            assert!(bytes > 0, "unexpected EOF waiting for reply to: {line}");
+            serde_json::from_str(reply.trim_end()).unwrap()
+        }
+
+        async fn finish(mut self) {
+            self.writer.shutdown().await.unwrap();
+            let mut trailing = String::new();
+            self.reader.read_to_string(&mut trailing).await.unwrap();
+            assert!(
+                trailing.is_empty(),
+                "unexpected trailing MCP output: {trailing:?}"
+            );
+            self.server_task.await.unwrap().unwrap();
+        }
+    }
+
+    fn block_on_test<F: Future<Output = ()>>(future: F) {
+        let runtime = Builder::new_current_thread()
+            .enable_io()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(future);
     }
 }

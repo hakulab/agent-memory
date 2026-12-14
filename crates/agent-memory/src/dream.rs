@@ -507,40 +507,6 @@ mod tests {
     use crate::model::{MemoryKind, NewMemory, VerifySpec};
     use crate::test_support::test_store;
 
-    fn seed_memory_in_scope(
-        store: &Store,
-        scope: MemoryScope,
-        slug: &str,
-        ttl: Option<&str>,
-        verify_paths: Vec<&str>,
-    ) -> crate::model::Memory {
-        store
-            .create(NewMemory {
-                slug: Some(slug.to_owned()),
-                name: format!("Note {slug}"),
-                description: format!("Description for {slug}"),
-                kind: MemoryKind::Project,
-                scope,
-                body: "Body text.\n".to_owned(),
-                ttl: ttl.map(str::to_owned),
-                tags: Vec::new(),
-                verify: VerifySpec {
-                    paths: verify_paths.into_iter().map(str::to_owned).collect(),
-                    ..VerifySpec::default()
-                },
-            })
-            .unwrap()
-    }
-
-    fn seed_memory(
-        store: &Store,
-        slug: &str,
-        ttl: Option<&str>,
-        verify_paths: Vec<&str>,
-    ) -> crate::model::Memory {
-        seed_memory_in_scope(store, MemoryScope::Project, slug, ttl, verify_paths)
-    }
-
     #[test]
     fn run_preflight_runs_pipeline_and_leaves_dream_state_unchanged() {
         let (temp, store) = test_store();
@@ -575,27 +541,40 @@ mod tests {
 
         assert!(report.lock_acquired);
         let backup = report.backup.as_ref().unwrap();
-        let backup_dir = backup.backup_dir.display();
-        let files_copied = backup.files_copied;
+        let backup_dir = backup.backup_dir.display().to_string();
         assert_eq!(report.verify.drifted, 1);
         assert_eq!(report.gc.marked_expired, 1);
         assert_eq!(report.health.project_stale, 1);
         assert_eq!(report.health.project_expired, 1);
-        assert!(
-            report
-                .prompt
-                .contains(&format!("- Backup: `{backup_dir}` ({files_copied} files)"))
-        );
-        assert!(report.prompt.contains("## Drifted Memories"));
-        assert!(report.prompt.contains("`drifted` (project)"));
-        assert!(report.prompt.contains("missing path `missing.rs`"));
-        assert!(report.prompt.contains("## Expired Memories"));
-        assert!(report.prompt.contains("`expiring` (project)"));
-        assert!(report.prompt.contains("Follow the `memory-dream` skill"));
-        assert!(!report.prompt.contains("## Self-Cleaning Objectives"));
-        assert!(!report.prompt.contains("## Completion"));
-        assert!(report.prompt.contains("**repo**"));
-        assert!(report.prompt.contains("**global**"));
+        let normalized_prompt = report.prompt.replace(&backup_dir, "<BACKUP_DIR>");
+        insta::assert_snapshot!(normalized_prompt, @"
+        # Memory Consolidation (Dream)
+
+        ## Store Health
+
+        - Project memories: 2 total (0 active, 1 stale, 1 expired, 0 superseded)
+        - User memories: 0 total
+        - Project `MEMORY.md`: 3/150 lines, 36/8192 bytes
+        - Preflight checks: 1 verified (1 drifted), 1 newly marked expired
+        - Dream state: 6 sessions since last consolidation (last: never)
+        - Backup: `<BACKUP_DIR>` (3 files)
+
+        ## Drifted Memories
+
+        - `drifted` (project)
+          - missing path `missing.rs`
+
+        ## Expired Memories
+
+        - `expiring` (project)
+
+        ## Graduation Targets
+
+        - **repo** (destination: `AGENTS.md or project documentation in the current repository`, delivery: `proposal`): Project-specific conventions, build workflows, or architectural decisions that apply to every contributor in this repository.
+        - **global** (destination: `User-level agent instructions or shared configuration`, delivery: `proposal`): Cross-project habits, tool preferences, or workflow rules that apply across multiple repositories.
+
+        Follow the `memory-dream` skill to consolidate these findings and complete the pass.
+        ");
         assert_eq!(store.load_dream_state().unwrap(), initial_state);
     }
 
@@ -812,12 +791,66 @@ mod tests {
 
         assert_eq!(report.health.oversized_memories.len(), 1);
         assert_eq!(report.health.oversized_memories[0].slug, "big-topic");
-        assert!(
-            report
-                .prompt
-                .contains("- Oversized topic files (> 8 KiB): 1")
-        );
-        assert!(report.prompt.contains("## Oversized Memories"));
-        assert!(report.prompt.contains("`big-topic` (project,"));
+        let bytes = report.health.oversized_memories[0].bytes;
+        let normalized = report
+            .prompt
+            .replace(&format!("{bytes} bytes"), "<BYTES> bytes");
+        insta::assert_snapshot!(normalized, @"
+        # Memory Consolidation (Dream)
+
+        ## Store Health
+
+        - Project memories: 1 total (1 active, 0 stale, 0 expired, 0 superseded)
+        - User memories: 0 total
+        - Project `MEMORY.md`: 3/150 lines, 99/8192 bytes
+        - Preflight checks: 0 verified (0 drifted), 0 newly marked expired
+        - Dream state: 0 sessions since last consolidation (last: never)
+        - Oversized topic files (> 8 KiB): 1
+
+        ## Oversized Memories
+
+        - `big-topic` (project, <BYTES> bytes)
+
+        ## Graduation Targets
+
+        - **repo** (destination: `AGENTS.md or project documentation in the current repository`, delivery: `proposal`): Project-specific conventions, build workflows, or architectural decisions that apply to every contributor in this repository.
+        - **global** (destination: `User-level agent instructions or shared configuration`, delivery: `proposal`): Cross-project habits, tool preferences, or workflow rules that apply across multiple repositories.
+
+        Follow the `memory-dream` skill to consolidate these findings and complete the pass.
+        ");
+    }
+
+    fn seed_memory_in_scope(
+        store: &Store,
+        scope: MemoryScope,
+        slug: &str,
+        ttl: Option<&str>,
+        verify_paths: Vec<&str>,
+    ) -> crate::model::Memory {
+        store
+            .create(NewMemory {
+                slug: Some(slug.to_owned()),
+                name: format!("Note {slug}"),
+                description: format!("Description for {slug}"),
+                kind: MemoryKind::Project,
+                scope,
+                body: "Body text.\n".to_owned(),
+                ttl: ttl.map(str::to_owned),
+                tags: Vec::new(),
+                verify: VerifySpec {
+                    paths: verify_paths.into_iter().map(str::to_owned).collect(),
+                    ..VerifySpec::default()
+                },
+            })
+            .unwrap()
+    }
+
+    fn seed_memory(
+        store: &Store,
+        slug: &str,
+        ttl: Option<&str>,
+        verify_paths: Vec<&str>,
+    ) -> crate::model::Memory {
+        seed_memory_in_scope(store, MemoryScope::Project, slug, ttl, verify_paths)
     }
 }

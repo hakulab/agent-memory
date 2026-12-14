@@ -437,29 +437,48 @@ mod tests {
     }
 
     #[test]
-    fn format_hook_output_emits_system_message_json_for_ox() {
-        let (_temp, store) = test_store();
-        let mut config = Config::default();
-        config.dream.min_sessions = 1;
-        config.dream.min_interval_hours = 0;
+    fn format_hook_output_covers_all_harnesses_and_empty_nudge() {
+        let base_gates = GateStatus {
+            checks: GateChecks {
+                time_ready: true,
+                sessions_ready: true,
+                lock_free: true,
+            },
+            should_dream: true,
+            hours_since_last: None,
+            sessions_since_last: 5,
+            min_interval_hours: 24,
+            min_sessions: 5,
+        };
+        let nudge = "Run `agent-memory dream --preflight`.".to_owned();
+        let json_expected = r#"{"systemMessage":"Run `agent-memory dream --preflight`."}"#;
+        let cases = [
+            (HookHarness::Ox, Some(nudge.clone()), json_expected),
+            (HookHarness::Claude, Some(nudge.clone()), json_expected),
+            (HookHarness::Codex, Some(nudge.clone()), nudge.as_str()),
+            (HookHarness::Omp, Some(nudge.clone()), nudge.as_str()),
+            (HookHarness::Generic, Some(nudge.clone()), nudge.as_str()),
+            (HookHarness::Ox, None, ""),
+            (HookHarness::Generic, None, ""),
+        ];
 
-        let outcome = handle_hook(
-            &store,
-            &config,
-            HookHarness::Ox,
-            HookEvent::SessionEnd,
-            Timestamp::now(),
-        )
-        .unwrap();
-        let output = format_hook_output(&outcome).unwrap();
+        for (harness, maybe_nudge, expected) in cases {
+            let outcome = HookOutcome {
+                harness,
+                event: HookEvent::SessionEnd,
+                gates: base_gates.clone(),
+                stale_count: 0,
+                expired_count: 0,
+                nudge: maybe_nudge.clone(),
+            };
 
-        let parsed: Value = serde_json::from_str(&output).unwrap();
-        assert!(
-            parsed["systemMessage"]
-                .as_str()
-                .unwrap()
-                .contains("agent-memory dream --preflight")
-        );
+            let actual = format_hook_output(&outcome).unwrap();
+
+            assert_eq!(
+                actual, expected,
+                "unexpected output for harness `{harness}` (nudge={maybe_nudge:?})"
+            );
+        }
     }
 
     #[test]

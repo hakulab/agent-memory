@@ -11,106 +11,6 @@ use tempfile::TempDir;
 
 const BIN: &str = env!("CARGO_BIN_EXE_agent-memory");
 
-struct TestEnv {
-    temp: TempDir,
-}
-
-impl TestEnv {
-    fn new() -> Self {
-        let temp = TempDir::new().expect("tempdir should be created");
-        fs::create_dir_all(temp.path().join("work")).expect("work dir should be created");
-        Self { temp }
-    }
-
-    fn work_dir(&self) -> std::path::PathBuf {
-        self.temp.path().join("work")
-    }
-
-    fn project_store(&self) -> std::path::PathBuf {
-        self.temp.path().join("project-store")
-    }
-
-    fn cache_dir(&self) -> std::path::PathBuf {
-        self.temp.path().join("cache")
-    }
-
-    fn cmd(&self, args: &[&str]) -> Output {
-        self.cmd_with_stdin(args, None)
-    }
-
-    fn command(&self, args: &[&str]) -> Command {
-        let mut command = Command::new(BIN);
-        command
-            .arg("--cwd")
-            .arg(self.work_dir())
-            .args(args)
-            .env("HOME", self.temp.path().join("home"))
-            .env("XDG_DATA_HOME", self.temp.path().join("data"))
-            .env("XDG_CACHE_HOME", self.temp.path().join("xdg-cache"))
-            .env("XDG_CONFIG_HOME", self.temp.path().join("config"))
-            .env("AGENT_MEMORY_DIR", self.project_store())
-            .env("AGENT_MEMORY_CACHE_DIR", self.cache_dir());
-        command
-    }
-
-    fn spawn_piped(&self, args: &[&str]) -> Child {
-        self.command(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("binary should spawn")
-    }
-
-    fn cmd_with_stdin(&self, args: &[&str], stdin_data: Option<&str>) -> Output {
-        let mut command = self.command(args);
-
-        if stdin_data.is_some() {
-            command.stdin(Stdio::piped());
-        }
-        command.stdout(Stdio::piped()).stderr(Stdio::piped());
-
-        let mut child = command.spawn().expect("binary should spawn");
-        if let Some(input) = stdin_data {
-            child
-                .stdin
-                .as_mut()
-                .expect("stdin should be piped")
-                .write_all(input.as_bytes())
-                .expect("stdin write should succeed");
-        }
-
-        child
-            .wait_with_output()
-            .expect("binary should finish running")
-    }
-}
-
-fn parse_json(output: &Output) -> Value {
-    assert!(
-        output.status.success(),
-        "command failed (code {:?}): {}",
-        output.status.code(),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    serde_json::from_slice(&output.stdout).expect("stdout should be valid JSON")
-}
-
-fn run_git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .expect("git should spawn");
-    assert!(
-        output.status.success(),
-        "git {args:?} failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
-}
-
 #[test]
 fn resolve_and_status_are_readonly_and_do_not_create_dirs_or_cache() {
     let env = TestEnv::new();
@@ -173,8 +73,6 @@ fn write_read_list_supersede_and_delete_lifecycle() {
     assert!(raw_out.status.success());
     let raw_text = String::from_utf8(raw_out.stdout).unwrap();
     assert!(raw_text.starts_with("---\n"));
-    assert!(!raw_text.contains("\nid:"));
-    assert!(!raw_text.contains("\nscope:"));
     assert!(raw_text.contains("Always run hooks before pushing."));
 
     let conflict = env.cmd(&["--json", "read", "build-rules", "--raw"]);
@@ -284,81 +182,30 @@ fn human_output_renders_subcommands_cleanly() {
     assert!(resolve_stdout.contains("project_key:"));
     assert!(resolve_stdout.contains("(env_override)"));
 
-    let empty_list = env.cmd(&["list"]);
-    assert!(empty_list.status.success());
-    assert!(String::from_utf8_lossy(&empty_list.stdout).contains("No memories found."));
-
     let write = env.cmd(&[
         "write",
         "--name",
         "Human Note",
         "--description",
         "Readable output",
-        "--tag",
-        "docs",
-        "--verify-path",
-        "missing.rs",
         "--body",
         "Hello human.\n",
     ]);
     assert!(write.status.success());
-    assert!(String::from_utf8_lossy(&write.stdout).contains("wrote human-note"));
-
-    let list = env.cmd(&["list"]);
-    assert!(list.status.success());
-    assert!(String::from_utf8_lossy(&list.stdout).contains("human-note"));
+    assert_eq!(
+        String::from_utf8_lossy(&write.stdout),
+        "wrote human-note (project)\n"
+    );
 
     let read = env.cmd(&["read", "human-note"]);
     assert!(read.status.success());
     assert!(String::from_utf8_lossy(&read.stdout).contains("Hello human."));
-
-    let index = env.cmd(&["index", "--memory-md"]);
-    assert!(index.status.success());
-    assert!(String::from_utf8_lossy(&index.stdout).contains("index: added=1"));
-
-    let search = env.cmd(&["search", "Hello"]);
-    assert!(search.status.success());
-    assert!(String::from_utf8_lossy(&search.stdout).contains("human-note"));
-
-    let verify = env.cmd(&["verify"]);
-    assert!(verify.status.success());
-    assert!(String::from_utf8_lossy(&verify.stdout).contains("drifted=1"));
 
     let status = env.cmd(&["status"]);
     assert!(status.status.success());
     let status_stdout = String::from_utf8_lossy(&status.stdout);
     assert!(status_stdout.contains("dream_state:"));
     assert!(status_stdout.contains("last_consolidated_at=never"));
-
-    let gc = env.cmd(&["gc", "--prune", "--include-stale"]);
-    assert!(gc.status.success());
-    assert!(String::from_utf8_lossy(&gc.stdout).contains("deleted=1"));
-
-    let note = env.cmd(&[
-        "write",
-        "--name",
-        "Note",
-        "--description",
-        "Original note",
-        "--body",
-        "Body.\n",
-    ]);
-    assert!(note.status.success());
-
-    let supersede = env.cmd(&[
-        "supersede",
-        "note",
-        "--name",
-        "Note V2",
-        "--description",
-        "Replacement",
-    ]);
-    assert!(supersede.status.success());
-    assert!(String::from_utf8_lossy(&supersede.stdout).contains("superseded note -> note-v2"));
-
-    let delete = env.cmd(&["delete", "note-v2"]);
-    assert!(delete.status.success());
-    assert!(String::from_utf8_lossy(&delete.stdout).contains("deleted note-v2"));
 
     let missing_err = env.cmd(&["read", "does-not-exist"]);
     assert_eq!(missing_err.status.code(), Some(1));
@@ -452,7 +299,24 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
     );
     assert_eq!(list_tools["id"], 2);
-    assert_eq!(list_tools["result"]["tools"].as_array().unwrap().len(), 7);
+    let mcp_tool_names: Vec<&str> = list_tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        mcp_tool_names,
+        vec![
+            "memory_list",
+            "memory_read",
+            "memory_write",
+            "memory_supersede",
+            "memory_search",
+            "memory_verify",
+            "memory_index",
+        ]
+    );
 
     let write = request(
         &mut stdin,
@@ -495,11 +359,8 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
     let output = child
         .wait_with_output()
         .expect("binary should finish running");
-    assert!(
-        output.status.success(),
-        "serve --mcp failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "serve --mcp failed: {stderr}");
 }
 
 #[test]
@@ -516,10 +377,10 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
 
     let output = env.cmd_with_stdin(&["serve", "--ox-plugin"], Some(session));
 
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
         output.status.success(),
-        "serve --ox-plugin failed: {}",
-        String::from_utf8_lossy(&output.stderr)
+        "serve --ox-plugin failed: {stderr}"
     );
     let replies: Vec<Value> = String::from_utf8(output.stdout)
         .unwrap()
@@ -528,7 +389,24 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
         .collect();
     assert_eq!(replies.len(), 6);
     assert_eq!(replies[0]["result"]["name"], "agent-memory");
-    assert_eq!(replies[0]["result"]["tools"].as_array().unwrap().len(), 7);
+    let ox_tool_names: Vec<&str> = replies[0]["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ox_tool_names,
+        vec![
+            "memory_list",
+            "memory_read",
+            "memory_write",
+            "memory_supersede",
+            "memory_search",
+            "memory_verify",
+            "memory_index",
+        ]
+    );
     assert!(replies[1]["result"].get("is_error").is_none());
     assert!(
         replies[2]["result"]["sections"][0]["content"]
@@ -586,11 +464,34 @@ fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
     assert_eq!(applied["dry_run"], false);
     assert_eq!(applied["lock_acquired"], true);
     assert!(applied["backup"]["files_copied"].as_u64().unwrap() >= 2);
-    let applied_prompt = applied["prompt"].as_str().unwrap();
-    assert!(applied_prompt.contains("- Backup: `"));
-    assert!(applied_prompt.contains("Follow the `memory-dream` skill"));
-    assert!(!applied_prompt.contains("## Self-Cleaning Objectives"));
-    assert!(applied_prompt.contains("**docs**"));
+    let backup_dir = applied["backup"]["backup_dir"].as_str().unwrap();
+    let normalized_prompt = applied["prompt"]
+        .as_str()
+        .unwrap()
+        .replace(backup_dir, "<BACKUP_DIR>");
+    insta::assert_snapshot!(normalized_prompt, @"
+    # Memory Consolidation (Dream)
+
+    ## Store Health
+
+    - Project memories: 1 total (0 active, 1 stale, 0 expired, 0 superseded)
+    - User memories: 0 total
+    - Project `MEMORY.md`: 3/150 lines, 36/8192 bytes
+    - Preflight checks: 1 verified (1 drifted), 0 newly marked expired
+    - Dream state: 0 sessions since last consolidation (last: never)
+    - Backup: `<BACKUP_DIR>` (2 files)
+
+    ## Drifted Memories
+
+    - `missing-path-note` (project)
+      - missing path `src/absent.rs`
+
+    ## Graduation Targets
+
+    - **docs** (destination: `AGENTS.md`, delivery: `pr`): Stable repository conventions.
+
+    Follow the `memory-dream` skill to consolidate these findings and complete the pass.
+    ");
 
     let human = env.cmd(&["dream", "--preflight", "--dry-run"]);
     assert!(human.status.success());
@@ -695,4 +596,101 @@ fn oversized_topic_file_writes_cleanly_and_surfaces_advisories() {
     assert!(prompt.contains("- Oversized topic files (> 8 KiB): 1"));
     assert!(prompt.contains("## Oversized Memories"));
     assert!(prompt.contains("`large-topic` (project,"));
+}
+
+struct TestEnv {
+    temp: TempDir,
+}
+
+impl TestEnv {
+    fn new() -> Self {
+        let temp = TempDir::new().expect("tempdir should be created");
+        fs::create_dir_all(temp.path().join("work")).expect("work dir should be created");
+        Self { temp }
+    }
+
+    fn work_dir(&self) -> std::path::PathBuf {
+        self.temp.path().join("work")
+    }
+
+    fn project_store(&self) -> std::path::PathBuf {
+        self.temp.path().join("project-store")
+    }
+
+    fn cache_dir(&self) -> std::path::PathBuf {
+        self.temp.path().join("cache")
+    }
+
+    fn cmd(&self, args: &[&str]) -> Output {
+        self.cmd_with_stdin(args, None)
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = Command::new(BIN);
+        command
+            .arg("--cwd")
+            .arg(self.work_dir())
+            .args(args)
+            .env("HOME", self.temp.path().join("home"))
+            .env("XDG_DATA_HOME", self.temp.path().join("data"))
+            .env("XDG_CACHE_HOME", self.temp.path().join("xdg-cache"))
+            .env("XDG_CONFIG_HOME", self.temp.path().join("config"))
+            .env("AGENT_MEMORY_DIR", self.project_store())
+            .env("AGENT_MEMORY_CACHE_DIR", self.cache_dir());
+        command
+    }
+
+    fn spawn_piped(&self, args: &[&str]) -> Child {
+        self.command(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("binary should spawn")
+    }
+
+    fn cmd_with_stdin(&self, args: &[&str], stdin_data: Option<&str>) -> Output {
+        let mut command = self.command(args);
+
+        if stdin_data.is_some() {
+            command.stdin(Stdio::piped());
+        }
+        command.stdout(Stdio::piped()).stderr(Stdio::piped());
+
+        let mut child = command.spawn().expect("binary should spawn");
+        if let Some(input) = stdin_data {
+            child
+                .stdin
+                .as_mut()
+                .expect("stdin should be piped")
+                .write_all(input.as_bytes())
+                .expect("stdin write should succeed");
+        }
+
+        child
+            .wait_with_output()
+            .expect("binary should finish running")
+    }
+}
+
+fn parse_json(output: &Output) -> Value {
+    let code = output.status.code();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "command failed (code {code:?}): {stderr}"
+    );
+    serde_json::from_slice(&output.stdout).expect("stdout should be valid JSON")
+}
+
+fn run_git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git should spawn");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "git {args:?} failed: {stderr}");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }

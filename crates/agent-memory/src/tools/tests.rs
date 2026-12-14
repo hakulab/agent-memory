@@ -8,12 +8,6 @@ use super::{ToolContext, ToolDispatchError, ToolResult, dispatch, tool_specs};
 use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory, VerifySpec};
 use crate::test_support::{test_env, test_store};
 
-fn parse_result_json(result: &ToolResult) -> Value {
-    let content = &result.content;
-    assert!(!result.is_error, "unexpected tool error: {content}");
-    serde_json::from_str(content).unwrap()
-}
-
 #[test]
 fn tool_specs_registers_all_seven_tools_in_order() {
     let specs = tool_specs();
@@ -89,40 +83,34 @@ fn memory_list_filters_by_scope_kind_status_and_limit() {
         .invalidate(MemoryScope::User, "beta", MemoryStatus::Stale)
         .unwrap();
 
-    let active_only = parse_result_json(&dispatch(&ctx, "memory_list", Value::Null).unwrap());
-    let project_only =
-        parse_result_json(&dispatch(&ctx, "memory_list", json!({ "scope": "project" })).unwrap());
-    let user_stale = parse_result_json(
-        &dispatch(
-            &ctx,
-            "memory_list",
+    let cases: [(&str, Value, &[&str]); 6] = [
+        ("active only", Value::Null, &["alpha"]),
+        ("project only", json!({ "scope": "project" }), &["alpha"]),
+        (
+            "user stale feedback",
             json!({ "scope": "user", "kind": "feedback", "include_stale": true }),
-        )
-        .unwrap(),
-    );
-    let wrong_kind =
-        parse_result_json(&dispatch(&ctx, "memory_list", json!({ "kind": "reference" })).unwrap());
-    let with_stale = parse_result_json(
-        &dispatch(
-            &ctx,
-            "memory_list",
+            &["beta"],
+        ),
+        ("wrong kind", json!({ "kind": "reference" }), &[]),
+        (
+            "limit one with stale",
             json!({ "scope": "all", "include_stale": true, "limit": 1 }),
-        )
-        .unwrap(),
-    );
-    let stale_only =
-        parse_result_json(&dispatch(&ctx, "memory_list", json!({ "status": "stale" })).unwrap());
+            &["beta"],
+        ),
+        ("stale only", json!({ "status": "stale" }), &["beta"]),
+    ];
 
-    assert_eq!(active_only.as_array().unwrap().len(), 1);
-    assert_eq!(active_only[0]["slug"], "alpha");
-    assert_eq!(project_only.as_array().unwrap().len(), 1);
-    assert_eq!(project_only[0]["slug"], "alpha");
-    assert_eq!(user_stale.as_array().unwrap().len(), 1);
-    assert_eq!(user_stale[0]["slug"], "beta");
-    assert_eq!(wrong_kind, json!([]));
-    assert_eq!(with_stale.as_array().unwrap().len(), 1);
-    assert_eq!(stale_only.as_array().unwrap().len(), 1);
-    assert_eq!(stale_only[0]["slug"], "beta");
+    for (label, args, expected_slugs) in cases {
+        let result = parse_result_json(&dispatch(&ctx, "memory_list", args).unwrap());
+        let actual_slugs: Vec<&str> = result
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["slug"].as_str().unwrap())
+            .collect();
+
+        assert_eq!(actual_slugs, expected_slugs, "case `{label}`");
+    }
 }
 
 #[test]
@@ -389,26 +377,43 @@ fn dispatch_rejects_unknown_tools_and_invalid_arguments() {
         env: &env,
     };
 
-    let unknown = dispatch(&ctx, "memory_unknown", json!({}));
-    let bad_read = dispatch(&ctx, "memory_read", json!({}));
-    let bad_write = dispatch(&ctx, "memory_write", json!({}));
-    let conflict_ttl = dispatch(
-        &ctx,
-        "memory_write",
-        json!({ "name": "Conflict", "description": "Bad", "ttl": "7d", "clear_ttl": true }),
-    );
+    assert!(matches!(
+        dispatch(&ctx, "memory_unknown", json!({})),
+        Err(ToolDispatchError::UnknownTool(_))
+    ));
 
-    assert!(matches!(unknown, Err(ToolDispatchError::UnknownTool(_))));
-    assert!(matches!(
-        bad_read,
-        Err(ToolDispatchError::InvalidArguments(_))
-    ));
-    assert!(matches!(
-        bad_write,
-        Err(ToolDispatchError::InvalidArguments(_))
-    ));
-    assert!(matches!(
-        conflict_ttl,
-        Err(ToolDispatchError::InvalidArguments(_))
-    ));
+    let invalid_cases = [
+        ("read missing slug", "memory_read", json!({})),
+        ("write empty args", "memory_write", json!({})),
+        (
+            "write missing name",
+            "memory_write",
+            json!({ "slug": "no-name", "description": "Missing name" }),
+        ),
+        (
+            "write missing description",
+            "memory_write",
+            json!({ "name": "No Description" }),
+        ),
+        (
+            "write conflicting ttl",
+            "memory_write",
+            json!({ "name": "Conflict", "description": "Bad", "ttl": "7d", "clear_ttl": true }),
+        ),
+    ];
+
+    for (label, tool, args) in invalid_cases {
+        let result = dispatch(&ctx, tool, args);
+
+        assert!(
+            matches!(result, Err(ToolDispatchError::InvalidArguments(_))),
+            "expected InvalidArguments for case `{label}`, got {result:?}"
+        );
+    }
+}
+
+fn parse_result_json(result: &ToolResult) -> Value {
+    let content = &result.content;
+    assert!(!result.is_error, "unexpected tool error: {content}");
+    serde_json::from_str(content).unwrap()
 }
