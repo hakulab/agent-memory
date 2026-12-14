@@ -309,7 +309,7 @@ fn format_status_includes_last_consolidated_at() {
     project: total=0 (active=0 stale=0 superseded=0 expired=0 unmarked_expired=0)
       kinds: user=0 feedback=0 project=0 reference=0
       MEMORY.md: exists=false lines=0/150 bytes=0/8192
-      oversized (>8KiB): large-note (9000B)
+      oversized (> 8 KiB): large-note (9000B)
     user: total=0 (active=0 stale=0 superseded=0 expired=0 unmarked_expired=0)
       kinds: user=0 feedback=0 project=0 reference=0
       MEMORY.md: exists=false lines=0/150 bytes=0/8192

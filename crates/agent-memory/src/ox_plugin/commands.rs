@@ -73,6 +73,39 @@ pub(super) fn handle_memory_command(
     }
 }
 
+pub(super) fn handle_dream_command(
+    cwd: &Path,
+    env: &PathEnv,
+    config: &PluginConfigInput,
+    raw_args: &str,
+) -> Result<PluginCommandOutput> {
+    let (action, _rest) = split_first_word(raw_args);
+    let paths = StorePaths::resolve(cwd, env)?;
+    let store = Store::from_paths(paths);
+    let now = Timestamp::now();
+
+    match action {
+        "" | "status" => {
+            let dream_cfg = resolve_dream_config(cwd, store.paths(), env, config)?;
+            build_dream_status(&store, &dream_cfg, now)
+        }
+        "run" => run_dream(cwd, env, &store, now),
+        other => Ok(PluginCommandOutput {
+            content: format!("Unknown `/dream` action `{other}`. Supported: `status`, `run`."),
+            description: Some("Unknown dream action".to_owned()),
+            mode: PluginCommandOutputMode::System,
+        }),
+    }
+}
+
+fn split_first_word(input: &str) -> (&str, &str) {
+    let trimmed = input.trim();
+    match trimmed.find(char::is_whitespace) {
+        Some(idx) => (&trimmed[..idx], trimmed[idx..].trim_start()),
+        None => (trimmed, ""),
+    }
+}
+
 fn handle_memory_status(store: &Store, now: Timestamp) -> Result<PluginCommandOutput> {
     let project = count_scope_memories(store, MemoryScope::Project, now)?;
     let user = count_scope_memories(store, MemoryScope::User, now)?;
@@ -159,31 +192,6 @@ fn handle_memory_verify(cwd: &Path, store: &Store, now: Timestamp) -> Result<Plu
     })
 }
 
-pub(super) fn handle_dream_command(
-    cwd: &Path,
-    env: &PathEnv,
-    config: &PluginConfigInput,
-    raw_args: &str,
-) -> Result<PluginCommandOutput> {
-    let (action, _rest) = split_first_word(raw_args);
-    let paths = StorePaths::resolve(cwd, env)?;
-    let store = Store::from_paths(paths);
-    let now = Timestamp::now();
-
-    match action {
-        "" | "status" => {
-            let dream_cfg = resolve_dream_config(cwd, store.paths(), env, config)?;
-            build_dream_status(&store, &dream_cfg, now)
-        }
-        "run" => run_dream(cwd, env, &store, now),
-        other => Ok(PluginCommandOutput {
-            content: format!("Unknown `/dream` action `{other}`. Supported: `status`, `run`."),
-            description: Some("Unknown dream action".to_owned()),
-            mode: PluginCommandOutputMode::System,
-        }),
-    }
-}
-
 fn build_dream_status(
     store: &Store,
     config: &DreamConfig,
@@ -262,20 +270,8 @@ fn run_dream(
     })
 }
 
-fn split_first_word(input: &str) -> (&str, &str) {
-    let trimmed = input.trim();
-    match trimmed.find(char::is_whitespace) {
-        Some(idx) => (&trimmed[..idx], trimmed[idx..].trim_start()),
-        None => (trimmed, ""),
-    }
-}
-
 fn count_scope_memories(store: &Store, scope: MemoryScope, now: Timestamp) -> Result<StatusCounts> {
     Ok(StatusCounts::from_memories(&store.list(scope)?, now))
-}
-
-pub(super) fn count_all_memories(store: &Store, now: Timestamp) -> Result<StatusCounts> {
-    Ok(StatusCounts::from_memories(&store.list_all()?, now))
 }
 
 fn render_memory_status(
@@ -325,6 +321,11 @@ fn render_memory_status(
     out
 }
 
+fn format_count(count: usize, singular: &str, plural: &str) -> String {
+    let noun = if count == 1 { singular } else { plural };
+    format!("{count} {noun}")
+}
+
 fn render_memory_list(memories: &[Memory]) -> String {
     if memories.is_empty() {
         return "No active memories.\n".to_owned();
@@ -355,11 +356,6 @@ fn render_search_hits(query: &str, hits: &[SearchHit]) -> String {
         _ = writeln!(out, "- `{slug}` ({scope}, `{kind}`): {description}");
     }
     out
-}
-
-fn format_count(count: usize, singular: &str, plural: &str) -> String {
-    let noun = if count == 1 { singular } else { plural };
-    format!("{count} {noun}")
 }
 
 pub(super) fn render_verify_report(report: &VerifyReport) -> String {
@@ -414,4 +410,8 @@ pub(super) fn render_verify_report(report: &VerifyReport) -> String {
     }
 
     out
+}
+
+pub(super) fn count_all_memories(store: &Store, now: Timestamp) -> Result<StatusCounts> {
+    Ok(StatusCounts::from_memories(&store.list_all()?, now))
 }

@@ -210,61 +210,6 @@ pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
     output::print_or_json(&memory, ctx.json, output::format_write)
 }
 
-fn write_update(
-    store: &Store,
-    scope: MemoryScope,
-    slug: &str,
-    args: WriteArgs,
-    body: Option<String>,
-) -> Result<Memory> {
-    let ttl = if args.clear_ttl {
-        Some(None)
-    } else {
-        args.ttl.map(Some)
-    };
-    let patch = MemoryPatch {
-        name: args.name,
-        description: args.description,
-        kind: args.kind.map(MemoryKind::from),
-        body,
-        ttl,
-        tags: (!args.tags.is_empty()).then_some(args.tags),
-        verify_paths: (!args.verify_paths.is_empty()).then_some(args.verify_paths),
-        verify_symbols: (!args.verify_symbols.is_empty()).then_some(args.verify_symbols),
-        verified_commit: args.verified_commit.map(Some),
-        ..MemoryPatch::default()
-    };
-    store.update(scope, slug, patch)
-}
-
-fn write_create(
-    store: &Store,
-    scope: MemoryScope,
-    slug: String,
-    name: String,
-    description: String,
-    args: WriteArgs,
-    body: Option<String>,
-) -> Result<Memory> {
-    let input = NewMemory {
-        slug: Some(slug),
-        name,
-        description,
-        kind: args.kind.map_or(MemoryKind::Project, MemoryKind::from),
-        scope,
-        body: body.unwrap_or_default(),
-        ttl: args.ttl,
-        tags: args.tags,
-        verify: VerifySpec {
-            paths: args.verify_paths,
-            symbols: args.verify_symbols,
-            commit: args.verified_commit,
-            verified_at: None,
-        },
-    };
-    store.create(input)
-}
-
 pub(super) fn supersede(ctx: &CliContext, args: SupersedeArgs) -> Result<()> {
     let scope = MemoryScope::from(args.scope);
     let body = load_body(args.body, args.body_file.as_deref())?.unwrap_or_default();
@@ -498,6 +443,61 @@ fn load_body(inline: Option<String>, file: Option<&Path>) -> Result<Option<Strin
     }
 }
 
+fn write_update(
+    store: &Store,
+    scope: MemoryScope,
+    slug: &str,
+    args: WriteArgs,
+    body: Option<String>,
+) -> Result<Memory> {
+    let ttl = if args.clear_ttl {
+        Some(None)
+    } else {
+        args.ttl.map(Some)
+    };
+    let patch = MemoryPatch {
+        name: args.name,
+        description: args.description,
+        kind: args.kind.map(MemoryKind::from),
+        body,
+        ttl,
+        tags: (!args.tags.is_empty()).then_some(args.tags),
+        verify_paths: (!args.verify_paths.is_empty()).then_some(args.verify_paths),
+        verify_symbols: (!args.verify_symbols.is_empty()).then_some(args.verify_symbols),
+        verified_commit: args.verified_commit.map(Some),
+        ..MemoryPatch::default()
+    };
+    store.update(scope, slug, patch)
+}
+
+fn write_create(
+    store: &Store,
+    scope: MemoryScope,
+    slug: String,
+    name: String,
+    description: String,
+    args: WriteArgs,
+    body: Option<String>,
+) -> Result<Memory> {
+    let input = NewMemory {
+        slug: Some(slug),
+        name,
+        description,
+        kind: args.kind.map_or(MemoryKind::Project, MemoryKind::from),
+        scope,
+        body: body.unwrap_or_default(),
+        ttl: args.ttl,
+        tags: args.tags,
+        verify: VerifySpec {
+            paths: args.verify_paths,
+            symbols: args.verify_symbols,
+            commit: args.verified_commit,
+            verified_at: None,
+        },
+    };
+    store.create(input)
+}
+
 fn open_store(paths: &StorePaths, dry_run: bool) -> Result<Store> {
     if dry_run {
         Ok(Store::from_paths(paths.clone()))
@@ -597,8 +597,11 @@ mod tests {
                 ox_plugin: true,
             },
         ] {
-            let err = serve(&ctx, &args).unwrap_err();
-            assert!(matches!(err, Error::InvalidArgument(_)));
+            let err = serve(&ctx, &args);
+            assert!(
+                matches!(err, Err(Error::InvalidArgument(_))),
+                "expected InvalidArgument for {args:?}, got {err:?}"
+            );
         }
     }
 }

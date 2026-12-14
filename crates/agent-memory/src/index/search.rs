@@ -1,7 +1,5 @@
 //! FTS5 trigram search, short-token `LIKE` fallback, and result decoding.
 
-use std::fmt::Write as _;
-
 use indoc::indoc;
 use jiff::Timestamp;
 use rusqlite::types::Value;
@@ -127,12 +125,7 @@ fn build_search_sql(query: &SearchQuery, now_ms: i64, limit: usize) -> (String, 
     }
 
     sql.push_str("WHERE ");
-    for (idx, condition) in conditions.iter().enumerate() {
-        if idx > 0 {
-            sql.push_str(" AND ");
-        }
-        sql.push_str(condition);
-    }
+    sql.push_str(&conditions.join(" AND "));
     sql.push('\n');
 
     if has_text {
@@ -173,22 +166,22 @@ fn append_like_query(
     }
 
     sql.push_str(SEARCH_LIKE_SELECT_PREFIX_SQL);
-    for (token_idx, &param_idx) in param_indices.iter().enumerate() {
-        if token_idx > 0 {
-            sql.push_str(" + ");
-        }
-        sql.push('(');
-        for (col_idx, (column, weight)) in INDEXED_COLUMNS.iter().enumerate() {
-            if col_idx > 0 {
-                sql.push_str(" + ");
-            }
-            _ = write!(
-                sql,
-                "CASE WHEN LOWER({column}) LIKE ?{param_idx} ESCAPE '\\' THEN {weight:.1} ELSE 0.0 END"
-            );
-        }
-        sql.push(')');
-    }
+    let score_terms: Vec<String> = param_indices
+        .iter()
+        .map(|&param_idx| {
+            let column_terms: Vec<String> = INDEXED_COLUMNS
+                .iter()
+                .map(|(column, weight)| {
+                    format!(
+                        "CASE WHEN LOWER({column}) LIKE ?{param_idx} ESCAPE '\\' THEN {weight:.1} ELSE 0.0 END"
+                    )
+                })
+                .collect();
+            let joined = column_terms.join(" + ");
+            format!("({joined})")
+        })
+        .collect();
+    sql.push_str(&score_terms.join(" + "));
     sql.push('\n');
     sql.push_str(SEARCH_LIKE_FROM_SQL);
 

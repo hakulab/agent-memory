@@ -325,8 +325,9 @@ fn build_project_key(label: &str, identity: &str, source: ProjectKeySource) -> P
 }
 
 fn resolve_project_key(cwd: &Path) -> Result<ProjectKey> {
-    if let Some(common_dir) = git_common_dir(cwd) {
-        if let Some(origin) = git_origin_url(cwd) {
+    if let Some(common_dir) = git_stdout(cwd, &["rev-parse", "--git-common-dir"]).map(PathBuf::from)
+    {
+        if let Some(origin) = git_stdout(cwd, &["remote", "get-url", "origin"]) {
             let normalized = normalize_git_remote(&origin);
             let label = normalized
                 .rsplit('/')
@@ -373,14 +374,6 @@ fn resolve_project_key(cwd: &Path) -> Result<ProjectKey> {
         &canonical.to_string_lossy(),
         ProjectKeySource::Directory,
     ))
-}
-
-fn git_common_dir(cwd: &Path) -> Option<PathBuf> {
-    git_stdout(cwd, &["rev-parse", "--git-common-dir"]).map(PathBuf::from)
-}
-
-fn git_origin_url(cwd: &Path) -> Option<String> {
-    git_stdout(cwd, &["remote", "get-url", "origin"])
 }
 
 #[cfg(test)]

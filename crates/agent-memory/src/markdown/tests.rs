@@ -152,7 +152,14 @@ fn parse_memory_defaults_omitted_kind_and_status() {
 #[test]
 fn parse_memory_rejects_missing_delimiters_invalid_yaml_and_bad_slug() {
     assert!(matches!(
-        parse_memory(MemoryScope::Project, "Bad/Slug", "---\n---\n"),
+        parse_memory(
+            MemoryScope::Project,
+            "Bad/Slug",
+            indoc! {"
+                ---
+                ---
+            "},
+        ),
         Err(Error::InvalidSlug(_))
     ));
     assert!(matches!(
@@ -160,14 +167,25 @@ fn parse_memory_rejects_missing_delimiters_invalid_yaml_and_bad_slug() {
         Err(Error::InvalidFrontmatter(_))
     ));
     assert!(matches!(
-        parse_memory(MemoryScope::Project, "valid", "---\nname: unclosed\n"),
+        parse_memory(
+            MemoryScope::Project,
+            "valid",
+            indoc! {"
+                ---
+                name: unclosed
+            "},
+        ),
         Err(Error::InvalidFrontmatter(_))
     ));
     assert!(matches!(
         parse_memory(
             MemoryScope::Project,
             "valid",
-            "---\nnot: valid: yaml\n---\n"
+            indoc! {"
+                ---
+                not: valid: yaml
+                ---
+            "},
         ),
         Err(Error::Yaml(_))
     ));
@@ -178,7 +196,11 @@ fn render_memory_md_handles_empty_active_list_and_escapes_brackets() {
     let ts: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
 
     let empty = render_memory_md(&[], ts);
-    assert_eq!(empty, "# Memory Index\n\nNo active memories.\n");
+    insta::assert_snapshot!(empty, @"
+    # Memory Index
+
+    No active memories.
+    ");
 
     let memory = sample_memory(
         "brackets",

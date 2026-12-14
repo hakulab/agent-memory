@@ -1,5 +1,6 @@
 //! Deterministic zero-token preflight pipeline for memory consolidation.
 
+use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -45,6 +46,16 @@ pub struct OversizedMemory {
     pub slug: String,
     pub scope: MemoryScope,
     pub bytes: u64,
+}
+
+impl OversizedMemory {
+    /// Orders oversized memories by `bytes DESC`, breaking ties by `slug ASC`.
+    pub fn cmp_by_size(&self, other: &Self) -> Ordering {
+        other
+            .bytes
+            .cmp(&self.bytes)
+            .then_with(|| self.slug.cmp(&other.slug))
+    }
 }
 
 /// Snapshot of memory counts, `MEMORY.md` budget usage, and oversized topic files.
@@ -341,12 +352,7 @@ pub(crate) fn inspect_memory_md(path: &Path) -> Result<MemoryMdHealth> {
 pub(crate) fn find_all_oversized_memories(paths: &StorePaths) -> Result<Vec<OversizedMemory>> {
     let mut oversized = find_oversized_memories(paths, MemoryScope::Project)?;
     oversized.extend(find_oversized_memories(paths, MemoryScope::User)?);
-    oversized.sort_by(|left, right| {
-        right
-            .bytes
-            .cmp(&left.bytes)
-            .then_with(|| left.slug.cmp(&right.slug))
-    });
+    oversized.sort_by(OversizedMemory::cmp_by_size);
     Ok(oversized)
 }
 
@@ -366,12 +372,7 @@ pub(crate) fn find_oversized_memories(
             })
         })
         .collect();
-    oversized.sort_by(|left, right| {
-        right
-            .bytes
-            .cmp(&left.bytes)
-            .then_with(|| left.slug.cmp(&right.slug))
-    });
+    oversized.sort_by(OversizedMemory::cmp_by_size);
     Ok(oversized)
 }
 
@@ -499,13 +500,50 @@ mod tests {
     use crate::test_support::test_store;
 
     #[test]
+    fn oversized_memory_cmp_by_size_orders_by_bytes_desc_then_slug_asc() {
+        let mut items = [
+            OversizedMemory {
+                slug: "beta".to_owned(),
+                scope: MemoryScope::Project,
+                bytes: 9_000,
+            },
+            OversizedMemory {
+                slug: "alpha".to_owned(),
+                scope: MemoryScope::User,
+                bytes: 9_000,
+            },
+            OversizedMemory {
+                slug: "largest".to_owned(),
+                scope: MemoryScope::Project,
+                bytes: 12_000,
+            },
+            OversizedMemory {
+                slug: "smallest".to_owned(),
+                scope: MemoryScope::User,
+                bytes: 8_500,
+            },
+        ];
+
+        items.sort_by(OversizedMemory::cmp_by_size);
+
+        let slugs: Vec<&str> = items.iter().map(|entry| entry.slug.as_str()).collect();
+        assert_eq!(slugs, ["largest", "alpha", "beta", "smallest"]);
+    }
+
+    #[test]
     fn run_preflight_runs_pipeline_and_leaves_dream_state_unchanged() {
         let (temp, store) = test_store();
         let work = temp.path().join("work");
         fs::create_dir_all(&work).unwrap();
 
-        seed_memory(&store, "drifted", None, vec!["missing.rs"]);
-        seed_memory(&store, "expiring", Some("1h"), vec![]);
+        seed_memory(
+            &store,
+            MemoryScope::Project,
+            "drifted",
+            None,
+            vec!["missing.rs"],
+        );
+        seed_memory(&store, MemoryScope::Project, "expiring", Some("1h"), vec![]);
 
         let initial_state = DreamState {
             sessions_since_last: 6,
@@ -574,7 +612,13 @@ mod tests {
         let (temp, store) = test_store();
         let work = temp.path().join("work");
         fs::create_dir_all(&work).unwrap();
-        seed_memory(&store, "drifted", None, vec!["missing.rs"]);
+        seed_memory(
+            &store,
+            MemoryScope::Project,
+            "drifted",
+            None,
+            vec!["missing.rs"],
+        );
 
         let _held_lock = store.try_lock_consolidate().unwrap();
         let report = run_preflight(
@@ -690,24 +734,24 @@ mod tests {
             .unwrap();
 
         let now: Timestamp = "2026-04-12T15:30:00Z".parse().unwrap();
-        let held_lock = store.try_lock_consolidate().unwrap();
-        let contended = complete_dream(&store, now);
-        assert!(matches!(contended, Err(Error::LockContended(_))));
-        drop(held_lock);
-
         let updated = complete_dream(&store, now).unwrap();
 
         assert_eq!(updated.last_consolidated_at, Some(now));
         assert_eq!(updated.sessions_since_last, 0);
         assert_eq!(updated.consolidated_count, 3);
         assert_eq!(store.load_dream_state().unwrap(), updated);
+
+        let held_lock = store.try_lock_consolidate().unwrap();
+        let contended = complete_dream(&store, now);
+        assert!(matches!(contended, Err(Error::LockContended(_))));
+        drop(held_lock);
     }
 
     #[test]
     fn create_backup_copies_both_scopes_disambiguates_same_second_and_prunes_oldest() {
         let (_temp, store) = test_store();
-        seed_memory(&store, "alpha", None, vec![]);
-        seed_memory_in_scope(&store, MemoryScope::User, "user-note", None, vec![]);
+        seed_memory(&store, MemoryScope::Project, "alpha", None, vec![]);
+        seed_memory(&store, MemoryScope::User, "user-note", None, vec![]);
 
         let t1: Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
         let t2: Timestamp = "2026-04-02T10:00:00Z".parse().unwrap();
@@ -734,7 +778,7 @@ mod tests {
     #[test]
     fn create_backup_with_zero_keep_preserves_created_backup() {
         let (_temp, store) = test_store();
-        seed_memory(&store, "alpha", None, vec![]);
+        seed_memory(&store, MemoryScope::Project, "alpha", None, vec![]);
 
         let now: Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
         let report = create_backup(&store, Some(MemoryScope::Project), now, 0).unwrap();
@@ -840,20 +884,11 @@ mod tests {
 
     fn seed_memory(
         store: &Store,
-        slug: &str,
-        ttl: Option<&str>,
-        verify_paths: Vec<&str>,
-    ) -> crate::model::Memory {
-        seed_memory_in_scope(store, MemoryScope::Project, slug, ttl, verify_paths)
-    }
-
-    fn seed_memory_in_scope(
-        store: &Store,
         scope: MemoryScope,
         slug: &str,
         ttl: Option<&str>,
         verify_paths: Vec<&str>,
-    ) -> crate::model::Memory {
+    ) {
         store
             .create(NewMemory {
                 slug: Some(slug.to_owned()),
@@ -869,6 +904,6 @@ mod tests {
                     ..VerifySpec::default()
                 },
             })
-            .unwrap()
+            .unwrap();
     }
 }

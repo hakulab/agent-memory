@@ -570,7 +570,7 @@ fn oversized_topic_file_writes_cleanly_and_surfaces_advisories() {
     let status_human = env.cmd(&["status"]);
     assert!(status_human.status.success());
     let status_text = String::from_utf8_lossy(&status_human.stdout);
-    assert!(status_text.contains("oversized (>8KiB): large-topic ("));
+    assert!(status_text.contains("oversized (> 8 KiB): large-topic ("));
 
     let preflight = parse_json(&env.cmd(&["--json", "dream", "--preflight", "--dry-run"]));
     assert_eq!(
@@ -670,6 +670,8 @@ fn parse_json(output: &Output) -> Value {
 
 fn run_git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
         .arg("-C")
         .arg(dir)
         .args(args)

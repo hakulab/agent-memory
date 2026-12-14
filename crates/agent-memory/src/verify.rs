@@ -115,7 +115,7 @@ pub struct VerifyReport {
 /// and updating verification timestamps on clean entries.
 pub fn verify_store(store: &Store, options: &VerifyOptions) -> Result<VerifyReport> {
     let targets = load_verify_targets(store, options.scope, options.slug.as_deref())?;
-    let head_commit = git_head_commit(&options.repo_root);
+    let head_commit = git_stdout(&options.repo_root, &["rev-parse", "HEAD"]);
 
     let mut report = VerifyReport {
         applied: options.apply,
@@ -251,11 +251,6 @@ pub fn verify_memory(
         outcome,
         reasons,
     }
-}
-
-/// Formats a [`DriftReason`] into a human-readable single-line explanation.
-pub fn format_drift_reason(reason: &DriftReason) -> String {
-    reason.to_string()
 }
 
 fn load_verify_targets(
@@ -509,10 +504,6 @@ fn search_symbols_in_file(path: &Path, remaining: &mut Vec<(usize, &str)>, found
             true
         }
     });
-}
-
-fn git_head_commit(repo_root: &Path) -> Option<String> {
-    git_stdout(repo_root, &["rev-parse", "HEAD"])
 }
 
 fn git_commit_exists(repo_root: &Path, commit: &str) -> bool {
