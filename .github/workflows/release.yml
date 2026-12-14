@@ -1,0 +1,210 @@
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.*']
+  pull_request:
+    paths:
+      - '.github/workflows/ci.yml'
+      - '.github/workflows/release.yml'
+      - 'about.toml'
+      - 'LICENSE'
+      - 'licenses/**'
+      - 'Cargo.lock'
+      - 'Cargo.toml'
+      - 'crates/*/Cargo.toml'
+      - 'rust-toolchain.toml'
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: >-
+          Tag whose release notes to republish from this ref's CHANGELOG.md, building
+          nothing (leave empty to build and check every target)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tagged-ci:
+    name: Check Tagged Commit CI
+    if: github.ref_type == 'tag' && !inputs.notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check package version
+        run: |
+          version=$(awk '
+            /^\[workspace\.package\]$/ { in_section = 1; next }
+            /^\[/ { in_section = 0 }
+            in_section && /^version = "/ {
+              sub(/^version = "/, "")
+              sub(/".*$/, "")
+              print
+              exit
+            }
+          ' Cargo.toml)
+          if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error file=Cargo.toml::Tag $GITHUB_REF_NAME does not match workspace version $version"
+            exit 1
+          fi
+
+      - name: Wait for CI on the tagged commit
+        uses: hakulab/devkit/.github/actions/tagged-ci@v7
+
+  build:
+    name: Build (${{ matrix.target }})
+    if: ${{ !inputs.notes }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        run: rustup toolchain install
+
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-about
+        uses: taiki-e/install-action@cargo-about
+
+      - name: Generate third-party notices
+        run: |
+          cargo about generate licenses/about.hbs \
+            --locked \
+            --workspace \
+            --target "${{ matrix.target }}" \
+            -o THIRD-PARTY-NOTICES
+
+      - name: Build archive
+        id: binary
+        uses: taiki-e/upload-rust-binary-action@v1
+        with:
+          bin: agent-memory
+          include: LICENSE,THIRD-PARTY-NOTICES,skills
+          archive: agent-memory-$target
+          target: ${{ matrix.target }}
+          tar: unix
+          checksum: sha256
+          locked: true
+          dry-run: true
+          dry-run-intended: true
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v7
+        with:
+          name: agent-memory-${{ matrix.target }}
+          path: |
+            ${{ steps.binary.outputs.tar }}
+            ${{ steps.binary.outputs.sha256 }}
+          if-no-files-found: error
+          overwrite: true
+
+  nix:
+    name: Pin Nix packages
+    if: github.ref_type == 'tag' && !inputs.notes
+    needs: tagged-ci
+    permissions:
+      contents: read
+      id-token: write
+    uses: hakulab/devkit/.github/workflows/nix-cache.yml@v7
+
+  publish:
+    name: Publish GitHub Release
+    if: github.ref_type == 'tag' && !inputs.notes
+    needs: [tagged-ci, build, nix]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Download archives
+        uses: actions/download-artifact@v8
+        with:
+          pattern: agent-memory-*
+          path: release-assets
+          merge-multiple: true
+
+      - name: Attest build provenance
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            release-assets/agent-memory-x86_64-unknown-linux-gnu.tar.gz
+            release-assets/agent-memory-aarch64-apple-darwin.tar.gz
+
+      - name: Publish release
+        uses: hakulab/devkit/.github/actions/publish-release@v7
+        with:
+          assets: |
+            release-assets/agent-memory-x86_64-unknown-linux-gnu.tar.gz
+            release-assets/agent-memory-x86_64-unknown-linux-gnu.sha256
+            release-assets/agent-memory-aarch64-apple-darwin.tar.gz
+            release-assets/agent-memory-aarch64-apple-darwin.sha256
+
+  notes:
+    name: Republish Release Notes
+    if: inputs.notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install changelog parser
+        uses: taiki-e/install-action@parse-changelog
+
+      - name: Republish notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.notes }}
+        run: |
+          parse-changelog CHANGELOG.md "${TAG#v}" > release-notes.md
+          gh release edit "$TAG" --notes-file release-notes.md
