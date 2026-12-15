@@ -6,7 +6,7 @@ use indoc::{formatdoc, writedoc};
 use serde::Serialize;
 
 use crate::cli::commands::{DeleteOutput, IndexOutput, ScopeStatus, StatusOutput};
-use crate::dream::{DreamPreflightReport, format_threshold_suffix};
+use crate::dream::{DreamPreflightReport, format_oversized_label};
 use crate::error::Result;
 use crate::hooks::{HookOutcome, format_hook_output};
 use crate::index::SearchHit;
@@ -243,15 +243,19 @@ fn write_scope_status(
     let exists = health.memory_md.exists;
     let lines_display = format_ratio(health.memory_md.lines, health.memory_md.advisory_lines);
     let bytes_display = format_ratio(health.memory_md.bytes, health.memory_md.advisory_bytes);
-    let advisory_suffix = if health.memory_md.over_advisory {
-        " [advisory]"
-    } else {
-        ""
-    };
+    let mut md_parts = vec![
+        format!("exists={exists}"),
+        format!("lines={lines_display}"),
+        format!("bytes={bytes_display}"),
+    ];
+    if health.memory_md.over_advisory {
+        md_parts.push("[advisory]".to_owned());
+    }
+    let memory_md_summary = md_parts.join(" ");
     _ = writedoc! {out, "
         {label}: total={total}
           kinds: user={user} feedback={feedback} project={project} reference={reference}
-          MEMORY.md: exists={exists} lines={lines_display} bytes={bytes_display}{advisory_suffix}
+          MEMORY.md: {memory_md_summary}
     "};
     if !health.oversized_memories.is_empty() {
         let items: Vec<String> = health
@@ -264,8 +268,8 @@ fn write_scope_status(
             })
             .collect();
         let joined = items.join(", ");
-        let suffix = format_threshold_suffix(topic_advisory_bytes);
-        _ = writeln!(out, "  oversized{suffix}: {joined}");
+        let oversized_label = format_oversized_label("oversized", topic_advisory_bytes);
+        _ = writeln!(out, "  {oversized_label}: {joined}");
     }
 }
 

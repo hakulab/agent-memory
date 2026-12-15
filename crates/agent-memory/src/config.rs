@@ -473,6 +473,30 @@ mod tests {
     }
 
     #[test]
+    fn advisory_config_checks_thresholds_and_honors_zero_opt_out() {
+        let configured = AdvisoryConfig {
+            index_max_lines: 10,
+            index_max_bytes: 512,
+            topic_max_bytes: 1024,
+        };
+
+        assert!(!configured.index_exceeds(10, 512));
+        assert!(configured.index_exceeds(11, 100));
+        assert!(configured.index_exceeds(5, 513));
+        assert!(!configured.topic_exceeds(1024));
+        assert!(configured.topic_exceeds(1025));
+
+        let disabled = AdvisoryConfig {
+            index_max_lines: 0,
+            index_max_bytes: 0,
+            topic_max_bytes: 0,
+        };
+
+        assert!(!disabled.index_exceeds(10_000, 1_000_000));
+        assert!(!disabled.topic_exceeds(1_000_000));
+    }
+
+    #[test]
     fn load_config_merges_partial_overlays_in_precedence_order() {
         let temp = TempDir::new().unwrap();
         let env = test_env(&temp);
@@ -562,30 +586,6 @@ mod tests {
 
         let err = load_config_from_paths(Some(&bad_path), &[]);
         assert!(matches!(err, Err(Error::Toml(_))));
-    }
-
-    #[test]
-    fn advisory_config_checks_thresholds_and_honors_zero_opt_out() {
-        let configured = AdvisoryConfig {
-            index_max_lines: 10,
-            index_max_bytes: 512,
-            topic_max_bytes: 1024,
-        };
-
-        assert!(!configured.index_exceeds(10, 512));
-        assert!(configured.index_exceeds(11, 100));
-        assert!(configured.index_exceeds(5, 513));
-        assert!(!configured.topic_exceeds(1024));
-        assert!(configured.topic_exceeds(1025));
-
-        let disabled = AdvisoryConfig {
-            index_max_lines: 0,
-            index_max_bytes: 0,
-            topic_max_bytes: 0,
-        };
-
-        assert!(!disabled.index_exceeds(10_000, 1_000_000));
-        assert!(!disabled.topic_exceeds(1_000_000));
     }
 
     #[test]

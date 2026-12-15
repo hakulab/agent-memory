@@ -312,8 +312,8 @@ pub fn render_consolidation_prompt(
     let oversized = health.all_oversized();
     if !oversized.is_empty() {
         let count = oversized.len();
-        let suffix = format_threshold_suffix(advisories.topic_max_bytes);
-        _ = writeln!(out, "- Oversized topic files{suffix}: {count}");
+        let label = format_oversized_label("Oversized topic files", advisories.topic_max_bytes);
+        _ = writeln!(out, "- {label}: {count}");
     }
 
     append_oversized_section(&mut out, &oversized);
@@ -350,13 +350,13 @@ pub(crate) fn format_memory_md_summary(md: &MemoryMdHealth) -> String {
     }
 }
 
-pub(crate) fn format_threshold_suffix(bytes: usize) -> String {
+pub(crate) fn format_oversized_label(label: &str, bytes: usize) -> String {
+    let mut parts = vec![label.to_owned()];
     if bytes > 0 {
         let threshold = format_byte_threshold(bytes);
-        format!(" (> {threshold})")
-    } else {
-        String::new()
+        parts.push(format!("(> {threshold})"));
     }
+    parts.join(" ")
 }
 
 fn format_byte_threshold(bytes: usize) -> String {
@@ -514,10 +514,16 @@ mod tests {
     }
 
     #[test]
-    fn format_threshold_suffix_formats_kib_bytes_and_disabled() {
-        assert_eq!(format_threshold_suffix(0), "");
-        assert_eq!(format_threshold_suffix(500), " (> 500 bytes)");
-        assert_eq!(format_threshold_suffix(8192), " (> 8 KiB)");
+    fn format_oversized_label_formats_kib_bytes_and_disabled() {
+        assert_eq!(format_oversized_label("oversized", 0), "oversized");
+        assert_eq!(
+            format_oversized_label("oversized", 500),
+            "oversized (> 500 bytes)"
+        );
+        assert_eq!(
+            format_oversized_label("Oversized topic files", 8192),
+            "Oversized topic files (> 8 KiB)"
+        );
     }
 
     #[test]

@@ -13,7 +13,7 @@ use super::protocol::{
 };
 use crate::config::{AdvisoryConfig, DreamConfig, load_config};
 use crate::dream::{
-    DreamPreflightOptions, StoreHealthSnapshot, format_memory_md_summary, format_threshold_suffix,
+    DreamPreflightOptions, StoreHealthSnapshot, format_memory_md_summary, format_oversized_label,
     run_preflight,
 };
 use crate::error::{Error, Result};
@@ -261,8 +261,8 @@ fn render_memory_status(
             })
             .collect();
         let joined = items.join(", ");
-        let suffix = format_threshold_suffix(advisories.topic_max_bytes);
-        _ = writeln!(out, "- **Oversized{suffix}**: {joined}");
+        let oversized_label = format_oversized_label("Oversized", advisories.topic_max_bytes);
+        _ = writeln!(out, "- **{oversized_label}**: {joined}");
     }
 
     out
