@@ -9,9 +9,8 @@ use crate::cli::commands::{CacheDbStatus, KindCounts, MemoryMdStatus};
 use crate::dream::{BackupReport, MemoryMdHealth, OversizedMemory, StoreHealthSnapshot};
 use crate::gc::GcEntry;
 use crate::index::SyncReport;
-use crate::model::{Frontmatter, MemoryKind, MemoryScope, MemoryStatus, StatusCounts, VerifySpec};
+use crate::model::{Frontmatter, MemoryKind, MemoryScope, MemoryStatus, StatusCounts};
 use crate::paths::{ProjectKey, ProjectKeySource};
-use crate::verify::{DriftReason, VerifyEntry};
 
 #[test]
 fn format_resolve_renders_snake_case_project_key_source() {
@@ -126,37 +125,7 @@ fn format_search_renders_empty_and_hits_with_snippets() {
 }
 
 #[test]
-fn format_verify_index_and_gc_render_reports() {
-    let verify_report = VerifyReport {
-        checked: 2,
-        clean: 1,
-        drifted: 1,
-        skipped: 1,
-        applied: true,
-        head_commit: None,
-        entries: vec![
-            VerifyEntry {
-                slug: "clean-note".to_owned(),
-                scope: MemoryScope::Project,
-                outcome: VerifyOutcome::Clean,
-                reasons: Vec::new(),
-            },
-            VerifyEntry {
-                slug: "drifted-note".to_owned(),
-                scope: MemoryScope::Project,
-                outcome: VerifyOutcome::Drifted,
-                reasons: vec![DriftReason::MissingPath {
-                    path: "missing.rs".to_owned(),
-                }],
-            },
-            VerifyEntry {
-                slug: "skipped-note".to_owned(),
-                scope: MemoryScope::User,
-                outcome: VerifyOutcome::Skipped,
-                reasons: Vec::new(),
-            },
-        ],
-    };
+fn format_index_and_gc_render_reports() {
     let index_output = IndexOutput {
         sync: SyncReport {
             added: 1,
@@ -185,12 +154,6 @@ fn format_verify_index_and_gc_render_reports() {
         ],
     };
 
-    insta::assert_snapshot!(format_verify(&verify_report), @"
-    verified: checked=2 clean=1 drifted=1 skipped=1 applied=true
-      clean-note (project): clean
-      drifted-note (project): drifted
-        - missing path `missing.rs`
-    ");
     insta::assert_snapshot!(format_index(&index_output), @"
     index: added=1 updated=2 removed=0 unchanged=3 warnings=1
       warning: broken.md: invalid frontmatter
@@ -213,10 +176,6 @@ fn format_dream_outputs_render_preflight_and_complete() {
             files_copied: 3,
             pruned_backups: 1,
         }),
-        verify: VerifyReport {
-            drifted: 1,
-            ..VerifyReport::default()
-        },
         gc: GcReport {
             marked_expired: 2,
             ..GcReport::default()
@@ -250,7 +209,7 @@ fn format_dream_outputs_render_preflight_and_complete() {
     };
 
     insta::assert_snapshot!(format_dream_preflight(&preflight), @"
-    dream-preflight: dry_run=false lock_acquired=true verify_drifted=1 gc_expired=2
+    dream-preflight: dry_run=false lock_acquired=true gc_expired=2
     backup: /tmp/backups/20260412T153000Z (files_copied=3 pruned_backups=1)
 
     # Memory Consolidation (Dream)
@@ -343,7 +302,6 @@ fn sample_memory(slug: &str, name: &str, description: &str, updated_at: Timestam
             updated_at,
             expires_at: None,
             superseded_by: None,
-            verify: VerifySpec::default(),
         },
         body: String::new(),
     }

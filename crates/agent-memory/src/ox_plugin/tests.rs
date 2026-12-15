@@ -10,18 +10,16 @@ use indoc::indoc;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
-use super::commands::render_verify_report;
 use super::prompts::format_due_reason;
 use super::serve;
 use crate::hooks::{GateChecks, GateStatus};
 use crate::jsonrpc::{self, Response, read_line};
 use crate::markdown::OVERSIZED_MEMORY_BYTES;
-use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory, VerifySpec};
+use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory};
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
 use crate::store::Store;
 use crate::test_support::test_env;
-use crate::verify::VerifyReport;
 
 #[test]
 fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits() {
@@ -55,7 +53,6 @@ fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits()
             "memory_write",
             "memory_supersede",
             "memory_search",
-            "memory_verify",
             "memory_index",
         ]
     );
@@ -211,7 +208,7 @@ fn tool_call_forwards_cwd_override_and_omits_false_is_error() {
 }
 
 #[test]
-fn memory_command_dispatches_status_list_search_and_verify() {
+fn memory_command_dispatches_status_list_and_search() {
     let temp = TempDir::new().unwrap();
     let store = seed_memory(
         &temp,
@@ -222,25 +219,20 @@ fn memory_command_dispatches_status_list_search_and_verify() {
     store
         .create(NewMemory {
             slug: None,
-            name: "Missing Target".to_owned(),
-            description: "Points to missing path".to_owned(),
+            name: "Beta Reference".to_owned(),
+            description: "Describes beta".to_owned(),
             kind: MemoryKind::Reference,
             scope: MemoryScope::Project,
-            body: "Missing file reference.\n".to_owned(),
+            body: "Reference details.\n".to_owned(),
             ttl: None,
             tags: Vec::new(),
-            verify: VerifySpec {
-                paths: vec!["does-not-exist.rs".to_owned()],
-                ..VerifySpec::default()
-            },
         })
         .unwrap();
     let input = indoc! {r#"
         {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"memory","args":"status"}}
         {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"memory","args":"list"}}
         {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"memory","args":"search Alpha"}}
-        {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"verify"}}
-        {"jsonrpc":"2.0","id":5,"method":"command/invoke","params":{"name":"memory","args":"bogus"}}
+        {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"bogus"}}
     "#};
 
     let responses = run_oneway(&temp, input);
@@ -266,7 +258,7 @@ fn memory_command_dispatches_status_list_search_and_verify() {
         @"
     ## Active Memories
 
-    - `missing-target` (project, `reference`): Points to missing path
+    - `beta-reference` (project, `reference`): Describes beta
     - `alpha-guide` (project, `project`): Describes alpha
     "
     );
@@ -284,20 +276,7 @@ fn memory_command_dispatches_status_list_search_and_verify() {
     "
     );
 
-    insta::assert_snapshot!(
-        responses[3].result.as_ref().unwrap()["content"].as_str().unwrap(),
-        @"
-    ## Memory Verification
-
-    Verified 1 memory (0 clean, 1 drifted, 1 skipped).
-
-    Marked stale due to drift:
-
-    - `missing-target` (project): 1 drift finding
-      - missing path `does-not-exist.rs`
-    "
-    );
-    assert_eq!(responses[4].result.as_ref().unwrap()["mode"], "system");
+    assert_eq!(responses[3].result.as_ref().unwrap()["mode"], "system");
 }
 
 #[test]
@@ -342,7 +321,6 @@ fn memory_status_surfaces_oversized_files_as_advisory() {
             body: "z".repeat(OVERSIZED_MEMORY_BYTES + 64),
             ttl: None,
             tags: Vec::new(),
-            verify: VerifySpec::default(),
         })
         .unwrap();
 
@@ -369,65 +347,6 @@ fn memory_status_surfaces_oversized_files_as_advisory() {
 }
 
 #[test]
-fn render_verify_report_handles_zero_single_and_multiple_clean_memories() {
-    let cases = [
-        (
-            "zero",
-            VerifyReport {
-                checked: 0,
-                clean: 0,
-                drifted: 0,
-                skipped: 2,
-                ..VerifyReport::default()
-            },
-            indoc! {"
-                ## Memory Verification
-
-                No memories with verification targets (2 skipped).
-            "},
-        ),
-        (
-            "single",
-            VerifyReport {
-                checked: 1,
-                clean: 1,
-                drifted: 0,
-                skipped: 0,
-                applied: true,
-                ..VerifyReport::default()
-            },
-            indoc! {"
-                ## Memory Verification
-
-                1 verified memory is clean (0 skipped).
-            "},
-        ),
-        (
-            "multiple",
-            VerifyReport {
-                checked: 3,
-                clean: 3,
-                drifted: 0,
-                skipped: 1,
-                applied: true,
-                ..VerifyReport::default()
-            },
-            indoc! {"
-                ## Memory Verification
-
-                All 3 verified memories are clean (1 skipped).
-            "},
-        ),
-    ];
-
-    for (label, report, expected) in cases {
-        let rendered = render_verify_report(&report);
-
-        assert_eq!(rendered, expected, "case `{label}`");
-    }
-}
-
-#[test]
 fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
     let temp = TempDir::new().unwrap();
     let store = seed_memory(
@@ -436,22 +355,6 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
         "Build Flow",
         "Run hooks before commit",
     );
-    store
-        .create(NewMemory {
-            slug: Some("drifted-note".to_owned()),
-            name: "Drifted Note".to_owned(),
-            description: "Points at missing file".to_owned(),
-            kind: MemoryKind::Reference,
-            scope: MemoryScope::Project,
-            body: "Missing path.\n".to_owned(),
-            ttl: None,
-            tags: Vec::new(),
-            verify: VerifySpec {
-                paths: vec!["absent.rs".to_owned()],
-                ..VerifySpec::default()
-            },
-        })
-        .unwrap();
     let initial_state = DreamState {
         sessions_since_last: 6,
         ..DreamState::default()
@@ -475,7 +378,7 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
 
     - **Readiness**: 6 sessions since last consolidation (threshold: 5)
     - **Lock**: unlocked
-    - **Memories**: 2 active, 0 stale, 0 expired, 0 superseded
+    - **Memories**: 1 active, 0 stale, 0 expired, 0 superseded
     - **Sessions since last**: 6 / 5
     - **Last consolidated**: never (total runs: 0)
     "
@@ -497,17 +400,12 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
 
     ## Store Health
 
-    - Project memories: 2 total (1 active, 1 stale, 0 expired, 0 superseded)
+    - Project memories: 1 total (1 active, 0 stale, 0 expired, 0 superseded)
     - User memories: 0 total
     - Project `MEMORY.md`: 3/150 lines, 96/8192 bytes
-    - Preflight checks: 1 verified (1 drifted), 0 newly marked expired
+    - Preflight checks: 0 newly marked expired
     - Dream state: 6 sessions since last consolidation (last: never)
-    - Backup: `<BACKUP_DIR>` (3 files)
-
-    ## Drifted Memories
-
-    - `drifted-note` (project)
-      - missing path `absent.rs`
+    - Backup: `<BACKUP_DIR>` (2 files)
 
     ## Graduation Targets
 
@@ -792,7 +690,6 @@ fn seed_memory(temp: &TempDir, scope: MemoryScope, name: &str, description: &str
             body: format!("Body for {name}.\n"),
             ttl: None,
             tags: vec!["test".to_owned()],
-            verify: VerifySpec::default(),
         })
         .unwrap();
     store

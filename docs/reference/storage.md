@@ -49,14 +49,7 @@ kind: project
 status: active
 tags:
   - ci
-updated_at: "2026-04-01T12:00:00Z"
-verify:
-  paths:
-    - flake.nix
-  symbols:
-    - run-hooks
-  commit: 0123456789abcdef
-  verified_at: "2026-04-01T12:00:00Z"
+updated_at: '2026-04-01T12:00:00Z'
 ---
 
 Run `nix develop -c run-hooks` before pushing.
@@ -74,16 +67,6 @@ Run `nix develop -c run-hooks` before pushing.
 | `updated_at`    | `timestamp`    | Required  | RFC 3339 last update time                                                                         |
 | `expires_at`    | `timestamp`    | None      | Expiration instant computed from CLI / tool `--ttl` (`<n>h`, `<n>d`, or `<n>w`), omitted if unset |
 | `superseded_by` | `string`       | None      | Slug of the replacement memory, omitted on active memories                                        |
-| `verify`        | `object`       | None      | Nested verification block (`paths`, `symbols`, `commit`, `verified_at`), omitted when empty       |
-
-When present, the `verify` block carries up to four optional subfields:
-
-| Field                | Type           | Description                                                                                |
-| -------------------- | -------------- | ------------------------------------------------------------------------------------------ |
-| `verify.paths`       | `list<string>` | Repository-relative file or directory paths checked during `verify`                        |
-| `verify.symbols`     | `list<string>` | Symbol names searched inside `verify.paths` (or the repository root when `paths` is empty) |
-| `verify.commit`      | `string`       | Git commit hash at which the memory was last verified                                      |
-| `verify.verified_at` | `timestamp`    | RFC 3339 timestamp of the last clean verification run                                      |
 
 ## Size Bounds
 
@@ -103,24 +86,14 @@ The search cache at `index.sqlite` indexes active and historical memories with S
 agent-memory index --rebuild
 ```
 
-## Verification
-
-`agent-memory verify` checks each verifiable memory against the repository root with zero LLM tokens:
-
-- Validates that every entry in `verify.paths` is a safe repository-relative path and exists on disk.
-- Searches for every entry in `verify.symbols` within the verified paths (scanning files up to 4 MiB and skipping `.git`, `target`, and `node_modules`).
-- Checks whether `verify.commit` is behind `HEAD` on any tracked `verify.paths`.
-
-Drifted entries are marked `stale` on disk unless `--dry-run` is passed. Passing `--refresh-commit` advances `verify.commit` to `HEAD` and updates `verify.verified_at` on clean entries.
-
 ## Dream Preflight
 
 `agent-memory dream --preflight` coordinates safe consolidation:
 
 1. Acquires `consolidate.lock` for the duration of preflight so concurrent `dream --preflight` and `dream --complete` calls cannot race, then drops the lock before returning (skipped under `--dry-run`).
 2. Writes a pre-consolidation snapshot into `backups/` and prunes older snapshots beyond `dream.backup_keep`.
-3. Runs deterministic drift verification, expiry marking, oversized topic file detection, and store health checks.
-4. Emits deterministic preflight telemetry summarizing store health, backup location, drifted and expired entries, oversized topic files, and `[[graduation.targets]]`, followed by a one-line pointer to the bundled `memory-dream` skill. The skill owns the consolidation workflow, read-only transcript inspection, shrink-or-hold pruning rules, and `dream --complete` completion step.
+3. Runs deterministic expiry marking, oversized topic file detection, and store health checks.
+4. Emits deterministic preflight telemetry summarizing store health, backup location, expired entries, oversized topic files, and `[[graduation.targets]]`, followed by a one-line pointer to the bundled `memory-dream` skill. The skill owns the consolidation workflow, read-only transcript inspection, shrink-or-hold pruning rules, and `dream --complete` completion step.
 
 After consolidation finishes, `agent-memory dream --complete` acquires `consolidate.lock` again to update `dream-state.json` (resetting `sessions_since_last`, recording `last_consolidated_at`, and incrementing `consolidated_count`) and releases the lock on return. Because `consolidate.lock` serializes `--preflight` and `--complete` calls (and is not held across the agent consolidation pass), individual store mutations remain serialized by `.store.lock`.
 

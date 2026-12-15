@@ -114,42 +114,11 @@ impl Store {
         if let Some(tags) = patch.tags {
             memory.frontmatter.tags = tags;
         }
-        if let Some(verify_paths) = patch.verify_paths {
-            memory.frontmatter.verify.paths = verify_paths;
-        }
-        if let Some(verify_symbols) = patch.verify_symbols {
-            memory.frontmatter.verify.symbols = verify_symbols;
-        }
-        if let Some(verified_commit) = patch.verified_commit {
-            memory.frontmatter.verify.commit = verified_commit;
-        }
-        if let Some(verified_at) = patch.verified_at {
-            memory.frontmatter.verify.verified_at = verified_at;
-        }
 
         memory.frontmatter.updated_at = now;
         self.write_memory(&memory)?;
         self.rebuild_memory_md_unlocked(scope)?;
 
-        Ok(memory)
-    }
-
-    /// Records a clean verification timestamp and optional refreshed commit without changing
-    /// `updated_at` or rebuilding `MEMORY.md`.
-    pub fn record_verification(
-        &self,
-        scope: MemoryScope,
-        slug: &str,
-        verified_at: Timestamp,
-        verified_commit: Option<String>,
-    ) -> Result<Memory> {
-        let _lock = self.lock_scope(scope)?;
-        let mut memory = self.get(scope, slug)?;
-        memory.frontmatter.verify.verified_at = Some(verified_at);
-        if let Some(commit) = verified_commit {
-            memory.frontmatter.verify.commit = Some(commit);
-        }
-        self.write_memory(&memory)?;
         Ok(memory)
     }
 
@@ -364,7 +333,6 @@ fn build_new_memory(input: NewMemory, now: Timestamp) -> Result<Memory> {
         updated_at: now,
         expires_at,
         superseded_by: None,
-        verify: input.verify,
     };
 
     Ok(Memory {

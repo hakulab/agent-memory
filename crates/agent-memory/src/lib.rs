@@ -1,4 +1,4 @@
-//! Local-first Markdown memory store, verification engine, and SQLite FTS5 search cache.
+//! Local-first Markdown memory store and SQLite FTS5 search cache.
 
 pub mod cli;
 pub mod config;
@@ -17,7 +17,6 @@ pub mod paths;
 pub mod state;
 pub mod store;
 pub mod tools;
-pub mod verify;
 
 pub use cli::Cli;
 pub use config::{
@@ -40,16 +39,11 @@ pub use markdown::{
     render_memory_md, slugify, validate_slug,
 };
 pub use model::{
-    Frontmatter, Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, VerifySpec,
-    parse_ttl,
+    Frontmatter, Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, parse_ttl,
 };
 pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git_remote};
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
 pub use store::Store;
-pub use verify::{
-    DriftReason, VerifyEntry, VerifyOptions, VerifyOutcome, VerifyReport, verify_memory,
-    verify_store,
-};
 
 #[cfg(test)]
 pub(crate) mod test_support {

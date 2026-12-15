@@ -1,15 +1,13 @@
 //! Unit tests for memory tool specifications and dispatcher behavior.
 
-use std::fs;
-
 use serde_json::{Value, json};
 
 use super::{ToolContext, ToolDispatchError, ToolResult, dispatch, tool_specs};
-use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory, VerifySpec};
+use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory};
 use crate::test_support::{test_env, test_store};
 
 #[test]
-fn tool_specs_registers_all_seven_tools_in_order() {
+fn tool_specs_registers_all_six_tools_in_order() {
     let specs = tool_specs();
     let names: Vec<&str> = specs.iter().map(|spec| spec.name).collect();
 
@@ -21,7 +19,6 @@ fn tool_specs_registers_all_seven_tools_in_order() {
             "memory_write",
             "memory_supersede",
             "memory_search",
-            "memory_verify",
             "memory_index",
         ]
     );
@@ -63,7 +60,6 @@ fn memory_list_filters_by_scope_kind_status_and_limit() {
             body: "Body\n".to_owned(),
             ttl: None,
             tags: Vec::new(),
-            verify: VerifySpec::default(),
         })
         .unwrap();
     store
@@ -76,7 +72,6 @@ fn memory_list_filters_by_scope_kind_status_and_limit() {
             body: "Body\n".to_owned(),
             ttl: None,
             tags: Vec::new(),
-            verify: VerifySpec::default(),
         })
         .unwrap();
     store
@@ -131,7 +126,6 @@ fn memory_read_resolves_scope_and_reports_runtime_errors() {
             body: "Hello\n".to_owned(),
             ttl: None,
             tags: Vec::new(),
-            verify: VerifySpec::default(),
         })
         .unwrap();
 
@@ -272,50 +266,6 @@ fn memory_supersede_and_memory_search_update_lifecycle_and_index() {
     assert_eq!(active_hits.as_array().unwrap().len(), 1);
     assert_eq!(active_hits[0]["slug"], "new-policy");
     assert_eq!(all_hits.as_array().unwrap().len(), 2);
-}
-
-#[test]
-fn memory_verify_delegates_to_verify_store_and_marks_drifted_stale() {
-    let (temp, store) = test_store();
-    let env = test_env(&temp);
-    let repo = temp.path().join("repo");
-    fs::create_dir_all(repo.join("src")).unwrap();
-    fs::write(repo.join("src/lib.rs"), "pub fn active_fn() {}\n").unwrap();
-    let ctx = ToolContext {
-        cwd: &repo,
-        env: &env,
-    };
-    dispatch(
-        &ctx,
-        "memory_write",
-        json!({
-            "slug": "code-fact",
-            "name": "Code Fact",
-            "description": "Checks active_fn",
-            "verify_paths": ["src/lib.rs"],
-            "verify_symbols": ["active_fn"]
-        }),
-    )
-    .unwrap();
-
-    let clean = parse_result_json(
-        &dispatch(&ctx, "memory_verify", json!({ "slug": "code-fact" })).unwrap(),
-    );
-    fs::write(repo.join("src/lib.rs"), "pub fn renamed_fn() {}\n").unwrap();
-    let drifted = parse_result_json(
-        &dispatch(
-            &ctx,
-            "memory_verify",
-            json!({ "slug": "code-fact", "mark_stale": true }),
-        )
-        .unwrap(),
-    );
-
-    assert_eq!(clean["clean"], 1);
-    assert_eq!(drifted["drifted"], 1);
-    assert_eq!(drifted["applied"], true);
-    let after = store.get(MemoryScope::Project, "code-fact").unwrap();
-    assert_eq!(after.frontmatter.status, MemoryStatus::Stale);
 }
 
 #[test]

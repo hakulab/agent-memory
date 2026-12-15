@@ -21,7 +21,7 @@ pub struct Cli {
     #[arg(long, global = true)]
     pub json: bool,
 
-    /// Working directory used for project resolution and verification.
+    /// Working directory used for project resolution.
     #[arg(long, global = true, value_name = "PATH")]
     pub cwd: Option<PathBuf>,
 
@@ -69,9 +69,6 @@ pub enum Command {
 
     /// Search memories using the SQLite FTS5 index.
     Search(SearchArgs),
-
-    /// Verify memory paths, commits, and symbols against the repository.
-    Verify(VerifyArgs),
 
     /// Synchronize or rebuild the SQLite search index and optional `MEMORY.md`.
     Index(IndexArgs),
@@ -222,18 +219,6 @@ pub struct WriteArgs {
     #[arg(long = "tag", value_name = "TAG")]
     pub tags: Vec<String>,
 
-    /// Repository-relative file path to verify for drift (repeatable, replaces list on update).
-    #[arg(long = "verify-path", value_name = "PATH")]
-    pub verify_paths: Vec<String>,
-
-    /// Symbol name to verify inside verified paths (repeatable, replaces list on update).
-    #[arg(long = "verify-symbol", value_name = "SYMBOL")]
-    pub verify_symbols: Vec<String>,
-
-    /// Git commit hash at which the memory was last verified.
-    #[arg(long)]
-    pub verified_commit: Option<String>,
-
     /// Inline Markdown body text.
     #[arg(long, conflicts_with = "body_file")]
     pub body: Option<String>,
@@ -276,18 +261,6 @@ pub struct SupersedeArgs {
     /// Tag to attach to the replacement memory (repeatable).
     #[arg(long = "tag", value_name = "TAG")]
     pub tags: Vec<String>,
-
-    /// Repository-relative file path to verify for drift (repeatable).
-    #[arg(long = "verify-path", value_name = "PATH")]
-    pub verify_paths: Vec<String>,
-
-    /// Symbol name to verify inside verified paths (repeatable).
-    #[arg(long = "verify-symbol", value_name = "SYMBOL")]
-    pub verify_symbols: Vec<String>,
-
-    /// Git commit hash at which the replacement memory was verified.
-    #[arg(long)]
-    pub verified_commit: Option<String>,
 
     /// Inline Markdown body text for the replacement memory.
     #[arg(long, conflicts_with = "body_file")]
@@ -342,26 +315,6 @@ pub struct SearchArgs {
     /// Maximum number of search hits to return.
     #[arg(long)]
     pub limit: Option<usize>,
-}
-
-/// Arguments for `agent-memory verify`.
-#[derive(Debug, Args)]
-pub struct VerifyArgs {
-    /// Limit verification to a single scope.
-    #[arg(long, value_enum)]
-    pub scope: Option<ScopeArg>,
-
-    /// Verify only the memory with this slug.
-    #[arg(long)]
-    pub slug: Option<String>,
-
-    /// Report drift without marking memories stale on disk.
-    #[arg(long)]
-    pub dry_run: bool,
-
-    /// Update `verify.commit` to `HEAD` on clean memories.
-    #[arg(long)]
-    pub refresh_commit: bool,
 }
 
 /// Arguments for `agent-memory index`.
@@ -424,7 +377,7 @@ pub struct DreamArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Limit verification and GC checks to a single memory scope.
+    /// Limit preflight backup and GC checks to a single memory scope.
     #[arg(long, value_enum)]
     pub scope: Option<ScopeArg>,
 }
@@ -528,7 +481,6 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Supersede(args) => commands::supersede(&ctx, args),
         Command::Delete(args) => commands::delete(&ctx, args),
         Command::Search(args) => commands::search(&ctx, args),
-        Command::Verify(args) => commands::verify(&ctx, args),
         Command::Index(args) => commands::index(&ctx, &args),
         Command::Gc(args) => commands::gc(&ctx, &args),
         Command::Dream(args) => commands::dream(&ctx, &args),

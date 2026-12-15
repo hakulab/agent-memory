@@ -264,7 +264,7 @@ mod tests {
     use jiff::SignedDuration;
 
     use super::*;
-    use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory, VerifySpec};
+    use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory};
     use crate::test_support::test_store;
 
     #[test]
@@ -350,7 +350,6 @@ mod tests {
                 body: "Body.\n".to_owned(),
                 ttl: None,
                 tags: Vec::new(),
-                verify: VerifySpec::default(),
             })
             .unwrap();
         store
@@ -367,7 +366,6 @@ mod tests {
                 body: "Body.\n".to_owned(),
                 ttl: Some("1h".to_owned()),
                 tags: Vec::new(),
-                verify: VerifySpec::default(),
             })
             .unwrap();
 

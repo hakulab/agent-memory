@@ -12,14 +12,13 @@ use serde::Serialize;
 
 use crate::config::{Config, DeliveryPolicy, GraduationTarget};
 use crate::error::Result;
-use crate::fs_util::{list_markdown_files, resolve_repo_root};
+use crate::fs_util::list_markdown_files;
 use crate::gc::{GcAction, GcOptions, GcReport, run_gc};
 use crate::markdown::{MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, OVERSIZED_MEMORY_BYTES};
 use crate::model::{MemoryScope, StatusCounts};
 use crate::paths::StorePaths;
 use crate::state::DreamState;
 use crate::store::Store;
-use crate::verify::{VerifyOptions, VerifyOutcome, VerifyReport, verify_store};
 
 /// Summary of a pre-consolidation backup snapshot and retention pruning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -75,7 +74,6 @@ pub struct StoreHealthSnapshot {
 /// Options controlling [`run_preflight`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DreamPreflightOptions {
-    pub cwd: PathBuf,
     pub scope: Option<MemoryScope>,
     pub dry_run: bool,
     pub now: Timestamp,
@@ -88,7 +86,6 @@ pub struct DreamPreflightReport {
     pub lock_acquired: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub backup: Option<BackupReport>,
-    pub verify: VerifyReport,
     pub gc: GcReport,
     pub health: StoreHealthSnapshot,
     pub graduation_targets: Vec<GraduationTarget>,
@@ -97,8 +94,8 @@ pub struct DreamPreflightReport {
 }
 
 /// Runs the zero-token dream preflight: locks consolidation, backs up selected scope memories,
-/// verifies drifted entries, marks expired entries, computes store health, and renders the
-/// preflight telemetry prompt without advancing [`DreamState`].
+/// marks expired entries, computes store health, and renders the preflight telemetry prompt
+/// without advancing [`DreamState`].
 pub fn run_preflight(
     store: &Store,
     config: &Config,
@@ -124,18 +121,6 @@ pub fn run_preflight(
         None
     };
 
-    let verify = verify_store(
-        store,
-        &VerifyOptions {
-            repo_root: resolve_repo_root(&opts.cwd),
-            scope: opts.scope,
-            slug: None,
-            apply: !opts.dry_run,
-            refresh_commit: false,
-            now: opts.now,
-        },
-    )?;
-
     let gc = run_gc(
         store,
         &GcOptions {
@@ -153,7 +138,6 @@ pub fn run_preflight(
     let prompt = render_consolidation_prompt(
         backup.as_ref(),
         &health,
-        &verify,
         &gc,
         &config.graduation.targets,
         &dream_state,
@@ -165,7 +149,6 @@ pub fn run_preflight(
         dry_run: opts.dry_run,
         lock_acquired,
         backup,
-        verify,
         gc,
         health,
         graduation_targets: config.graduation.targets.clone(),
@@ -246,7 +229,6 @@ pub fn create_backup(
 pub fn render_consolidation_prompt(
     backup: Option<&BackupReport>,
     health: &StoreHealthSnapshot,
-    verify: &VerifyReport,
     gc: &GcReport,
     graduation_targets: &[GraduationTarget],
     dream_state: &DreamState,
@@ -261,8 +243,6 @@ pub fn render_consolidation_prompt(
     let md_max_lines = health.project_memory_md.max_lines;
     let md_bytes = health.project_memory_md.bytes;
     let md_max_bytes = health.project_memory_md.max_bytes;
-    let verify_checked = verify.checked;
-    let verify_drifted = verify.drifted;
     let gc_marked = gc.marked_expired;
     let sessions_since_last = dream_state.sessions_since_last;
     let last_consolidated = dream_state
@@ -277,7 +257,7 @@ pub fn render_consolidation_prompt(
         - Project memories: {project_total} total ({project_active} active, {project_stale} stale, {project_expired} expired, {project_superseded} superseded)
         - User memories: {user_total} total
         - Project `MEMORY.md`: {md_lines}/{md_max_lines} lines, {md_bytes}/{md_max_bytes} bytes
-        - Preflight checks: {verify_checked} verified ({verify_drifted} drifted), {gc_marked} newly marked expired
+        - Preflight checks: {gc_marked} newly marked expired
         - Dream state: {sessions_since_last} sessions since last consolidation (last: {last_consolidated})
     "};
 
@@ -292,7 +272,7 @@ pub fn render_consolidation_prompt(
         _ = writeln!(out, "- Oversized topic files (> 8 KiB): {count}");
     }
 
-    append_drifted_and_expired_sections(&mut out, verify, gc);
+    append_expired_section(&mut out, gc);
     append_oversized_section(&mut out, &health.oversized_memories);
     append_graduation_targets_section(&mut out, graduation_targets);
 
@@ -420,36 +400,21 @@ fn prune_old_backups(backups_root: &Path, keep: usize) -> Result<usize> {
     Ok(remove_count)
 }
 
-fn append_drifted_and_expired_sections(out: &mut String, verify: &VerifyReport, gc: &GcReport) {
-    let drifted: Vec<_> = verify
-        .entries
-        .iter()
-        .filter(|entry| entry.outcome == VerifyOutcome::Drifted)
-        .collect();
-    if !drifted.is_empty() {
-        out.push_str("\n## Drifted Memories\n\n");
-        for entry in drifted {
-            let slug = &entry.slug;
-            let scope = entry.scope;
-            _ = writeln!(out, "- `{slug}` ({scope})");
-            for reason in &entry.reasons {
-                _ = writeln!(out, "  - {reason}");
-            }
-        }
-    }
-
+fn append_expired_section(out: &mut String, gc: &GcReport) {
     let expired: Vec<_> = gc
         .entries
         .iter()
         .filter(|entry| entry.action == GcAction::MarkedExpired)
         .collect();
-    if !expired.is_empty() {
-        out.push_str("\n## Expired Memories\n\n");
-        for entry in expired {
-            let slug = &entry.slug;
-            let scope = entry.scope;
-            _ = writeln!(out, "- `{slug}` ({scope})");
-        }
+    if expired.is_empty() {
+        return;
+    }
+
+    out.push_str("\n## Expired Memories\n\n");
+    for entry in expired {
+        let slug = &entry.slug;
+        let scope = entry.scope;
+        _ = writeln!(out, "- `{slug}` ({scope})");
     }
 }
 
@@ -496,7 +461,7 @@ mod tests {
 
     use super::*;
     use crate::error::Error;
-    use crate::model::{MemoryKind, MemoryStatus, NewMemory, VerifySpec};
+    use crate::model::{MemoryKind, MemoryStatus, NewMemory};
     use crate::test_support::test_store;
 
     #[test]
@@ -532,18 +497,10 @@ mod tests {
 
     #[test]
     fn run_preflight_runs_pipeline_and_leaves_dream_state_unchanged() {
-        let (temp, store) = test_store();
-        let work = temp.path().join("work");
-        fs::create_dir_all(&work).unwrap();
+        let (_temp, store) = test_store();
 
-        seed_memory(
-            &store,
-            MemoryScope::Project,
-            "drifted",
-            None,
-            vec!["missing.rs"],
-        );
-        seed_memory(&store, MemoryScope::Project, "expiring", Some("1h"), vec![]);
+        seed_memory(&store, MemoryScope::Project, "active-note", None);
+        seed_memory(&store, MemoryScope::Project, "expiring", Some("1h"));
 
         let initial_state = DreamState {
             sessions_since_last: 6,
@@ -560,7 +517,6 @@ mod tests {
             &store,
             &config,
             &DreamPreflightOptions {
-                cwd: work,
                 scope: None,
                 dry_run: false,
                 now: future,
@@ -571,9 +527,8 @@ mod tests {
         assert!(report.lock_acquired);
         let backup = report.backup.as_ref().unwrap();
         let backup_dir = backup.backup_dir.display().to_string();
-        assert_eq!(report.verify.drifted, 1);
         assert_eq!(report.gc.marked_expired, 1);
-        assert_eq!(report.health.project_stale, 1);
+        assert_eq!(report.health.project_active, 1);
         assert_eq!(report.health.project_expired, 1);
         let normalized_prompt = report.prompt.replace(&backup_dir, "<BACKUP_DIR>");
         insta::assert_snapshot!(normalized_prompt, @"
@@ -581,17 +536,12 @@ mod tests {
 
         ## Store Health
 
-        - Project memories: 2 total (0 active, 1 stale, 1 expired, 0 superseded)
+        - Project memories: 2 total (1 active, 0 stale, 1 expired, 0 superseded)
         - User memories: 0 total
-        - Project `MEMORY.md`: 3/150 lines, 36/8192 bytes
-        - Preflight checks: 1 verified (1 drifted), 1 newly marked expired
+        - Project `MEMORY.md`: 3/150 lines, 107/8192 bytes
+        - Preflight checks: 1 newly marked expired
         - Dream state: 6 sessions since last consolidation (last: never)
         - Backup: `<BACKUP_DIR>` (3 files)
-
-        ## Drifted Memories
-
-        - `drifted` (project)
-          - missing path `missing.rs`
 
         ## Expired Memories
 
@@ -609,36 +559,30 @@ mod tests {
 
     #[test]
     fn run_preflight_dry_run_skips_lock_backup_and_mutations() {
-        let (temp, store) = test_store();
-        let work = temp.path().join("work");
-        fs::create_dir_all(&work).unwrap();
-        seed_memory(
-            &store,
-            MemoryScope::Project,
-            "drifted",
-            None,
-            vec!["missing.rs"],
-        );
+        let (_temp, store) = test_store();
+        seed_memory(&store, MemoryScope::Project, "expiring", Some("1h"));
+        let future = Timestamp::now()
+            .checked_add(SignedDuration::from_secs(7_200))
+            .unwrap();
 
         let _held_lock = store.try_lock_consolidate().unwrap();
         let report = run_preflight(
             &store,
             &Config::default(),
             &DreamPreflightOptions {
-                cwd: work.clone(),
                 scope: None,
                 dry_run: true,
-                now: Timestamp::now(),
+                now: future,
             },
         )
         .unwrap();
 
         assert!(!report.lock_acquired);
         assert!(report.backup.is_none());
-        assert_eq!(report.verify.drifted, 1);
+        assert_eq!(report.gc.marked_expired, 1);
         assert_eq!(
             store
-                .get(MemoryScope::Project, "drifted")
+                .get(MemoryScope::Project, "expiring")
                 .unwrap()
                 .frontmatter
                 .status,
@@ -649,10 +593,9 @@ mod tests {
             &store,
             &Config::default(),
             &DreamPreflightOptions {
-                cwd: work,
                 scope: None,
                 dry_run: false,
-                now: Timestamp::now(),
+                now: future,
             },
         );
 
@@ -661,9 +604,7 @@ mod tests {
 
     #[test]
     fn run_preflight_surfaces_oversized_memories_as_advisory() {
-        let (temp, store) = test_store();
-        let work = temp.path().join("work");
-        fs::create_dir_all(&work).unwrap();
+        let (_temp, store) = test_store();
 
         store
             .create(NewMemory {
@@ -675,7 +616,6 @@ mod tests {
                 body: "a".repeat(OVERSIZED_MEMORY_BYTES + 128),
                 ttl: None,
                 tags: Vec::new(),
-                verify: VerifySpec::default(),
             })
             .unwrap();
 
@@ -683,7 +623,6 @@ mod tests {
             &store,
             &Config::default(),
             &DreamPreflightOptions {
-                cwd: work,
                 scope: None,
                 dry_run: true,
                 now: Timestamp::now(),
@@ -705,7 +644,7 @@ mod tests {
         - Project memories: 1 total (1 active, 0 stale, 0 expired, 0 superseded)
         - User memories: 0 total
         - Project `MEMORY.md`: 3/150 lines, 99/8192 bytes
-        - Preflight checks: 0 verified (0 drifted), 0 newly marked expired
+        - Preflight checks: 0 newly marked expired
         - Dream state: 0 sessions since last consolidation (last: never)
         - Oversized topic files (> 8 KiB): 1
 
@@ -750,8 +689,8 @@ mod tests {
     #[test]
     fn create_backup_copies_both_scopes_disambiguates_same_second_and_prunes_oldest() {
         let (_temp, store) = test_store();
-        seed_memory(&store, MemoryScope::Project, "alpha", None, vec![]);
-        seed_memory(&store, MemoryScope::User, "user-note", None, vec![]);
+        seed_memory(&store, MemoryScope::Project, "alpha", None);
+        seed_memory(&store, MemoryScope::User, "user-note", None);
 
         let t1: Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
         let t2: Timestamp = "2026-04-02T10:00:00Z".parse().unwrap();
@@ -778,7 +717,7 @@ mod tests {
     #[test]
     fn create_backup_with_zero_keep_preserves_created_backup() {
         let (_temp, store) = test_store();
-        seed_memory(&store, MemoryScope::Project, "alpha", None, vec![]);
+        seed_memory(&store, MemoryScope::Project, "alpha", None);
 
         let now: Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
         let report = create_backup(&store, Some(MemoryScope::Project), now, 0).unwrap();
@@ -853,7 +792,6 @@ mod tests {
         let prompt = render_consolidation_prompt(
             Some(&backup),
             &health,
-            &VerifyReport::default(),
             &GcReport::default(),
             &targets,
             &DreamState::default(),
@@ -867,7 +805,7 @@ mod tests {
         - Project memories: 3 total (2 active, 1 stale, 0 expired, 0 superseded)
         - User memories: 1 total
         - Project `MEMORY.md`: 12/150 lines, 512/8192 bytes
-        - Preflight checks: 0 verified (0 drifted), 0 newly marked expired
+        - Preflight checks: 0 newly marked expired
         - Dream state: 0 sessions since last consolidation (last: never)
         - Backup: `/home/u/.local/share/agent-memory/backups/20260412T153000Z` (4 files)
 
@@ -882,13 +820,7 @@ mod tests {
         ");
     }
 
-    fn seed_memory(
-        store: &Store,
-        scope: MemoryScope,
-        slug: &str,
-        ttl: Option<&str>,
-        verify_paths: Vec<&str>,
-    ) {
+    fn seed_memory(store: &Store, scope: MemoryScope, slug: &str, ttl: Option<&str>) {
         store
             .create(NewMemory {
                 slug: Some(slug.to_owned()),
@@ -899,10 +831,6 @@ mod tests {
                 body: "Body text.\n".to_owned(),
                 ttl: ttl.map(str::to_owned),
                 tags: Vec::new(),
-                verify: VerifySpec {
-                    paths: verify_paths.into_iter().map(str::to_owned).collect(),
-                    ..VerifySpec::default()
-                },
             })
             .unwrap();
     }

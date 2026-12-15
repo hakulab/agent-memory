@@ -162,7 +162,6 @@ mod tests {
                     "memory_write",
                     "memory_supersede",
                     "memory_search",
-                    "memory_verify",
                     "memory_index",
                 ]
             );

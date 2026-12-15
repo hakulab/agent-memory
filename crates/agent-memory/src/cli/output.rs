@@ -15,7 +15,6 @@ use crate::index::SearchHit;
 use crate::model::Memory;
 use crate::paths::StorePaths;
 use crate::state::DreamState;
-use crate::verify::{VerifyOutcome, VerifyReport};
 
 pub(super) fn print_or_json<T: Serialize + ?Sized>(
     value: &T,
@@ -158,31 +157,6 @@ pub(super) fn format_search(hits: &[SearchHit]) -> String {
     out
 }
 
-pub(super) fn format_verify(report: &VerifyReport) -> String {
-    let checked = report.checked;
-    let clean = report.clean;
-    let drifted = report.drifted;
-    let skipped = report.skipped;
-    let applied = report.applied;
-    let mut out = format!(
-        "verified: checked={checked} clean={clean} drifted={drifted} skipped={skipped} applied={applied}\n"
-    );
-    for entry in &report.entries {
-        let label = match entry.outcome {
-            VerifyOutcome::Clean => "clean",
-            VerifyOutcome::Drifted => "drifted",
-            VerifyOutcome::Skipped => continue,
-        };
-        let slug = &entry.slug;
-        let scope = entry.scope;
-        _ = writeln!(out, "  {slug} ({scope}): {label}");
-        for reason in &entry.reasons {
-            _ = writeln!(out, "    - {reason}");
-        }
-    }
-    out
-}
-
 pub(super) fn format_index(out: &IndexOutput) -> String {
     let added = out.sync.added;
     let updated = out.sync.updated;
@@ -223,10 +197,9 @@ pub(super) fn format_gc(report: &GcReport) -> String {
 pub(super) fn format_dream_preflight(report: &DreamPreflightReport) -> String {
     let dry_run = report.dry_run;
     let lock_acquired = report.lock_acquired;
-    let verify_drifted = report.verify.drifted;
     let gc_expired = report.gc.marked_expired;
     let mut out = format!(
-        "dream-preflight: dry_run={dry_run} lock_acquired={lock_acquired} verify_drifted={verify_drifted} gc_expired={gc_expired}\n"
+        "dream-preflight: dry_run={dry_run} lock_acquired={lock_acquired} gc_expired={gc_expired}\n"
     );
     if let Some(backup) = &report.backup {
         let dir = backup.backup_dir.display();

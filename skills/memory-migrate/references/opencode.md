@@ -23,11 +23,11 @@ Check user-global and project-local locations:
 
 ## Kind and Scope Mapping
 
-| Source Artifact                                        | `agent-memory` `kind`   | Default `scope` | Notes                                                |
-| ------------------------------------------------------ | ----------------------- | --------------- | ---------------------------------------------------- |
-| Global `AGENTS.md` or user instruction files           | `feedback` or `user`    | `user`          | Split distinct preferences into focused entries.     |
-| Project-local `.opencode/` notes or local instructions | `project` or `feedback` | `project`       | Attach `--verify-path` when citing repository files. |
-| External dashboard, issue, or documentation pointers   | `reference`             | `project`       | Use `user` scope for cross-project references.       |
+| Source Artifact                                        | `agent-memory` `kind`   | Default `scope` | Notes                                                     |
+| ------------------------------------------------------ | ----------------------- | --------------- | --------------------------------------------------------- |
+| Global `AGENTS.md` or user instruction files           | `feedback` or `user`    | `user`          | Split distinct preferences into focused entries.          |
+| Project-local `.opencode/` notes or local instructions | `project` or `feedback` | `project`       | Cite concrete repository paths in the body when relevant. |
+| External dashboard, issue, or documentation pointers   | `reference`             | `project`       | Use `user` scope for cross-project references.            |
 
 ## What to Migrate and What to Leave in Place
 

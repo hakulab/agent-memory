@@ -9,7 +9,7 @@ use rusqlite::Connection;
 
 use super::schema::SCHEMA_VERSION;
 use super::{MemoryIndex, SearchQuery};
-use crate::model::{MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, VerifySpec};
+use crate::model::{MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory};
 use crate::store::Store;
 use crate::test_support::test_store;
 
@@ -399,7 +399,6 @@ fn search_short_token_fallback_ranks_and_filters_short_and_mixed_queries() {
                 body: body.to_owned(),
                 ttl: None,
                 tags: tags.into_iter().map(str::to_owned).collect(),
-                verify: VerifySpec::default(),
             })
             .unwrap();
     }
@@ -539,7 +538,6 @@ fn search_filters_by_scope_kind_tags_and_limit() {
                 body: "Body.\n".to_owned(),
                 ttl: None,
                 tags: tags.into_iter().map(str::to_owned).collect(),
-                verify: VerifySpec::default(),
             })
             .unwrap();
     }
@@ -747,7 +745,6 @@ fn search_keeps_stale_and_superseded_with_past_expiry_when_expired_excluded() {
                 body: "Shared token keyword.\n".to_owned(),
                 ttl: None,
                 tags: vec!["rust".to_owned()],
-                verify: VerifySpec::default(),
             },
         )
         .unwrap();
@@ -810,7 +807,6 @@ fn seed_memory(
             body: body.to_owned(),
             ttl: ttl.map(str::to_owned),
             tags: vec!["rust".to_owned()],
-            verify: VerifySpec::default(),
         })
         .unwrap();
 }

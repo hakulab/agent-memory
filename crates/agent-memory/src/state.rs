@@ -20,8 +20,6 @@ pub struct DreamState {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_consolidated_at: Option<Timestamp>,
     pub sessions_since_last: u64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub last_verified_commit: Option<String>,
     pub consolidated_count: u64,
 }
 
@@ -31,7 +29,6 @@ impl Default for DreamState {
             schema_version: DREAM_STATE_SCHEMA_VERSION,
             last_consolidated_at: None,
             sessions_since_last: 0,
-            last_verified_commit: None,
             consolidated_count: 0,
         }
     }
@@ -107,7 +104,6 @@ mod tests {
             schema_version: DREAM_STATE_SCHEMA_VERSION,
             last_consolidated_at: Some("2026-03-10T08:00:00Z".parse().unwrap()),
             sessions_since_last: 4,
-            last_verified_commit: Some("deadbeef".to_owned()),
             consolidated_count: 12,
         };
         saved.save(&path).unwrap();

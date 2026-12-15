@@ -134,34 +134,6 @@ impl FromStr for MemoryStatus {
     }
 }
 
-/// Optional verification targets and last-verified metadata for a memory entry.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VerifySpec {
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub paths: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub symbols: Vec<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub commit: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub verified_at: Option<Timestamp>,
-}
-
-impl VerifySpec {
-    /// Returns `true` when no verification fields are populated.
-    pub fn is_empty(&self) -> bool {
-        self.paths.is_empty()
-            && self.symbols.is_empty()
-            && self.commit.is_none()
-            && self.verified_at.is_none()
-    }
-
-    /// Returns `true` when at least one deterministic verification check is configured.
-    pub fn has_checks(&self) -> bool {
-        !self.paths.is_empty() || !self.symbols.is_empty() || self.commit.is_some()
-    }
-}
-
 /// YAML frontmatter stored at the top of a memory Markdown file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Frontmatter {
@@ -178,8 +150,6 @@ pub struct Frontmatter {
     pub expires_at: Option<Timestamp>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub superseded_by: Option<String>,
-    #[serde(default, skip_serializing_if = "VerifySpec::is_empty")]
-    pub verify: VerifySpec,
 }
 
 /// Full memory document pairing its slug, runtime scope, parsed frontmatter, and Markdown body.
@@ -229,7 +199,6 @@ pub struct NewMemory {
     pub body: String,
     pub ttl: Option<String>,
     pub tags: Vec<String>,
-    pub verify: VerifySpec,
 }
 
 /// Partial update applied to an existing memory entry.
@@ -242,10 +211,6 @@ pub struct MemoryPatch {
     pub body: Option<String>,
     pub ttl: Option<Option<String>>,
     pub tags: Option<Vec<String>>,
-    pub verify_paths: Option<Vec<String>>,
-    pub verify_symbols: Option<Vec<String>>,
-    pub verified_commit: Option<Option<String>>,
-    pub verified_at: Option<Option<Timestamp>>,
 }
 
 /// Aggregate counts of memories grouped by effective [`MemoryStatus`].
@@ -333,7 +298,6 @@ mod tests {
                 updated_at: updated,
                 expires_at: Some(expires_at),
                 superseded_by: None,
-                verify: VerifySpec::default(),
             },
             body: String::new(),
         };

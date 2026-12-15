@@ -4,16 +4,15 @@
 
 ## Memory Tools
 
-Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same seven tools over newline-delimited JSON-RPC on stdio (implemented in [`tools.rs`][tools-rs]):
+Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same six tools over newline-delimited JSON-RPC on stdio (implemented in [`tools.rs`][tools-rs]):
 
 | Tool               | Purpose                                                                       |
 | ------------------ | ----------------------------------------------------------------------------- |
 | `memory_list`      | List memories filtered by scope, kind, status, and expiration.                |
 | `memory_read`      | Read a memory entry by slug and optional scope.                               |
-| `memory_write`     | Create or update a memory with tags, TTL, and verify targets.                 |
+| `memory_write`     | Create or update a memory with tags and TTL.                                  |
 | `memory_supersede` | Mark an existing memory superseded and write its linked replacement.          |
 | `memory_search`    | Run full-text FTS5 search with BM25 ranking and scope, kind, and tag filters. |
-| `memory_verify`    | Verify tracked paths, symbols, and commits against the working tree.          |
 | `memory_index`     | Read, sync, or rebuild the search index and `MEMORY.md`.                      |
 
 ## MCP Server
@@ -61,7 +60,7 @@ command = ["agent-memory", "serve", "--ox-plugin"]
 
 - **Slash commands (`command/invoke`)**:
 
-  - `/memory [status | list | search <query> | verify]` (defaults to `status`): inspect counts, oversized topic advisories, and dream state, list active memories, search via FTS5, or verify tracked targets.
+  - `/memory [status | list | search <query>]` (defaults to `status`): inspect counts, oversized topic advisories, and dream state, list active memories, or search via FTS5.
   - `/dream [status | run]` (defaults to `status`): check auto-dream gate readiness and lock state, or run zero-token preflight and return the preflight telemetry report.
 
 ### `[plugins.config]`

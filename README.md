@@ -9,8 +9,7 @@
 ## Highlights
 
 - **Markdown-First Storage & Bounded Prompt Index**: Stores project and user memories as plain Markdown files with minimal YAML frontmatter, maintains a bounded `MEMORY.md` index for prompt injection, and backs search with a rebuildable SQLite FTS5 cache using BM25 ranking (see [Storage]).
-- **Zero-Token Drift Verification**: Checks recorded file paths, symbols, and Git commits against the working tree and marks drifted entries stale without LLM calls (see [Storage]).
-- **Auto-Dream Consolidation**: Runs deterministic zero-token preflight (backup snapshots, drift verification, expiry marking, oversized topic advisories, and store health checks) paired with the bundled `memory-dream` skill for read-only transcript inspection, shrink-or-hold consolidation, and configurable graduation targets (see [Configuration] and [Storage]).
+- **Auto-Dream Consolidation**: Runs deterministic zero-token preflight (backup snapshots, expiry marking, oversized topic advisories, and store health checks) paired with the bundled `memory-dream` skill for read-only transcript inspection, shrink-or-hold consolidation, and configurable graduation targets (see [Configuration] and [Storage]).
 - **Harness-Agnostic Integrations**: Ships CLI lifecycle hooks (`hook`), plus a stdio MCP server (`serve --mcp`) and a native `oxide-code` plugin (`ox-plugin-memory` / `serve --ox-plugin`) over the same memory tools (see [Integrations]).
 - **Bundled Model-Driven Skills**: Ships self-contained `memory-migrate` (incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness stores) and `memory-dream` skills (see [Integrations] and [Migrating Memories]).
 
@@ -37,18 +36,16 @@ See [Bundled Skills] for installing `memory-dream` and `memory-migrate` into you
 Pass `--json` to any subcommand for machine-readable output, or `--cwd <PATH>` to target another workspace (see [CLI] for all subcommands and [Integrations] for MCP, `oxide-code`, and lifecycle hook setup).
 
 ```bash
-# Write a project memory with verification targets
+# Write a project memory
 agent-memory write \
   --name "Build Hooks" \
   --description "Run repository hooks before pushing" \
   --tag ci \
-  --verify-path flake.nix \
-  --verify-symbol run-hooks \
   --body "Run nix develop -c run-hooks before pushing."
 
-# Search, verify, and preview consolidation preflight
+# Search, inspect status, and preview consolidation preflight
 agent-memory search "run-hooks"
-agent-memory verify --refresh-commit
+agent-memory status
 agent-memory dream --preflight --dry-run
 ```
 
