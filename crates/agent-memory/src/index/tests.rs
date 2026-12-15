@@ -669,37 +669,27 @@ fn search_filters_by_scope_kind_tags_and_limit() {
 #[test]
 fn search_filters_multi_value_scopes_and_kinds_across_all_paths() {
     let (_temp, store) = test_store();
-    for (slug, scope, kind, tags) in [
+    for (slug, scope, kind, tag) in [
         (
             "proj-feedback",
             MemoryScope::Project,
             MemoryKind::Feedback,
-            vec!["filter", "keep"],
+            "keep",
         ),
         (
             "proj-feedback-other",
             MemoryScope::Project,
             MemoryKind::Feedback,
-            vec!["other"],
+            "other",
         ),
-        (
-            "user-ref",
-            MemoryScope::User,
-            MemoryKind::Reference,
-            vec!["filter", "keep"],
-        ),
+        ("user-ref", MemoryScope::User, MemoryKind::Reference, "keep"),
         (
             "proj-project",
             MemoryScope::Project,
             MemoryKind::Project,
-            vec!["filter", "keep"],
+            "keep",
         ),
-        (
-            "user-user",
-            MemoryScope::User,
-            MemoryKind::User,
-            vec!["filter", "keep"],
-        ),
+        ("user-user", MemoryScope::User, MemoryKind::User, "keep"),
     ] {
         store
             .create(NewMemory {
@@ -709,7 +699,7 @@ fn search_filters_multi_value_scopes_and_kinds_across_all_paths() {
                 kind,
                 scope,
                 body: "Shared quartz token and qx marker.\n".to_owned(),
-                tags: tags.into_iter().map(str::to_owned).collect(),
+                tags: vec![tag.to_owned()],
             })
             .unwrap();
     }
@@ -733,6 +723,21 @@ fn search_filters_multi_value_scopes_and_kinds_across_all_paths() {
             "unexpected hits for `{query_text}`"
         );
     }
+
+    let project_only_fts = index
+        .search(&SearchQuery {
+            text: "quartz".to_owned(),
+            scopes: vec![MemoryScope::Project],
+            kinds: vec![MemoryKind::Feedback, MemoryKind::Reference],
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    let project_only_slugs: HashSet<&str> =
+        project_only_fts.iter().map(|h| h.slug.as_str()).collect();
+    assert_eq!(
+        project_only_slugs,
+        HashSet::from(["proj-feedback", "proj-feedback-other"])
+    );
 
     let expected_tagged = HashSet::from(["proj-feedback", "user-ref"]);
     for query_text in ["quartz", "qx"] {

@@ -27,7 +27,8 @@ const SEARCH_FTS_SQL: &str = indoc! {"
 
 const SEARCH_SCAN_SQL: &str = indoc! {"
     SELECT m.slug, m.scope, m.kind, m.name, m.description,
-           m.tags, m.tags_json, m.body, m.updated_at, m.updated_at_ms
+           m.tags_json, m.updated_at,
+           m.tags, m.body, m.updated_at_ms
     FROM memories m
     WHERE (?1 IS NULL OR m.scope IN (SELECT value FROM json_each(?1)))
       AND (?2 IS NULL OR m.kind IN (SELECT value FROM json_each(?2)))
@@ -255,34 +256,30 @@ struct RawFtsRow {
 
 fn read_scan_row(row: &Row<'_>) -> rusqlite::Result<RawScanRow> {
     Ok(RawScanRow {
-        meta: RawHitMeta {
-            slug: row.get(0)?,
-            scope: row.get(1)?,
-            kind: row.get(2)?,
-            name: row.get(3)?,
-            description: row.get(4)?,
-            tags_json: row.get(6)?,
-            updated_at: row.get(8)?,
-        },
-        tags: row.get(5)?,
-        body: row.get(7)?,
+        meta: read_hit_meta(row)?,
+        tags: row.get(7)?,
+        body: row.get(8)?,
         updated_at_ms: row.get(9)?,
     })
 }
 
 fn read_fts_row(row: &Row<'_>) -> rusqlite::Result<RawFtsRow> {
     Ok(RawFtsRow {
-        meta: RawHitMeta {
-            slug: row.get(0)?,
-            scope: row.get(1)?,
-            kind: row.get(2)?,
-            name: row.get(3)?,
-            description: row.get(4)?,
-            tags_json: row.get(5)?,
-            updated_at: row.get(6)?,
-        },
+        meta: read_hit_meta(row)?,
         score: row.get(7)?,
         snippet: row.get(8)?,
+    })
+}
+
+fn read_hit_meta(row: &Row<'_>) -> rusqlite::Result<RawHitMeta> {
+    Ok(RawHitMeta {
+        slug: row.get(0)?,
+        scope: row.get(1)?,
+        kind: row.get(2)?,
+        name: row.get(3)?,
+        description: row.get(4)?,
+        tags_json: row.get(5)?,
+        updated_at: row.get(6)?,
     })
 }
 
