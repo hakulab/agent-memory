@@ -162,7 +162,6 @@ mod tests {
                     "memory_write",
                     "memory_delete",
                     "memory_search",
-                    "memory_index",
                 ]
             );
             assert!(listed.iter().all(|tool| tool.get("inputSchema").is_some()));

@@ -76,7 +76,7 @@ agent-memory index --memory-md
 
 ## Search Index
 
-The search cache at `index.sqlite` indexes all memories with SQLite FTS5 and BM25 ranking. Because all canonical state lives in Markdown files, `index.sqlite` can be deleted or rebuilt at any time:
+The search cache at `index.sqlite` indexes all memories with SQLite FTS5 and BM25 ranking. Both CLI and tool searches synchronize `index.sqlite` incrementally before querying. Because all canonical state lives in Markdown files, `index.sqlite` can also be synced manually with `agent-memory index`, deleted, or rebuilt from scratch at any time:
 
 ```bash
 agent-memory index --rebuild

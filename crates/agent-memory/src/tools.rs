@@ -4,7 +4,6 @@ mod handlers;
 #[cfg(test)]
 mod tests;
 
-use std::fmt;
 use std::path::Path;
 
 use schemars::JsonSchema;
@@ -14,9 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use thiserror::Error;
 
-use self::handlers::{
-    handle_delete, handle_index, handle_list, handle_read, handle_search, handle_write,
-};
+use self::handlers::{handle_delete, handle_list, handle_read, handle_search, handle_write};
 use crate::error::{Error, Result};
 use crate::model::{MemoryKind, MemoryScope};
 use crate::paths::PathEnv;
@@ -86,35 +83,6 @@ enum ScopeFilter {
     All,
 }
 
-impl ScopeFilter {
-    fn scopes(self) -> Vec<MemoryScope> {
-        match self {
-            Self::Project => vec![MemoryScope::Project],
-            Self::User => vec![MemoryScope::User],
-            Self::All => vec![MemoryScope::Project, MemoryScope::User],
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
-#[serde(rename_all = "snake_case")]
-enum IndexAction {
-    #[default]
-    Read,
-    Sync,
-    Rebuild,
-}
-
-impl fmt::Display for IndexAction {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Read => f.write_str("read"),
-            Self::Sync => f.write_str("sync"),
-            Self::Rebuild => f.write_str("rebuild"),
-        }
-    }
-}
-
 #[derive(Debug, Deserialize, JsonSchema)]
 struct ListToolArgs {
     /// Scope to list: project, user, or all.
@@ -179,17 +147,7 @@ struct SearchToolArgs {
     limit: Option<usize>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-struct IndexToolArgs {
-    /// Action to perform: read, sync, or rebuild.
-    #[serde(default)]
-    action: IndexAction,
-    /// Scope whose MEMORY.md is read or rebuilt.
-    #[serde(default = "default_project_scope_filter")]
-    scope: ScopeFilter,
-}
-
-/// Returns the ordered specifications for all 6 shared memory tools.
+/// Returns the ordered specifications for all 5 shared memory tools.
 pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
@@ -206,13 +164,13 @@ pub fn tool_specs() -> Vec<ToolSpec> {
         },
         ToolSpec {
             name: "memory_write",
-            description: "Create a memory or update an existing one when overwrite is true, then sync the search index.",
+            description: "Create a memory or update an existing one when overwrite is true.",
             display_arg: Some("slug"),
             input_schema: input_schema::<WriteToolArgs>(),
         },
         ToolSpec {
             name: "memory_delete",
-            description: "Delete a memory by slug, rebuild MEMORY.md, and sync the search index.",
+            description: "Delete a memory by slug and rebuild MEMORY.md.",
             display_arg: Some("slug"),
             input_schema: input_schema::<DeleteToolArgs>(),
         },
@@ -221,12 +179,6 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             description: "Incrementally sync and search the SQLite FTS5 memory index with BM25 ranking.",
             display_arg: Some("query"),
             input_schema: input_schema::<SearchToolArgs>(),
-        },
-        ToolSpec {
-            name: "memory_index",
-            description: "Read MEMORY.md or sync or rebuild MEMORY.md and the SQLite FTS5 search cache.",
-            display_arg: Some("action"),
-            input_schema: input_schema::<IndexToolArgs>(),
         },
     ]
 }
@@ -261,16 +213,8 @@ pub fn dispatch(
             let parsed: SearchToolArgs = parse_args(args)?;
             Ok(wrap_runtime(handle_search(ctx, parsed)))
         }
-        "memory_index" => {
-            let parsed: IndexToolArgs = parse_args(args)?;
-            Ok(wrap_runtime(handle_index(ctx, &parsed)))
-        }
         _ => Err(ToolDispatchError::UnknownTool(name.to_owned())),
     }
-}
-
-const fn default_project_scope_filter() -> ScopeFilter {
-    ScopeFilter::Project
 }
 
 fn input_schema<T: JsonSchema>() -> Value {

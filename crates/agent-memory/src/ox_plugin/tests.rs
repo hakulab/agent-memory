@@ -53,7 +53,6 @@ fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits()
             "memory_write",
             "memory_delete",
             "memory_search",
-            "memory_index",
         ]
     );
     assert!(manifest["tools"][0].get("input_schema").is_some());

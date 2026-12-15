@@ -4,16 +4,15 @@
 
 ## Memory Tools
 
-Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same six tools over newline-delimited JSON-RPC on stdio (implemented in [`tools.rs`][tools-rs]):
+Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same five tools over newline-delimited JSON-RPC on stdio (implemented in [`tools.rs`][tools-rs]):
 
-| Tool            | Purpose                                                                             |
-| --------------- | ----------------------------------------------------------------------------------- |
-| `memory_list`   | List memories filtered by scope and kind.                                           |
-| `memory_read`   | Read a memory entry by slug and optional scope.                                     |
-| `memory_write`  | Create or update a memory in place with optional tags.                              |
-| `memory_delete` | Delete a memory by slug, auto-detecting scope if unique, and sync the search index. |
-| `memory_search` | Run full-text FTS5 search with BM25 ranking and scope, kind, and tag filters.       |
-| `memory_index`  | Read, sync, or rebuild the search index and `MEMORY.md`.                            |
+| Tool            | Purpose                                                                                                               |
+| --------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `memory_list`   | List memories filtered by scope and kind.                                                                             |
+| `memory_read`   | Read a memory entry by slug and optional scope.                                                                       |
+| `memory_write`  | Create or update a memory in place with optional tags.                                                                |
+| `memory_delete` | Delete a memory by slug, auto-detecting scope if unique.                                                              |
+| `memory_search` | Incrementally sync the SQLite FTS5 index and run full-text search with BM25 ranking and scope, kind, and tag filters. |
 
 ## MCP Server
 

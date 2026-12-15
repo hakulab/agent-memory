@@ -10,7 +10,7 @@ user-invocable: true
 
 # Consolidate Memories with Auto-Dream
 
-Run periodic memory consolidation for `agent-memory` using the `agent-memory` CLI or the equivalent MCP tools (`memory_list`, `memory_read`, `memory_write`, `memory_delete`, `memory_search`, and `memory_index`). Pass `--cwd <PATH>` on CLI invocations when consolidating a workspace other than the current directory.
+Run periodic memory consolidation for `agent-memory` using the `agent-memory` CLI or the equivalent MCP tools (`memory_list`, `memory_read`, `memory_write`, `memory_delete`, and `memory_search`). Pass `--cwd <PATH>` on CLI invocations when consolidating a workspace other than the current directory.
 
 ## Safety Invariants
 
