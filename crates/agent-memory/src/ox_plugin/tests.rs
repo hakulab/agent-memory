@@ -416,8 +416,14 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
 #[test]
 fn dream_command_handles_lock_contention_and_config_backed_gating() {
     let temp = TempDir::new().unwrap();
+    let store = seed_memory(
+        &temp,
+        MemoryScope::Project,
+        "Build Flow",
+        "Run hooks before commit",
+    );
     fs::write(
-        temp.path().join(".agent-memory.toml"),
+        store.paths().project_config_file(),
         indoc! {"
             [dream]
             min_sessions = 2
@@ -425,12 +431,6 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
         "},
     )
     .unwrap();
-    let store = seed_memory(
-        &temp,
-        MemoryScope::Project,
-        "Build Flow",
-        "Run hooks before commit",
-    );
     store
         .save_dream_state(&DreamState {
             sessions_since_last: 2,

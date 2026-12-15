@@ -85,7 +85,7 @@ pub(super) fn handle_session_start(
     let paths = StorePaths::resolve(cwd, env)?;
     let store = Store::from_paths(paths);
     let dream_state = store.load_dream_state()?;
-    let dream_cfg = resolve_dream_config(cwd, store.paths(), env, config)?;
+    let dream_cfg = resolve_dream_config(store.paths(), env, config)?;
 
     let gates = evaluate_gates(&store, &dream_state, &dream_cfg, now);
     let Some(reason) = format_due_reason(&gates) else {
@@ -117,7 +117,7 @@ pub(super) fn handle_session_end(
     let paths = StorePaths::resolve(cwd, env)?;
     let store = Store::from_paths(paths);
     let mut dream_state = store.load_dream_state()?;
-    let dream_cfg = resolve_dream_config(cwd, store.paths(), env, config)?;
+    let dream_cfg = resolve_dream_config(store.paths(), env, config)?;
 
     dream_state.sessions_since_last = dream_state.sessions_since_last.saturating_add(1);
     store.save_dream_state(&dream_state)?;
@@ -133,12 +133,11 @@ pub(super) fn handle_session_end(
 }
 
 pub(super) fn resolve_dream_config(
-    cwd: &Path,
     paths: &StorePaths,
     env: &PathEnv,
     overrides: &PluginConfigInput,
 ) -> Result<DreamConfig> {
-    let mut dream = load_config(cwd, paths, env)?.dream;
+    let mut dream = load_config(paths, env)?.dream;
     if let Some(sessions) = overrides.auto_dream_sessions {
         dream.min_sessions = sessions;
     }

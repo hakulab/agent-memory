@@ -335,23 +335,18 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
 #[test]
 fn dream_preflight_runs_backup_and_renders_graduation_targets() {
     let env = TestEnv::new();
-    let repo = env.work_dir();
 
-    fs::write(
-        repo.join(".agent-memory.toml"),
-        indoc! {r#"
-            [dream]
-            min_sessions = 2
-            backup_keep = 3
+    env.write_project_config(indoc! {r#"
+        [dream]
+        min_sessions = 2
+        backup_keep = 3
 
-            [[graduation.targets]]
-            name = "docs"
-            when = "Stable repository conventions."
-            destination = "AGENTS.md"
-            delivery = "pr"
-        "#},
-    )
-    .unwrap();
+        [[graduation.targets]]
+        name = "docs"
+        when = "Stable repository conventions."
+        destination = "AGENTS.md"
+        delivery = "pr"
+    "#});
 
     parse_json(&env.cmd(&[
         "--json",
@@ -368,7 +363,13 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
     assert_eq!(dry["dry_run"], true);
     assert_eq!(dry["lock_acquired"], false);
     assert!(dry.get("backup").is_none());
-    assert_eq!(dry["graduation_targets"][0]["name"], "docs");
+    let target_names: Vec<&str> = dry["graduation_targets"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|target| target["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(target_names, vec!["repo", "global", "docs"]);
 
     let applied = parse_json(&env.cmd(&["--json", "dream", "--preflight"]));
     assert_eq!(applied["dry_run"], false);
@@ -393,6 +394,8 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
 
     ## Graduation Targets
 
+    - **repo** (destination: `AGENTS.md or project documentation in the current repository`, delivery: `proposal`): Project-specific conventions, build workflows, or architectural decisions that apply to every contributor in this repository.
+    - **global** (destination: `User-level agent instructions or shared configuration`, delivery: `proposal`): Cross-project habits, tool preferences, or workflow rules that apply across multiple repositories.
     - **docs** (destination: `AGENTS.md`, delivery: `pr`): Stable repository conventions.
 
     Follow the `memory-dream` skill to consolidate these findings and complete the pass.
@@ -413,16 +416,11 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
 #[test]
 fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
     let env = TestEnv::new();
-    let repo = env.work_dir();
-    fs::write(
-        repo.join(".agent-memory.toml"),
-        indoc! {"
-            [dream]
-            min_interval_hours = 0
-            min_sessions = 2
-        "},
-    )
-    .unwrap();
+    env.write_project_config(indoc! {"
+        [dream]
+        min_interval_hours = 0
+        min_sessions = 2
+    "});
 
     let first = parse_json(&env.cmd_with_stdin(
         &["--json", "hook", "claude"],
@@ -504,9 +502,8 @@ fn oversized_topic_file_writes_cleanly_and_surfaces_advisories() {
 }
 
 #[test]
-fn status_reflects_custom_advisories_and_zero_opt_out_from_repo_config() {
+fn status_reflects_custom_advisories_and_zero_opt_out_from_project_config() {
     let env = TestEnv::new();
-    let repo = env.work_dir();
 
     parse_json(&env.cmd(&[
         "--json",
@@ -519,16 +516,12 @@ fn status_reflects_custom_advisories_and_zero_opt_out_from_repo_config() {
         "Small body text.\n",
     ]));
 
-    fs::write(
-        repo.join(".agent-memory.toml"),
-        indoc! {"
-            [advisories]
-            index_max_lines = 2
-            index_max_bytes = 50
-            topic_max_bytes = 100
-        "},
-    )
-    .unwrap();
+    env.write_project_config(indoc! {"
+        [advisories]
+        index_max_lines = 2
+        index_max_bytes = 50
+        topic_max_bytes = 100
+    "});
 
     let tight_json = parse_json(&env.cmd(&["--json", "status"]));
     assert_eq!(tight_json["project"]["memory_md"]["over_advisory"], true);
@@ -545,16 +538,12 @@ fn status_reflects_custom_advisories_and_zero_opt_out_from_repo_config() {
     assert!(tight_text.contains("[advisory]"));
     assert!(tight_text.contains("oversized (> 100 bytes): compact-note ("));
 
-    fs::write(
-        repo.join(".agent-memory.toml"),
-        indoc! {"
-            [advisories]
-            index_max_lines = 0
-            index_max_bytes = 0
-            topic_max_bytes = 0
-        "},
-    )
-    .unwrap();
+    env.write_project_config(indoc! {"
+        [advisories]
+        index_max_lines = 0
+        index_max_bytes = 0
+        topic_max_bytes = 0
+    "});
 
     let disabled_json = parse_json(&env.cmd(&["--json", "status"]));
     assert_eq!(
@@ -581,6 +570,13 @@ impl TestEnv {
 
     fn project_store(&self) -> std::path::PathBuf {
         self.temp.path().join("project-store")
+    }
+
+    fn write_project_config(&self, content: &str) {
+        let path = self.project_store().join("config.toml");
+        fs::create_dir_all(path.parent().expect("config file should have parent"))
+            .expect("project store dir should be created");
+        fs::write(path, content).expect("project config should be written");
     }
 
     fn cache_dir(&self) -> std::path::PathBuf {

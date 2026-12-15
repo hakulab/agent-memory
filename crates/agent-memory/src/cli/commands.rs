@@ -236,7 +236,7 @@ pub(super) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
         ));
     }
 
-    let config = load_config(&ctx.cwd, &ctx.paths, &ctx.env)?;
+    let config = load_config(&ctx.paths, &ctx.env)?;
     let store = open_store(&ctx.paths, args.dry_run)?;
     let report = run_preflight(
         &store,
@@ -260,7 +260,7 @@ pub(super) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
         parse_event_from_stdin(&input)?
     };
 
-    let config = load_config(&ctx.cwd, &ctx.paths, &ctx.env)?;
+    let config = load_config(&ctx.paths, &ctx.env)?;
     let store = Store::from_paths(ctx.paths.clone());
     let outcome = handle_hook(
         &store,
@@ -274,7 +274,7 @@ pub(super) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
 }
 
 pub(super) fn status(ctx: &CliContext) -> Result<()> {
-    let config = load_config(&ctx.cwd, &ctx.paths, &ctx.env)?;
+    let config = load_config(&ctx.paths, &ctx.env)?;
     let health = StoreHealthSnapshot::inspect(&ctx.paths, &config.advisories)?;
     let cache_db = inspect_cache_db(&ctx.paths.cache_db)?;
     let dream_state = DreamState::load(&ctx.paths.dream_state_file())?;

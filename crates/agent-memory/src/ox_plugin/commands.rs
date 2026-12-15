@@ -57,7 +57,7 @@ pub(super) fn handle_memory_command(
     let store = Store::from_paths(paths);
 
     match subcommand {
-        "" | "status" => handle_memory_status(cwd, env, &store),
+        "" | "status" => handle_memory_status(env, &store),
         "list" => handle_memory_list(&store),
         "search" => handle_memory_search(&store, rest),
         other => Ok(PluginCommandOutput {
@@ -83,10 +83,10 @@ pub(super) fn handle_dream_command(
 
     match action {
         "" | "status" => {
-            let dream_cfg = resolve_dream_config(cwd, store.paths(), env, config)?;
+            let dream_cfg = resolve_dream_config(store.paths(), env, config)?;
             build_dream_status(&store, &dream_cfg, now)
         }
-        "run" => run_dream(cwd, env, &store, now),
+        "run" => run_dream(env, &store, now),
         other => Ok(PluginCommandOutput {
             content: format!("Unknown `/dream` action `{other}`. Supported: `status`, `run`."),
             description: Some("Unknown dream action".to_owned()),
@@ -103,8 +103,8 @@ fn split_first_word(input: &str) -> (&str, &str) {
     }
 }
 
-fn handle_memory_status(cwd: &Path, env: &PathEnv, store: &Store) -> Result<PluginCommandOutput> {
-    let config = load_config(cwd, store.paths(), env)?;
+fn handle_memory_status(env: &PathEnv, store: &Store) -> Result<PluginCommandOutput> {
+    let config = load_config(store.paths(), env)?;
     let health = StoreHealthSnapshot::inspect(store.paths(), &config.advisories)?;
     let dream = store.load_dream_state()?;
 
@@ -192,13 +192,8 @@ fn build_dream_status(
     })
 }
 
-fn run_dream(
-    cwd: &Path,
-    env: &PathEnv,
-    store: &Store,
-    now: Timestamp,
-) -> Result<PluginCommandOutput> {
-    let config = load_config(cwd, store.paths(), env)?;
+fn run_dream(env: &PathEnv, store: &Store, now: Timestamp) -> Result<PluginCommandOutput> {
+    let config = load_config(store.paths(), env)?;
     let report = match run_preflight(
         store,
         &config,

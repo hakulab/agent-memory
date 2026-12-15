@@ -175,12 +175,6 @@ pub(crate) fn git_stdout(cwd: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
-/// Resolves the Git repository root for `cwd`, falling back to `cwd` outside a Git worktree.
-pub(crate) fn resolve_repo_root(cwd: &Path) -> PathBuf {
-    git_stdout(cwd, &["rev-parse", "--show-toplevel"])
-        .map_or_else(|| cwd.to_path_buf(), PathBuf::from)
-}
-
 fn open_lock_file(path: &Path) -> Result<File> {
     if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         fs::create_dir_all(parent)?;
