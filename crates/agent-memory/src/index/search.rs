@@ -378,24 +378,27 @@ fn find_best_needle_span<'a>(
     byte_map: &[(usize, usize)],
     needles: impl Iterator<Item = &'a str>,
 ) -> Option<(usize, usize)> {
-    let mut best: Option<(usize, usize)> = None;
+    let mut best: Option<(bool, usize, usize)> = None;
     for needle in needles {
-        let Some(pos) = lowered.find(needle) else {
+        let Some((pos, bounded)) = find_needle_pos(lowered, needle) else {
             continue;
         };
         let orig_start = byte_map[pos].0;
         let orig_end = byte_map[pos + needle.len() - 1].1;
         let is_better = match best {
             None => true,
-            Some((best_start, best_end)) => {
-                orig_start < best_start || (orig_start == best_start && orig_end > best_end)
+            Some((best_bounded, best_start, best_end)) => {
+                (bounded && !best_bounded)
+                    || (bounded == best_bounded
+                        && (orig_start < best_start
+                            || (orig_start == best_start && orig_end > best_end)))
             }
         };
         if is_better {
-            best = Some((orig_start, orig_end));
+            best = Some((bounded, orig_start, orig_end));
         }
     }
-    best
+    best.map(|(_, start, end)| (start, end))
 }
 
 fn find_merged_group_span(
@@ -405,7 +408,7 @@ fn find_merged_group_span(
 ) -> Option<(usize, usize)> {
     let mut spans: Vec<(usize, usize)> = Vec::new();
     for group in groups {
-        if let Some(pos) = lowered.find(&group.raw_term) {
+        if let Some((pos, _)) = find_needle_pos(lowered, &group.raw_term) {
             let orig_start = byte_map[pos].0;
             let orig_end = byte_map[pos + group.raw_term.len() - 1].1;
             spans.push((orig_start, orig_end));
@@ -425,6 +428,37 @@ fn find_merged_group_span(
         }
     }
     Some((start, end))
+}
+
+fn find_needle_pos(lowered: &str, needle: &str) -> Option<(usize, bool)> {
+    let step = needle
+        .chars()
+        .next()
+        .expect("search needle must be non-empty")
+        .len_utf8();
+    let mut fallback = None;
+    let mut offset = 0;
+    while let Some(rel) = lowered[offset..].find(needle) {
+        let pos = offset + rel;
+        let end = pos + needle.len();
+        if is_word_bounded(lowered, pos, end) {
+            return Some((pos, true));
+        }
+        if fallback.is_none() {
+            fallback = Some((pos, false));
+        }
+        offset = pos + step;
+    }
+    fallback
+}
+
+fn is_word_bounded(text: &str, start: usize, end: usize) -> bool {
+    is_word_boundary(text[..start].chars().next_back())
+        && is_word_boundary(text[end..].chars().next())
+}
+
+fn is_word_boundary(ch: Option<char>) -> bool {
+    ch.is_none_or(|c| !c.is_alphanumeric() || tokenize::is_cjk(c))
 }
 
 fn retreat_chars(text: &str, byte_pos: usize, count: usize) -> usize {

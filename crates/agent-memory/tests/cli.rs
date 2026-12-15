@@ -120,6 +120,61 @@ fn search_and_index_end_to_end() {
 }
 
 #[test]
+fn search_accepts_leading_hyphen_query_with_flags_in_either_order() {
+    let env = TestEnv::new();
+
+    parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--scope",
+        "project",
+        "--kind",
+        "reference",
+        "--tag",
+        "cli",
+        "--name",
+        "Flag Search",
+        "--description",
+        "Supports leading hyphen flags",
+        "--body",
+        "Pass --no-config-search to skip config lookup.\n",
+    ]));
+
+    for args in [
+        [
+            "search",
+            "--scope",
+            "project",
+            "--kind",
+            "reference",
+            "--tag",
+            "cli",
+            "--limit",
+            "5",
+            "--json",
+            "--no-config-search",
+        ],
+        [
+            "search",
+            "--no-config-search",
+            "--scope",
+            "project",
+            "--kind",
+            "reference",
+            "--tag",
+            "cli",
+            "--limit",
+            "5",
+            "--json",
+        ],
+    ] {
+        let hits = parse_json(&env.cmd(&args));
+        assert_eq!(hits.as_array().unwrap().len(), 1, "args: {args:?}");
+        assert_eq!(hits[0]["slug"], "flag-search", "args: {args:?}");
+    }
+}
+
+#[test]
 fn human_output_renders_subcommands_cleanly() {
     let env = TestEnv::new();
 
