@@ -19,12 +19,13 @@ pub mod tools;
 
 pub use cli::Cli;
 pub use config::{
-    Config, DeliveryPolicy, DreamConfig, GraduationConfig, GraduationTarget, load_config,
-    load_config_from_paths,
+    AdvisoryConfig, Config, DeliveryPolicy, DreamConfig, GraduationConfig, GraduationTarget,
+    load_config, load_config_from_paths,
 };
 pub use dream::{
     BackupReport, DreamPreflightOptions, DreamPreflightReport, MemoryMdHealth, OversizedMemory,
-    StoreHealthSnapshot, complete_dream, create_backup, render_consolidation_prompt, run_preflight,
+    ScopeHealth, StoreHealthSnapshot, complete_dream, create_backup, inspect_scope_health,
+    render_consolidation_prompt, run_preflight,
 };
 pub use error::{Error, Result};
 pub use hooks::{
@@ -32,14 +33,11 @@ pub use hooks::{
     format_hook_output, handle_hook, parse_event_from_stdin,
 };
 pub use index::{MemoryIndex, SearchHit, SearchQuery, SyncReport};
-pub use markdown::{
-    MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, OVERSIZED_MEMORY_BYTES, parse_memory, render_memory,
-    render_memory_md, slugify, validate_slug,
-};
-pub use model::{Frontmatter, Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory};
+pub use markdown::{parse_memory, render_memory, render_memory_md, slugify, validate_slug};
+pub use model::{Frontmatter, KindCounts, Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory};
 pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git_remote};
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
-pub use store::Store;
+pub use store::{ScopeStore, Store};
 
 #[cfg(test)]
 pub(crate) mod test_support {

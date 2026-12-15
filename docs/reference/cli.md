@@ -23,7 +23,7 @@ agent-memory resolve --json
 
 ### `status`
 
-Show store health, memory counts by kind, `MEMORY.md` budget usage, oversized topic file advisories, index size, and dream state without mutating disk.
+Show store health, memory counts by kind, `MEMORY.md` size advisories, oversized topic file advisories, index size, and dream state without mutating disk.
 
 ```bash
 agent-memory status --json

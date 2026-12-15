@@ -1,4 +1,4 @@
-//! Layered TOML configuration for dream consolidation and graduation tiers.
+//! Layered TOML configuration for dream consolidation, soft size advisories, and graduation tiers.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -20,6 +20,15 @@ const DEFAULT_MIN_SESSIONS: u64 = 5;
 
 /// Default number of pre-consolidation backup snapshots retained on disk.
 const DEFAULT_BACKUP_KEEP: usize = 5;
+
+/// Default soft advisory threshold for `MEMORY.md` line count (`0` disables).
+const DEFAULT_INDEX_MAX_LINES: usize = 150;
+
+/// Default soft advisory threshold for `MEMORY.md` size in bytes (`0` disables).
+const DEFAULT_INDEX_MAX_BYTES: usize = 8192;
+
+/// Default soft advisory threshold for individual topic memory files in bytes (`0` disables).
+const DEFAULT_TOPIC_MAX_BYTES: usize = 8192;
 
 /// Delivery mechanism used when graduating a durable memory into its destination.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -110,11 +119,45 @@ impl Default for DreamConfig {
     }
 }
 
+/// Configurable soft size advisory thresholds (`0` disables a threshold).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AdvisoryConfig {
+    pub index_max_lines: usize,
+    pub index_max_bytes: usize,
+    pub topic_max_bytes: usize,
+}
+
+impl Default for AdvisoryConfig {
+    fn default() -> Self {
+        Self {
+            index_max_lines: DEFAULT_INDEX_MAX_LINES,
+            index_max_bytes: DEFAULT_INDEX_MAX_BYTES,
+            topic_max_bytes: DEFAULT_TOPIC_MAX_BYTES,
+        }
+    }
+}
+
+impl AdvisoryConfig {
+    /// Reports whether a `MEMORY.md` index exceeds any enabled line or byte advisory threshold.
+    pub const fn index_exceeds(&self, lines: usize, bytes: usize) -> bool {
+        (self.index_max_lines > 0 && lines > self.index_max_lines)
+            || (self.index_max_bytes > 0 && bytes > self.index_max_bytes)
+    }
+
+    /// Reports whether a topic memory file exceeds the enabled byte advisory threshold.
+    pub const fn topic_exceeds(&self, bytes: u64) -> bool {
+        self.topic_max_bytes > 0 && bytes > self.topic_max_bytes as u64
+    }
+}
+
 /// Resolved configuration for `agent-memory`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Config {
     pub dream: DreamConfig,
     pub graduation: GraduationConfig,
+    #[serde(default)]
+    pub advisories: AdvisoryConfig,
 }
 
 impl Config {
@@ -158,6 +201,7 @@ impl Config {
 struct PartialConfig {
     dream: Option<PartialDreamConfig>,
     graduation: Option<PartialGraduationConfig>,
+    advisories: Option<PartialAdvisoryConfig>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -170,6 +214,13 @@ struct PartialDreamConfig {
 #[derive(Debug, Default, Deserialize)]
 struct PartialGraduationConfig {
     targets: Option<Vec<GraduationTarget>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PartialAdvisoryConfig {
+    index_max_lines: Option<usize>,
+    index_max_bytes: Option<usize>,
+    topic_max_bytes: Option<usize>,
 }
 
 /// Loads layered config from defaults, user, project store, and repository `.agent-memory.toml`.
@@ -224,6 +275,18 @@ fn merge_overlay(config: &mut Config, overlay: PartialConfig) {
         && let Some(targets) = graduation.targets
     {
         config.graduation.targets = targets;
+    }
+
+    if let Some(advisories) = overlay.advisories {
+        if let Some(index_max_lines) = advisories.index_max_lines {
+            config.advisories.index_max_lines = index_max_lines;
+        }
+        if let Some(index_max_bytes) = advisories.index_max_bytes {
+            config.advisories.index_max_bytes = index_max_bytes;
+        }
+        if let Some(topic_max_bytes) = advisories.topic_max_bytes {
+            config.advisories.topic_max_bytes = topic_max_bytes;
+        }
     }
 }
 
@@ -410,6 +473,30 @@ mod tests {
     }
 
     #[test]
+    fn advisory_config_checks_thresholds_and_honors_zero_opt_out() {
+        let configured = AdvisoryConfig {
+            index_max_lines: 10,
+            index_max_bytes: 512,
+            topic_max_bytes: 1024,
+        };
+
+        assert!(!configured.index_exceeds(10, 512));
+        assert!(configured.index_exceeds(11, 100));
+        assert!(configured.index_exceeds(5, 513));
+        assert!(!configured.topic_exceeds(1024));
+        assert!(configured.topic_exceeds(1025));
+
+        let disabled = AdvisoryConfig {
+            index_max_lines: 0,
+            index_max_bytes: 0,
+            topic_max_bytes: 0,
+        };
+
+        assert!(!disabled.index_exceeds(10_000, 1_000_000));
+        assert!(!disabled.topic_exceeds(1_000_000));
+    }
+
+    #[test]
     fn load_config_merges_partial_overlays_in_precedence_order() {
         let temp = TempDir::new().unwrap();
         let env = test_env(&temp);
@@ -499,5 +586,57 @@ mod tests {
 
         let err = load_config_from_paths(Some(&bad_path), &[]);
         assert!(matches!(err, Err(Error::Toml(_))));
+    }
+
+    #[test]
+    fn load_config_merges_layered_advisory_overrides_including_zero_opt_out() {
+        let temp = TempDir::new().unwrap();
+        let env = test_env(&temp);
+        let work = temp.path().join("workspace");
+        fs::create_dir_all(&work).unwrap();
+        let paths = StorePaths::resolve(&work, &env).unwrap();
+
+        let global_path = env.config_file().unwrap();
+        fs::create_dir_all(global_path.parent().unwrap()).unwrap();
+        fs::write(
+            &global_path,
+            indoc! {"
+                [advisories]
+                index_max_lines = 200
+                index_max_bytes = 16384
+                topic_max_bytes = 12000
+            "},
+        )
+        .unwrap();
+
+        let project_path = paths.project_config_file();
+        fs::create_dir_all(project_path.parent().unwrap()).unwrap();
+        fs::write(
+            &project_path,
+            indoc! {"
+                [advisories]
+                index_max_bytes = 0
+            "},
+        )
+        .unwrap();
+
+        let repo_path = work.join(".agent-memory.toml");
+        fs::write(
+            &repo_path,
+            indoc! {"
+                [advisories]
+                topic_max_bytes = 4096
+            "},
+        )
+        .unwrap();
+
+        let config = load_config(&work, &paths, &env).unwrap();
+
+        assert_eq!(config.advisories.index_max_lines, 200);
+        assert_eq!(config.advisories.index_max_bytes, 0);
+        assert_eq!(config.advisories.topic_max_bytes, 4096);
+        assert!(!config.advisories.index_exceeds(150, 999_999));
+        assert!(config.advisories.index_exceeds(201, 100));
+        assert!(config.advisories.topic_exceeds(4097));
     }
 }

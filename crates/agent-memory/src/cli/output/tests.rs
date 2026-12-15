@@ -5,10 +5,13 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 
 use super::*;
-use crate::cli::commands::{CacheDbStatus, KindCounts, MemoryMdStatus};
-use crate::dream::{BackupReport, MemoryMdHealth, OversizedMemory, StoreHealthSnapshot};
+use crate::cli::commands::CacheDbStatus;
+use crate::config::AdvisoryConfig;
+use crate::dream::{
+    BackupReport, MemoryMdHealth, OversizedMemory, ScopeHealth, StoreHealthSnapshot,
+};
 use crate::index::SyncReport;
-use crate::model::{Frontmatter, MemoryKind, MemoryScope};
+use crate::model::{Frontmatter, KindCounts, MemoryKind, MemoryScope};
 use crate::paths::{ProjectKey, ProjectKeySource};
 
 #[test]
@@ -126,17 +129,8 @@ fn format_dream_outputs_render_preflight_and_complete() {
             pruned_backups: 1,
         }),
         health: StoreHealthSnapshot {
-            project_total: 0,
-            user_total: 0,
-            project_memory_md: MemoryMdHealth {
-                exists: false,
-                lines: 0,
-                max_lines: 150,
-                bytes: 0,
-                max_bytes: 8_192,
-                over_budget: false,
-            },
-            oversized_memories: Vec::new(),
+            project: empty_scope_health(MemoryScope::Project, &AdvisoryConfig::default()),
+            user: empty_scope_health(MemoryScope::User, &AdvisoryConfig::default()),
         },
         graduation_targets: Vec::new(),
         dream_state: DreamState::default(),
@@ -163,10 +157,12 @@ fn format_dream_outputs_render_preflight_and_complete() {
 
 #[test]
 fn format_status_includes_last_consolidated_at() {
+    let advisories = AdvisoryConfig::default();
     let never_status = StatusOutput {
         paths: sample_paths(ProjectKeySource::Directory),
-        project: empty_scope_status(),
-        user: empty_scope_status(),
+        advisories: advisories.clone(),
+        project: empty_scope_status(MemoryScope::Project, &advisories),
+        user: empty_scope_status(MemoryScope::User, &advisories),
         cache_db: CacheDbStatus {
             path: PathBuf::from("/tmp/index.sqlite"),
             exists: false,
@@ -175,16 +171,17 @@ fn format_status_includes_last_consolidated_at() {
         dream_state: DreamState::default(),
     };
     let ts: Timestamp = "2026-03-10T12:00:00Z".parse().unwrap();
-    let mut project = empty_scope_status();
-    project.oversized.push(OversizedMemory {
+    let mut project = empty_scope_status(MemoryScope::Project, &advisories);
+    project.health.oversized_memories.push(OversizedMemory {
         slug: "large-note".to_owned(),
         scope: MemoryScope::Project,
         bytes: 9_000,
     });
     let ran_status = StatusOutput {
         paths: sample_paths(ProjectKeySource::Directory),
+        advisories: advisories.clone(),
         project,
-        user: empty_scope_status(),
+        user: empty_scope_status(MemoryScope::User, &advisories),
         cache_db: CacheDbStatus {
             path: PathBuf::from("/tmp/index.sqlite"),
             exists: false,
@@ -218,6 +215,50 @@ fn format_status_includes_last_consolidated_at() {
     ");
 }
 
+#[test]
+fn format_status_reflects_over_advisory_and_disabled_thresholds() {
+    let advisories = AdvisoryConfig {
+        index_max_lines: 0,
+        index_max_bytes: 100,
+        topic_max_bytes: 500,
+    };
+    let mut project = empty_scope_status(MemoryScope::Project, &advisories);
+    project.health.memory_md.exists = true;
+    project.health.memory_md.lines = 12;
+    project.health.memory_md.bytes = 120;
+    project.health.memory_md.over_advisory = true;
+    project.health.oversized_memories.push(OversizedMemory {
+        slug: "big-note".to_owned(),
+        scope: MemoryScope::Project,
+        bytes: 600,
+    });
+    let status = StatusOutput {
+        paths: sample_paths(ProjectKeySource::Directory),
+        advisories: advisories.clone(),
+        project,
+        user: empty_scope_status(MemoryScope::User, &advisories),
+        cache_db: CacheDbStatus {
+            path: PathBuf::from("/tmp/index.sqlite"),
+            exists: false,
+            size_bytes: 0,
+        },
+        dream_state: DreamState::default(),
+    };
+
+    insta::assert_snapshot!(format_status(&status), @"
+    project_key: app-0123456789ab
+    project: total=0
+      kinds: user=0 feedback=0 project=0 reference=0
+      MEMORY.md: exists=true lines=12 bytes=120/100 [advisory]
+      oversized (> 500 bytes): big-note (600B)
+    user: total=0
+      kinds: user=0 feedback=0 project=0 reference=0
+      MEMORY.md: exists=false lines=0 bytes=0/100
+    cache_db:    /tmp/index.sqlite (exists=false, size=0B)
+    dream_state: sessions_since_last=0 consolidated_count=0 last_consolidated_at=never
+    ");
+}
+
 fn sample_paths(source: ProjectKeySource) -> StorePaths {
     StorePaths {
         project_key: ProjectKey {
@@ -245,18 +286,26 @@ fn sample_memory(slug: &str, name: &str, description: &str, updated_at: Timestam
     }
 }
 
-fn empty_scope_status() -> ScopeStatus {
-    ScopeStatus {
+fn empty_scope_health(scope: MemoryScope, advisories: &AdvisoryConfig) -> ScopeHealth {
+    ScopeHealth {
+        scope,
         total: 0,
         by_kind: KindCounts::default(),
-        memory_md: MemoryMdStatus {
-            path: PathBuf::from("/tmp/MEMORY.md"),
+        memory_md: MemoryMdHealth {
             exists: false,
             lines: 0,
-            max_lines: 150,
+            advisory_lines: advisories.index_max_lines,
             bytes: 0,
-            max_bytes: 8_192,
+            advisory_bytes: advisories.index_max_bytes,
+            over_advisory: false,
         },
-        oversized: Vec::new(),
+        oversized_memories: Vec::new(),
+    }
+}
+
+fn empty_scope_status(scope: MemoryScope, advisories: &AdvisoryConfig) -> ScopeStatus {
+    ScopeStatus {
+        memory_md_path: PathBuf::from("/tmp/MEMORY.md"),
+        health: empty_scope_health(scope, advisories),
     }
 }

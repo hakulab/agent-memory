@@ -11,9 +11,10 @@ use super::protocol::{
     PluginCommand, PluginCommandArg, PluginCommandOutput, PluginCommandOutputMode,
     PluginConfigInput,
 };
-use crate::config::{DreamConfig, load_config};
+use crate::config::{AdvisoryConfig, DreamConfig, load_config};
 use crate::dream::{
-    DreamPreflightOptions, OversizedMemory, find_all_oversized_memories, run_preflight,
+    DreamPreflightOptions, StoreHealthSnapshot, format_memory_md_summary, format_oversized_label,
+    run_preflight,
 };
 use crate::error::{Error, Result};
 use crate::hooks::evaluate_gates;
@@ -56,7 +57,7 @@ pub(super) fn handle_memory_command(
     let store = Store::from_paths(paths);
 
     match subcommand {
-        "" | "status" => handle_memory_status(&store),
+        "" | "status" => handle_memory_status(cwd, env, &store),
         "list" => handle_memory_list(&store),
         "search" => handle_memory_search(&store, rest),
         other => Ok(PluginCommandOutput {
@@ -102,14 +103,13 @@ fn split_first_word(input: &str) -> (&str, &str) {
     }
 }
 
-fn handle_memory_status(store: &Store) -> Result<PluginCommandOutput> {
-    let project_total = store.list(MemoryScope::Project)?.len();
-    let user_total = store.list(MemoryScope::User)?.len();
+fn handle_memory_status(cwd: &Path, env: &PathEnv, store: &Store) -> Result<PluginCommandOutput> {
+    let config = load_config(cwd, store.paths(), env)?;
+    let health = StoreHealthSnapshot::inspect(store.paths(), &config.advisories)?;
     let dream = store.load_dream_state()?;
-    let oversized = find_all_oversized_memories(store.paths())?;
 
     Ok(PluginCommandOutput {
-        content: render_memory_status(project_total, user_total, &dream, &oversized),
+        content: render_memory_status(&health, &config.advisories, &dream),
         description: Some("Memory store status".to_owned()),
         mode: PluginCommandOutputMode::Markdown,
     })
@@ -157,8 +157,8 @@ fn build_dream_status(
     config: &DreamConfig,
     now: Timestamp,
 ) -> Result<PluginCommandOutput> {
-    let project_total = store.list(MemoryScope::Project)?.len();
-    let user_total = store.list(MemoryScope::User)?.len();
+    let project_total = store.scope(MemoryScope::Project).list()?.len();
+    let user_total = store.scope(MemoryScope::User).list()?.len();
     let dream = store.load_dream_state()?;
     let gates = evaluate_gates(store, &dream, config, now);
     let lock_status = if gates.checks.lock_free {
@@ -227,11 +227,14 @@ fn run_dream(
 }
 
 fn render_memory_status(
-    project_total: usize,
-    user_total: usize,
+    health: &StoreHealthSnapshot,
+    advisories: &AdvisoryConfig,
     dream: &DreamState,
-    oversized: &[OversizedMemory],
 ) -> String {
+    let project_total = health.project.total;
+    let user_total = health.user.total;
+    let project_md = format_memory_md_summary(&health.project.memory_md);
+    let user_md = format_memory_md_summary(&health.user.memory_md);
     let sessions_since_last = dream.sessions_since_last;
     let consolidated_count = dream.consolidated_count;
     let last_consolidated = dream
@@ -241,11 +244,12 @@ fn render_memory_status(
     let mut out = formatdoc! {"
         ## Memory Status
 
-        - **Project**: {project_total} total
-        - **User**: {user_total} total
+        - **Project**: {project_total} total (`MEMORY.md`: {project_md})
+        - **User**: {user_total} total (`MEMORY.md`: {user_md})
         - **Dream**: {sessions_since_last} sessions since last consolidation, {consolidated_count} completed (last: {last_consolidated})
     "};
 
+    let oversized = health.all_oversized();
     if !oversized.is_empty() {
         let items: Vec<String> = oversized
             .iter()
@@ -257,7 +261,8 @@ fn render_memory_status(
             })
             .collect();
         let joined = items.join(", ");
-        _ = writeln!(out, "- **Oversized (> 8 KiB)**: {joined}");
+        let oversized_label = format_oversized_label("Oversized", advisories.topic_max_bytes);
+        _ = writeln!(out, "- **{oversized_label}**: {joined}");
     }
 
     out

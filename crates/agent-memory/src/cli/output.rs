@@ -6,7 +6,7 @@ use indoc::{formatdoc, writedoc};
 use serde::Serialize;
 
 use crate::cli::commands::{DeleteOutput, IndexOutput, ScopeStatus, StatusOutput};
-use crate::dream::DreamPreflightReport;
+use crate::dream::{DreamPreflightReport, format_oversized_label};
 use crate::error::Result;
 use crate::hooks::{HookOutcome, format_hook_output};
 use crate::index::SearchHit;
@@ -203,8 +203,18 @@ pub(super) fn format_status(status: &StatusOutput) -> String {
 
     let mut out = String::new();
     _ = writeln!(out, "project_key: {project_key}");
-    write_scope_status(&mut out, "project", &status.project);
-    write_scope_status(&mut out, "user", &status.user);
+    write_scope_status(
+        &mut out,
+        "project",
+        &status.project,
+        status.advisories.topic_max_bytes,
+    );
+    write_scope_status(
+        &mut out,
+        "user",
+        &status.user,
+        status.advisories.topic_max_bytes,
+    );
     _ = writedoc! {out, "
         cache_db:    {cache_path} (exists={cache_exists}, size={cache_size}B)
         dream_state: sessions_since_last={sessions_since_last} consolidated_count={consolidated_count} last_consolidated_at={last}
@@ -218,25 +228,38 @@ fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     Ok(())
 }
 
-fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
-    let total = scope.total;
-    let user = scope.by_kind.user;
-    let feedback = scope.by_kind.feedback;
-    let project = scope.by_kind.project;
-    let reference = scope.by_kind.reference;
-    let exists = scope.memory_md.exists;
-    let lines = scope.memory_md.lines;
-    let max_lines = scope.memory_md.max_lines;
-    let bytes = scope.memory_md.bytes;
-    let max_bytes = scope.memory_md.max_bytes;
+fn write_scope_status(
+    out: &mut String,
+    label: &str,
+    scope: &ScopeStatus,
+    topic_advisory_bytes: usize,
+) {
+    let health = &scope.health;
+    let total = health.total;
+    let user = health.by_kind.user;
+    let feedback = health.by_kind.feedback;
+    let project = health.by_kind.project;
+    let reference = health.by_kind.reference;
+    let exists = health.memory_md.exists;
+    let lines_display = format_ratio(health.memory_md.lines, health.memory_md.advisory_lines);
+    let bytes_display = format_ratio(health.memory_md.bytes, health.memory_md.advisory_bytes);
+    let mut md_parts = vec![
+        format!("exists={exists}"),
+        format!("lines={lines_display}"),
+        format!("bytes={bytes_display}"),
+    ];
+    if health.memory_md.over_advisory {
+        md_parts.push("[advisory]".to_owned());
+    }
+    let memory_md_summary = md_parts.join(" ");
     _ = writedoc! {out, "
         {label}: total={total}
           kinds: user={user} feedback={feedback} project={project} reference={reference}
-          MEMORY.md: exists={exists} lines={lines}/{max_lines} bytes={bytes}/{max_bytes}
+          MEMORY.md: {memory_md_summary}
     "};
-    if !scope.oversized.is_empty() {
-        let items: Vec<String> = scope
-            .oversized
+    if !health.oversized_memories.is_empty() {
+        let items: Vec<String> = health
+            .oversized_memories
             .iter()
             .map(|entry| {
                 let slug = &entry.slug;
@@ -245,7 +268,16 @@ fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
             })
             .collect();
         let joined = items.join(", ");
-        _ = writeln!(out, "  oversized (> 8 KiB): {joined}");
+        let oversized_label = format_oversized_label("oversized", topic_advisory_bytes);
+        _ = writeln!(out, "  {oversized_label}: {joined}");
+    }
+}
+
+fn format_ratio(value: usize, limit: usize) -> String {
+    if limit > 0 {
+        format!("{value}/{limit}")
+    } else {
+        value.to_string()
     }
 }
 

@@ -14,7 +14,6 @@ use super::prompts::format_due_reason;
 use super::serve;
 use crate::hooks::{GateChecks, GateStatus};
 use crate::jsonrpc::{self, Response, read_line};
-use crate::markdown::OVERSIZED_MEMORY_BYTES;
 use crate::model::{MemoryKind, MemoryScope, NewMemory};
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
@@ -241,8 +240,8 @@ fn memory_command_dispatches_status_list_and_search() {
         @"
     ## Memory Status
 
-    - **Project**: 2 total
-    - **User**: 0 total
+    - **Project**: 2 total (`MEMORY.md`: 4/150 lines, 171/8192 bytes)
+    - **User**: 0 total (`MEMORY.md`: 0/150 lines, 0/8192 bytes)
     - **Dream**: 0 sessions since last consolidation, 0 completed (last: never)
     "
     );
@@ -316,7 +315,7 @@ fn memory_status_surfaces_oversized_files_as_advisory() {
             description: "Exceeds 8 KiB".to_owned(),
             kind: MemoryKind::Project,
             scope: MemoryScope::Project,
-            body: "z".repeat(OVERSIZED_MEMORY_BYTES + 64),
+            body: "z".repeat(8_256),
             tags: Vec::new(),
         })
         .unwrap();
@@ -336,8 +335,8 @@ fn memory_status_surfaces_oversized_files_as_advisory() {
     insta::assert_snapshot!(normalized, @"
     ## Memory Status
 
-    - **Project**: 1 total
-    - **User**: 0 total
+    - **Project**: 1 total (`MEMORY.md`: 3/150 lines, 84/8192 bytes)
+    - **User**: 0 total (`MEMORY.md`: 0/150 lines, 0/8192 bytes)
     - **Dream**: 0 sessions since last consolidation, 0 completed (last: never)
     - **Oversized (> 8 KiB)**: `huge-note` (project, <BYTES>)
     ");
@@ -400,6 +399,7 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
     - Project memories: 1 total
     - User memories: 0 total
     - Project `MEMORY.md`: 3/150 lines, 96/8192 bytes
+    - User `MEMORY.md`: 0/150 lines, 0/8192 bytes
     - Dream state: 6 sessions since last consolidation (last: never)
     - Backup: `<BACKUP_DIR>` (2 files)
 

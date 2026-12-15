@@ -1,6 +1,6 @@
 # Configuration Reference
 
-`agent-memory` loads layered TOML configuration for dream consolidation thresholds and memory graduation targets. Defaults and validation rules live in [`config.rs`][config-rs].
+`agent-memory` loads layered TOML configuration for soft size advisories, dream consolidation thresholds, and memory graduation targets. Defaults and validation rules live in [`config.rs`][config-rs].
 
 ## Layer Precedence
 
@@ -11,7 +11,17 @@ Configuration layers load in ascending precedence order (later layers override e
 3. Project store config: `<project-store>/config.toml`
 4. Repository config: `<repo-root>/.agent-memory.toml`
 
-Missing files are ignored. Partial overlays merge `[dream]` keys individually, while any layer that defines `[[graduation.targets]]` replaces the entire target list from lower layers.
+Missing files are ignored. Partial overlays merge `[advisories]` and `[dream]` keys individually, while any layer that defines `[[graduation.targets]]` replaces the entire target list from lower layers.
+
+## `[advisories]`
+
+Controls soft size advisory thresholds evaluated symmetrically across both project and user scopes. Advisories surface in `agent-memory status`, the `oxide-code` plugin's `/memory status` command, and `agent-memory dream --preflight` without truncating `MEMORY.md` or rejecting writes. Setting any key to `0` disables that advisory:
+
+| Key               | Type      | Default | Description                                                     |
+| ----------------- | --------- | ------- | --------------------------------------------------------------- |
+| `index_max_lines` | `integer` | `150`   | Maximum `MEMORY.md` line count before flagging a size advisory  |
+| `index_max_bytes` | `integer` | `8192`  | Maximum `MEMORY.md` UTF-8 byte size before flagging an advisory |
+| `topic_max_bytes` | `integer` | `8192`  | Maximum topic file UTF-8 byte size before flagging an advisory  |
 
 ## `[dream]`
 
@@ -51,6 +61,10 @@ Built-in defaults in [`config.rs`][config-rs] define `repo` and `global` targets
 ### Example Override
 
 ```toml
+[advisories]
+index_max_lines = 200
+topic_max_bytes = 0
+
 [dream]
 min_sessions = 10
 

@@ -8,13 +8,13 @@ use std::path::{Path, PathBuf};
 
 use indoc::formatdoc;
 use jiff::Timestamp;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::config::{Config, DeliveryPolicy, GraduationTarget};
+use crate::config::{AdvisoryConfig, Config, DeliveryPolicy, GraduationTarget};
 use crate::error::Result;
 use crate::fs_util::list_markdown_files;
-use crate::markdown::{MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, OVERSIZED_MEMORY_BYTES};
-use crate::model::MemoryScope;
+use crate::markdown::parse_memory;
+use crate::model::{KindCounts, MemoryScope};
 use crate::paths::StorePaths;
 use crate::state::DreamState;
 use crate::store::Store;
@@ -27,19 +27,19 @@ pub struct BackupReport {
     pub pruned_backups: usize,
 }
 
-/// Size and budget status of a scope's `MEMORY.md` index file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Size and soft advisory status of a scope's `MEMORY.md` index file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryMdHealth {
     pub exists: bool,
     pub lines: usize,
-    pub max_lines: usize,
+    pub advisory_lines: usize,
     pub bytes: usize,
-    pub max_bytes: usize,
-    pub over_budget: bool,
+    pub advisory_bytes: usize,
+    pub over_advisory: bool,
 }
 
-/// Advisory entry for a topic memory file exceeding [`OVERSIZED_MEMORY_BYTES`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+/// Advisory entry for a topic memory file exceeding the configured byte threshold.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OversizedMemory {
     pub slug: String,
     pub scope: MemoryScope,
@@ -56,14 +56,82 @@ impl OversizedMemory {
     }
 }
 
-/// Snapshot of memory counts, `MEMORY.md` budget usage, and oversized topic files.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct StoreHealthSnapshot {
-    pub project_total: usize,
-    pub user_total: usize,
-    pub project_memory_md: MemoryMdHealth,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
+/// Health snapshot for a single memory scope.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ScopeHealth {
+    pub scope: MemoryScope,
+    pub total: usize,
+    pub by_kind: KindCounts,
+    pub memory_md: MemoryMdHealth,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub oversized_memories: Vec<OversizedMemory>,
+}
+
+/// Symmetric health snapshot across project and user memory scopes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreHealthSnapshot {
+    pub project: ScopeHealth,
+    pub user: ScopeHealth,
+}
+
+impl StoreHealthSnapshot {
+    /// Inspects project and user scopes read-only without creating missing directories.
+    pub fn inspect(paths: &StorePaths, advisories: &AdvisoryConfig) -> Result<Self> {
+        Ok(Self {
+            project: inspect_scope_health(paths, MemoryScope::Project, advisories)?,
+            user: inspect_scope_health(paths, MemoryScope::User, advisories)?,
+        })
+    }
+
+    /// Returns all oversized topic memories across both scopes, sorted by size then slug.
+    pub fn all_oversized(&self) -> Vec<&OversizedMemory> {
+        let mut items: Vec<&OversizedMemory> = self
+            .project
+            .oversized_memories
+            .iter()
+            .chain(&self.user.oversized_memories)
+            .collect();
+        items.sort_by(|left, right| left.cmp_by_size(right));
+        items
+    }
+}
+
+/// Inspects a single memory scope read-only without creating missing directories.
+pub fn inspect_scope_health(
+    paths: &StorePaths,
+    scope: MemoryScope,
+    advisories: &AdvisoryConfig,
+) -> Result<ScopeHealth> {
+    let mut total = 0usize;
+    let mut by_kind = KindCounts::default();
+    let mut oversized_memories = Vec::new();
+
+    for entry in list_markdown_files(&paths.memories_dir(scope))? {
+        let raw = fs::read_to_string(&entry.path)?;
+        let memory = parse_memory(scope, &entry.slug, &raw)?;
+        total += 1;
+        by_kind.record(memory.frontmatter.kind);
+
+        let bytes = entry.metadata.len();
+        if advisories.topic_exceeds(bytes) {
+            oversized_memories.push(OversizedMemory {
+                slug: entry.slug,
+                scope,
+                bytes,
+            });
+        }
+    }
+    oversized_memories.sort_by(OversizedMemory::cmp_by_size);
+
+    let memory_md = inspect_memory_md(&paths.memory_md(scope), advisories)?;
+
+    Ok(ScopeHealth {
+        scope,
+        total,
+        by_kind,
+        memory_md,
+        oversized_memories,
+    })
 }
 
 /// Options controlling [`run_preflight`].
@@ -115,11 +183,12 @@ pub fn run_preflight(
         None
     };
 
-    let health = compute_health(store)?;
+    let health = StoreHealthSnapshot::inspect(store.paths(), &config.advisories)?;
 
     let prompt = render_consolidation_prompt(
         backup.as_ref(),
         &health,
+        &config.advisories,
         &config.graduation.targets,
         &dream_state,
     );
@@ -209,15 +278,14 @@ pub fn create_backup(
 pub fn render_consolidation_prompt(
     backup: Option<&BackupReport>,
     health: &StoreHealthSnapshot,
+    advisories: &AdvisoryConfig,
     graduation_targets: &[GraduationTarget],
     dream_state: &DreamState,
 ) -> String {
-    let project_total = health.project_total;
-    let user_total = health.user_total;
-    let md_lines = health.project_memory_md.lines;
-    let md_max_lines = health.project_memory_md.max_lines;
-    let md_bytes = health.project_memory_md.bytes;
-    let md_max_bytes = health.project_memory_md.max_bytes;
+    let project_total = health.project.total;
+    let user_total = health.user.total;
+    let project_md = format_memory_md_summary(&health.project.memory_md);
+    let user_md = format_memory_md_summary(&health.user.memory_md);
     let sessions_since_last = dream_state.sessions_since_last;
     let last_consolidated = dream_state
         .last_consolidated_at
@@ -230,7 +298,8 @@ pub fn render_consolidation_prompt(
 
         - Project memories: {project_total} total
         - User memories: {user_total} total
-        - Project `MEMORY.md`: {md_lines}/{md_max_lines} lines, {md_bytes}/{md_max_bytes} bytes
+        - Project `MEMORY.md`: {project_md}
+        - User `MEMORY.md`: {user_md}
         - Dream state: {sessions_since_last} sessions since last consolidation (last: {last_consolidated})
     "};
 
@@ -240,12 +309,14 @@ pub fn render_consolidation_prompt(
         _ = writeln!(out, "- Backup: `{backup_dir}` ({files_copied} files)");
     }
 
-    if !health.oversized_memories.is_empty() {
-        let count = health.oversized_memories.len();
-        _ = writeln!(out, "- Oversized topic files (> 8 KiB): {count}");
+    let oversized = health.all_oversized();
+    if !oversized.is_empty() {
+        let count = oversized.len();
+        let label = format_oversized_label("Oversized topic files", advisories.topic_max_bytes);
+        _ = writeln!(out, "- {label}: {count}");
     }
 
-    append_oversized_section(&mut out, &health.oversized_memories);
+    append_oversized_section(&mut out, &oversized);
     append_graduation_targets_section(&mut out, graduation_targets);
 
     out.push_str(
@@ -255,22 +326,49 @@ pub fn render_consolidation_prompt(
     out
 }
 
-fn compute_health(store: &Store) -> Result<StoreHealthSnapshot> {
-    let project_memories = store.list(MemoryScope::Project)?;
-    let user_memories = store.list(MemoryScope::User)?;
+pub(crate) fn format_memory_md_summary(md: &MemoryMdHealth) -> String {
+    let md_lines = md.lines;
+    let advisory_lines = md.advisory_lines;
+    let md_bytes = md.bytes;
+    let advisory_bytes = md.advisory_bytes;
 
-    let project_memory_md = inspect_memory_md(&store.paths().memory_md(MemoryScope::Project))?;
-    let oversized_memories = find_all_oversized_memories(store.paths())?;
+    let lines = if advisory_lines > 0 {
+        format!("{md_lines}/{advisory_lines} lines")
+    } else {
+        format!("{md_lines} lines")
+    };
+    let bytes = if advisory_bytes > 0 {
+        format!("{md_bytes}/{advisory_bytes} bytes")
+    } else {
+        format!("{md_bytes} bytes")
+    };
 
-    Ok(StoreHealthSnapshot {
-        project_total: project_memories.len(),
-        user_total: user_memories.len(),
-        project_memory_md,
-        oversized_memories,
-    })
+    if md.over_advisory {
+        format!("{lines}, {bytes} [advisory]")
+    } else {
+        format!("{lines}, {bytes}")
+    }
 }
 
-pub(crate) fn inspect_memory_md(path: &Path) -> Result<MemoryMdHealth> {
+pub(crate) fn format_oversized_label(label: &str, bytes: usize) -> String {
+    let mut parts = vec![label.to_owned()];
+    if bytes > 0 {
+        let threshold = format_byte_threshold(bytes);
+        parts.push(format!("(> {threshold})"));
+    }
+    parts.join(" ")
+}
+
+fn format_byte_threshold(bytes: usize) -> String {
+    if bytes > 0 && bytes.is_multiple_of(1024) {
+        let kib = bytes / 1024;
+        format!("{kib} KiB")
+    } else {
+        format!("{bytes} bytes")
+    }
+}
+
+fn inspect_memory_md(path: &Path, advisories: &AdvisoryConfig) -> Result<MemoryMdHealth> {
     match fs::read_to_string(path) {
         Ok(content) => {
             let lines = content.lines().count();
@@ -278,49 +376,22 @@ pub(crate) fn inspect_memory_md(path: &Path) -> Result<MemoryMdHealth> {
             Ok(MemoryMdHealth {
                 exists: true,
                 lines,
-                max_lines: MAX_MEMORY_MD_LINES,
+                advisory_lines: advisories.index_max_lines,
                 bytes,
-                max_bytes: MAX_MEMORY_MD_BYTES,
-                over_budget: lines > MAX_MEMORY_MD_LINES || bytes > MAX_MEMORY_MD_BYTES,
+                advisory_bytes: advisories.index_max_bytes,
+                over_advisory: advisories.index_exceeds(lines, bytes),
             })
         }
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(MemoryMdHealth {
             exists: false,
             lines: 0,
-            max_lines: MAX_MEMORY_MD_LINES,
+            advisory_lines: advisories.index_max_lines,
             bytes: 0,
-            max_bytes: MAX_MEMORY_MD_BYTES,
-            over_budget: false,
+            advisory_bytes: advisories.index_max_bytes,
+            over_advisory: false,
         }),
         Err(err) => Err(err.into()),
     }
-}
-
-pub(crate) fn find_all_oversized_memories(paths: &StorePaths) -> Result<Vec<OversizedMemory>> {
-    let mut oversized = find_oversized_memories(paths, MemoryScope::Project)?;
-    oversized.extend(find_oversized_memories(paths, MemoryScope::User)?);
-    oversized.sort_by(OversizedMemory::cmp_by_size);
-    Ok(oversized)
-}
-
-pub(crate) fn find_oversized_memories(
-    paths: &StorePaths,
-    scope: MemoryScope,
-) -> Result<Vec<OversizedMemory>> {
-    let threshold = OVERSIZED_MEMORY_BYTES as u64;
-    let mut oversized: Vec<OversizedMemory> = list_markdown_files(&paths.memories_dir(scope))?
-        .into_iter()
-        .filter_map(|entry| {
-            let bytes = entry.metadata.len();
-            (bytes > threshold).then_some(OversizedMemory {
-                slug: entry.slug,
-                scope,
-                bytes,
-            })
-        })
-        .collect();
-    oversized.sort_by(OversizedMemory::cmp_by_size);
-    Ok(oversized)
 }
 
 fn allocate_backup_dir(backups_root: &Path, now: Timestamp) -> Result<PathBuf> {
@@ -367,7 +438,7 @@ fn prune_old_backups(backups_root: &Path, keep: usize) -> Result<usize> {
     Ok(remove_count)
 }
 
-fn append_oversized_section(out: &mut String, oversized: &[OversizedMemory]) {
+fn append_oversized_section(out: &mut String, oversized: &[&OversizedMemory]) {
     if oversized.is_empty() {
         return;
     }
@@ -443,6 +514,19 @@ mod tests {
     }
 
     #[test]
+    fn format_oversized_label_formats_kib_bytes_and_disabled() {
+        assert_eq!(format_oversized_label("oversized", 0), "oversized");
+        assert_eq!(
+            format_oversized_label("oversized", 500),
+            "oversized (> 500 bytes)"
+        );
+        assert_eq!(
+            format_oversized_label("Oversized topic files", 8192),
+            "Oversized topic files (> 8 KiB)"
+        );
+    }
+
+    #[test]
     fn run_preflight_runs_pipeline_and_leaves_dream_state_unchanged() {
         let (_temp, store) = test_store();
 
@@ -472,8 +556,8 @@ mod tests {
         assert!(report.lock_acquired);
         let backup = report.backup.as_ref().unwrap();
         let backup_dir = backup.backup_dir.display().to_string();
-        assert_eq!(report.health.project_total, 2);
-        assert_eq!(report.health.user_total, 0);
+        assert_eq!(report.health.project.total, 2);
+        assert_eq!(report.health.user.total, 0);
         let normalized_prompt = report.prompt.replace(&backup_dir, "<BACKUP_DIR>");
         insta::assert_snapshot!(normalized_prompt, @"
         # Memory Consolidation (Dream)
@@ -483,6 +567,7 @@ mod tests {
         - Project memories: 2 total
         - User memories: 0 total
         - Project `MEMORY.md`: 4/150 lines, 180/8192 bytes
+        - User `MEMORY.md`: 0/150 lines, 0/8192 bytes
         - Dream state: 6 sessions since last consolidation (last: never)
         - Backup: `<BACKUP_DIR>` (3 files)
 
@@ -539,10 +624,21 @@ mod tests {
             .create(NewMemory {
                 slug: Some("big-topic".to_owned()),
                 name: "Big Topic".to_owned(),
-                description: "Exceeds 8 KiB soft threshold".to_owned(),
+                description: "Exceeds soft threshold".to_owned(),
                 kind: MemoryKind::Project,
                 scope: MemoryScope::Project,
-                body: "a".repeat(OVERSIZED_MEMORY_BYTES + 128),
+                body: "a".repeat(8_320),
+                tags: Vec::new(),
+            })
+            .unwrap();
+        store
+            .create(NewMemory {
+                slug: Some("big-user-topic".to_owned()),
+                name: "Big User Topic".to_owned(),
+                description: "Exceeds soft threshold in user scope".to_owned(),
+                kind: MemoryKind::User,
+                scope: MemoryScope::User,
+                body: "b".repeat(8_400),
                 tags: Vec::new(),
             })
             .unwrap();
@@ -558,25 +654,30 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(report.health.oversized_memories.len(), 1);
-        assert_eq!(report.health.oversized_memories[0].slug, "big-topic");
-        let bytes = report.health.oversized_memories[0].bytes;
-        let normalized = report
-            .prompt
-            .replace(&format!("{bytes} bytes"), "<BYTES> bytes");
+        let oversized = report.health.all_oversized();
+        assert_eq!(oversized.len(), 2);
+        assert_eq!(oversized[0].slug, "big-user-topic");
+        assert_eq!(oversized[1].slug, "big-topic");
+        let mut normalized = report.prompt.clone();
+        for entry in &oversized {
+            let bytes = entry.bytes;
+            normalized = normalized.replace(&format!("{bytes} bytes"), "<BYTES> bytes");
+        }
         insta::assert_snapshot!(normalized, @"
         # Memory Consolidation (Dream)
 
         ## Store Health
 
         - Project memories: 1 total
-        - User memories: 0 total
-        - Project `MEMORY.md`: 3/150 lines, 99/8192 bytes
+        - User memories: 1 total
+        - Project `MEMORY.md`: 3/150 lines, 93/8192 bytes
+        - User `MEMORY.md`: 3/150 lines, 114/8192 bytes
         - Dream state: 0 sessions since last consolidation (last: never)
-        - Oversized topic files (> 8 KiB): 1
+        - Oversized topic files (> 8 KiB): 2
 
         ## Oversized Memories
 
+        - `big-user-topic` (user, <BYTES> bytes)
         - `big-topic` (project, <BYTES> bytes)
 
         ## Graduation Targets
@@ -586,6 +687,79 @@ mod tests {
 
         Follow the `memory-dream` skill to consolidate these findings and complete the pass.
         ");
+    }
+
+    #[test]
+    fn run_preflight_honors_custom_advisories_and_zero_opt_out() {
+        let (_temp, store) = test_store();
+        seed_memory(&store, MemoryScope::Project, "alpha");
+        seed_memory(&store, MemoryScope::User, "beta");
+
+        let tight = Config {
+            advisories: AdvisoryConfig {
+                index_max_lines: 2,
+                index_max_bytes: 50,
+                topic_max_bytes: 100,
+            },
+            ..Config::default()
+        };
+        let tight_report = run_preflight(
+            &store,
+            &tight,
+            &DreamPreflightOptions {
+                scope: None,
+                dry_run: true,
+                now: Timestamp::now(),
+            },
+        )
+        .unwrap();
+
+        assert!(tight_report.health.project.memory_md.over_advisory);
+        assert!(tight_report.health.user.memory_md.over_advisory);
+        assert_eq!(tight_report.health.all_oversized().len(), 2);
+        assert!(tight_report.prompt.contains("3/2 lines,"));
+        assert!(tight_report.prompt.contains("[advisory]"));
+        assert!(
+            tight_report
+                .prompt
+                .contains("- Oversized topic files (> 100 bytes): 2")
+        );
+
+        let disabled = Config {
+            advisories: AdvisoryConfig {
+                index_max_lines: 0,
+                index_max_bytes: 0,
+                topic_max_bytes: 0,
+            },
+            ..Config::default()
+        };
+        let disabled_report = run_preflight(
+            &store,
+            &disabled,
+            &DreamPreflightOptions {
+                scope: None,
+                dry_run: true,
+                now: Timestamp::now(),
+            },
+        )
+        .unwrap();
+
+        assert!(!disabled_report.health.project.memory_md.over_advisory);
+        assert!(!disabled_report.health.user.memory_md.over_advisory);
+        assert_eq!(
+            disabled_report.health.all_oversized(),
+            Vec::<&OversizedMemory>::new()
+        );
+        assert!(
+            disabled_report
+                .prompt
+                .contains("- Project `MEMORY.md`: 3 lines, ")
+        );
+        assert!(
+            disabled_report
+                .prompt
+                .contains("- User `MEMORY.md`: 3 lines, ")
+        );
     }
 
     #[test]
@@ -663,23 +837,47 @@ mod tests {
 
     #[test]
     fn render_consolidation_prompt_includes_custom_graduation_targets() {
+        let advisories = AdvisoryConfig::default();
         let backup = BackupReport {
             backup_dir: PathBuf::from("/home/u/.local/share/agent-memory/backups/20260412T153000Z"),
             files_copied: 4,
             pruned_backups: 0,
         };
         let health = StoreHealthSnapshot {
-            project_total: 3,
-            user_total: 1,
-            project_memory_md: MemoryMdHealth {
-                exists: true,
-                lines: 12,
-                max_lines: MAX_MEMORY_MD_LINES,
-                bytes: 512,
-                max_bytes: MAX_MEMORY_MD_BYTES,
-                over_budget: false,
+            project: ScopeHealth {
+                scope: MemoryScope::Project,
+                total: 3,
+                by_kind: KindCounts {
+                    project: 3,
+                    ..KindCounts::default()
+                },
+                memory_md: MemoryMdHealth {
+                    exists: true,
+                    lines: 12,
+                    advisory_lines: advisories.index_max_lines,
+                    bytes: 512,
+                    advisory_bytes: advisories.index_max_bytes,
+                    over_advisory: false,
+                },
+                oversized_memories: Vec::new(),
             },
-            oversized_memories: Vec::new(),
+            user: ScopeHealth {
+                scope: MemoryScope::User,
+                total: 1,
+                by_kind: KindCounts {
+                    user: 1,
+                    ..KindCounts::default()
+                },
+                memory_md: MemoryMdHealth {
+                    exists: true,
+                    lines: 4,
+                    advisory_lines: advisories.index_max_lines,
+                    bytes: 128,
+                    advisory_bytes: advisories.index_max_bytes,
+                    over_advisory: false,
+                },
+                oversized_memories: Vec::new(),
+            },
         };
         let targets = vec![
             GraduationTarget {
@@ -712,8 +910,13 @@ mod tests {
             },
         ];
 
-        let prompt =
-            render_consolidation_prompt(Some(&backup), &health, &targets, &DreamState::default());
+        let prompt = render_consolidation_prompt(
+            Some(&backup),
+            &health,
+            &advisories,
+            &targets,
+            &DreamState::default(),
+        );
 
         insta::assert_snapshot!(prompt, @"
         # Memory Consolidation (Dream)
@@ -723,6 +926,7 @@ mod tests {
         - Project memories: 3 total
         - User memories: 1 total
         - Project `MEMORY.md`: 12/150 lines, 512/8192 bytes
+        - User `MEMORY.md`: 4/150 lines, 128/8192 bytes
         - Dream state: 0 sessions since last consolidation (last: never)
         - Backup: `/home/u/.local/share/agent-memory/backups/20260412T153000Z` (4 files)
 

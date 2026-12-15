@@ -204,31 +204,27 @@ fn render_memory_md_handles_empty_list_and_escapes_brackets() {
 }
 
 #[test]
-fn render_memory_md_sorts_by_recency_and_enforces_line_cap() {
+fn render_memory_md_sorts_by_recency_and_renders_all_entries_intact() {
     let base: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
-    let mut memories = Vec::new();
-    for idx in 0..170 {
-        let ts = base
-            .checked_add(jiff::SignedDuration::from_secs(idx))
-            .unwrap();
-        memories.push(sample_memory(
-            &format!("m-{idx:03}"),
-            &format!("M{idx}"),
-            "ok",
-            ts,
-        ));
-    }
+    let memories: Vec<Memory> = (0..200)
+        .map(|idx| {
+            let ts = base
+                .checked_add(jiff::SignedDuration::from_secs(idx))
+                .unwrap();
+            sample_memory(&format!("m-{idx:03}"), &format!("M{idx}"), "ok", ts)
+        })
+        .collect();
 
     let rendered = render_memory_md(&memories);
+    let entry_lines: Vec<&str> = rendered.lines().skip(2).collect();
 
-    assert_eq!(rendered.lines().count(), MAX_MEMORY_MD_LINES);
-    assert!(rendered.len() <= MAX_MEMORY_MD_BYTES);
-    assert!(rendered.contains("m-169.md"));
-    assert!(rendered.ends_with("<!-- truncated: 23 more memories omitted -->\n"));
+    assert_eq!(entry_lines.len(), 200);
+    assert!(entry_lines[0].contains("memories/m-199.md"));
+    assert!(entry_lines[199].contains("memories/m-000.md"));
 }
 
 #[test]
-fn render_memory_md_enforces_byte_cap_with_multibyte_utf8() {
+fn render_memory_md_preserves_large_multibyte_utf8_descriptions() {
     let ts: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
     let long_desc = "日本語メモ".repeat(40);
     let memories: Vec<Memory> = (0..30)
@@ -237,9 +233,10 @@ fn render_memory_md_enforces_byte_cap_with_multibyte_utf8() {
 
     let rendered = render_memory_md(&memories);
 
-    assert!(rendered.len() <= MAX_MEMORY_MD_BYTES);
-    assert!(rendered.lines().count() <= MAX_MEMORY_MD_LINES);
-    assert!(rendered.contains("<!-- truncated:"));
+    assert_eq!(rendered.lines().skip(2).count(), 30);
+    assert!(rendered.contains("memories/utf8-00.md"));
+    assert!(rendered.contains("memories/utf8-29.md"));
+    assert!(rendered.len() > 16_000);
 }
 
 fn sample_memory(slug: &str, name: &str, description: &str, updated_at: Timestamp) -> Memory {

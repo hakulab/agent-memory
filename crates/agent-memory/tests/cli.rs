@@ -387,6 +387,7 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
     - Project memories: 1 total
     - User memories: 0 total
     - Project `MEMORY.md`: 3/150 lines, 109/8192 bytes
+    - User `MEMORY.md`: 0/150 lines, 0/8192 bytes
     - Dream state: 0 sessions since last consolidation (last: never)
     - Backup: `<BACKUP_DIR>` (2 files)
 
@@ -476,11 +477,11 @@ fn oversized_topic_file_writes_cleanly_and_surfaces_advisories() {
 
     let status_json = parse_json(&env.cmd(&["--json", "status"]));
     assert_eq!(
-        status_json["project"]["oversized"][0]["slug"],
+        status_json["project"]["oversized_memories"][0]["slug"],
         "large-topic"
     );
     assert!(
-        status_json["project"]["oversized"][0]["bytes"]
+        status_json["project"]["oversized_memories"][0]["bytes"]
             .as_u64()
             .unwrap()
             > 8_192
@@ -493,13 +494,74 @@ fn oversized_topic_file_writes_cleanly_and_surfaces_advisories() {
 
     let preflight = parse_json(&env.cmd(&["--json", "dream", "--preflight", "--dry-run"]));
     assert_eq!(
-        preflight["health"]["oversized_memories"][0]["slug"],
+        preflight["health"]["project"]["oversized_memories"][0]["slug"],
         "large-topic"
     );
     let prompt = preflight["prompt"].as_str().unwrap();
     assert!(prompt.contains("- Oversized topic files (> 8 KiB): 1"));
     assert!(prompt.contains("## Oversized Memories"));
     assert!(prompt.contains("`large-topic` (project,"));
+}
+
+#[test]
+fn status_reflects_custom_advisories_and_zero_opt_out_from_repo_config() {
+    let env = TestEnv::new();
+    let repo = env.work_dir();
+
+    parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--name",
+        "Compact Note",
+        "--description",
+        "Triggers custom advisory thresholds",
+        "--body",
+        "Small body text.\n",
+    ]));
+
+    fs::write(
+        repo.join(".agent-memory.toml"),
+        indoc! {"
+            [advisories]
+            index_max_lines = 2
+            index_max_bytes = 50
+            topic_max_bytes = 100
+        "},
+    )
+    .unwrap();
+
+    let tight_json = parse_json(&env.cmd(&["--json", "status"]));
+    assert_eq!(tight_json["project"]["memory_md"]["over_advisory"], true);
+    assert_eq!(tight_json["project"]["memory_md"]["advisory_lines"], 2);
+    assert_eq!(
+        tight_json["project"]["oversized_memories"][0]["slug"],
+        "compact-note"
+    );
+
+    let tight_human = env.cmd(&["status"]);
+    assert!(tight_human.status.success());
+    let tight_text = String::from_utf8_lossy(&tight_human.stdout);
+    assert!(tight_text.contains("lines=3/2"));
+    assert!(tight_text.contains("[advisory]"));
+    assert!(tight_text.contains("oversized (> 100 bytes): compact-note ("));
+
+    fs::write(
+        repo.join(".agent-memory.toml"),
+        indoc! {"
+            [advisories]
+            index_max_lines = 0
+            index_max_bytes = 0
+            topic_max_bytes = 0
+        "},
+    )
+    .unwrap();
+
+    let disabled_json = parse_json(&env.cmd(&["--json", "status"]));
+    assert_eq!(
+        disabled_json["project"]["memory_md"]["over_advisory"],
+        false
+    );
+    assert!(disabled_json["project"].get("oversized_memories").is_none());
 }
 
 struct TestEnv {

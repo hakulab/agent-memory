@@ -3,15 +3,6 @@
 use crate::error::{Error, Result};
 use crate::model::{Frontmatter, Memory, MemoryScope};
 
-/// Maximum number of lines allowed in a rendered `MEMORY.md` index.
-pub const MAX_MEMORY_MD_LINES: usize = 150;
-
-/// Maximum UTF-8 byte size allowed in a rendered `MEMORY.md` index.
-pub const MAX_MEMORY_MD_BYTES: usize = 8192;
-
-/// Soft advisory threshold in bytes above which a topic memory file is reported as oversized.
-pub const OVERSIZED_MEMORY_BYTES: usize = 8192;
-
 /// Converts arbitrary text into a lowercase ASCII hyphen-separated slug.
 pub fn slugify(input: &str) -> String {
     let mut slug = String::with_capacity(input.len());
@@ -101,11 +92,9 @@ pub fn render_memory(memory: &Memory) -> Result<String> {
     Ok(out)
 }
 
-/// Renders the compact `MEMORY.md` index, enforcing [`MAX_MEMORY_MD_LINES`] and
-/// [`MAX_MEMORY_MD_BYTES`] (including any marker).
+/// Renders the full `MEMORY.md` index sorted by recency (`updated_at DESC, slug ASC`).
 pub fn render_memory_md(memories: &[Memory]) -> String {
     const HEADER: &str = "# Memory Index\n\n";
-    const HEADER_LINES: usize = 2;
 
     let mut sorted: Vec<&Memory> = memories.iter().collect();
     sorted.sort_by(|left, right| left.cmp_by_recency(right));
@@ -118,47 +107,10 @@ pub fn render_memory_md(memories: &[Memory]) -> String {
         .iter()
         .map(|memory| format_index_entry(memory))
         .collect();
-    let total = entries.len();
 
-    let total_bytes = HEADER.len() + entries.iter().map(|line| line.len() + 1).sum::<usize>();
-    if HEADER_LINES + total <= MAX_MEMORY_MD_LINES && total_bytes <= MAX_MEMORY_MD_BYTES {
-        let mut out = String::with_capacity(total_bytes);
-        out.push_str(HEADER);
-        for line in &entries {
-            out.push_str(line);
-            out.push('\n');
-        }
-        return out;
-    }
-
-    let mut best_kept = 0;
-    let mut prefix_bytes = HEADER.len();
-
-    for (index, line) in entries.iter().enumerate() {
-        let candidate_kept = index + 1;
-        let candidate_omitted = total - candidate_kept;
-        let marker_len = truncation_marker(candidate_omitted).len();
-        let next_bytes = prefix_bytes + line.len() + 1;
-        let lines_needed = HEADER_LINES + candidate_kept + 1;
-
-        if lines_needed <= MAX_MEMORY_MD_LINES && next_bytes + marker_len <= MAX_MEMORY_MD_BYTES {
-            best_kept = candidate_kept;
-            prefix_bytes = next_bytes;
-        } else {
-            break;
-        }
-    }
-
-    let omitted = total - best_kept;
-    let marker = truncation_marker(omitted);
-    let mut out = String::with_capacity(prefix_bytes + marker.len());
-    out.push_str(HEADER);
-    for line in &entries[..best_kept] {
-        out.push_str(line);
-        out.push('\n');
-    }
-    out.push_str(&marker);
-
+    let mut out = String::from(HEADER);
+    out.push_str(&entries.join("\n"));
+    out.push('\n');
     out
 }
 
@@ -234,10 +186,6 @@ fn sanitize_inline(text: &str) -> String {
     }
 
     out
-}
-
-fn truncation_marker(omitted: usize) -> String {
-    format!("<!-- truncated: {omitted} more memories omitted -->\n")
 }
 
 #[cfg(test)]

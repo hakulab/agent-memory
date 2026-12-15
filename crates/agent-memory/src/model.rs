@@ -142,3 +142,53 @@ pub struct MemoryPatch {
     pub body: Option<String>,
     pub tags: Option<Vec<String>>,
 }
+
+/// Per-kind memory entry counts within a scope.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct KindCounts {
+    pub user: usize,
+    pub feedback: usize,
+    pub project: usize,
+    pub reference: usize,
+}
+
+impl KindCounts {
+    /// Increments the counter for `kind`.
+    pub fn record(&mut self, kind: MemoryKind) {
+        match kind {
+            MemoryKind::User => self.user += 1,
+            MemoryKind::Feedback => self.feedback += 1,
+            MemoryKind::Project => self.project += 1,
+            MemoryKind::Reference => self.reference += 1,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn kind_counts_record_tracks_all_memory_kinds() {
+        let mut counts = KindCounts::default();
+        for kind in [
+            MemoryKind::User,
+            MemoryKind::Feedback,
+            MemoryKind::Project,
+            MemoryKind::Reference,
+            MemoryKind::Feedback,
+        ] {
+            counts.record(kind);
+        }
+
+        assert_eq!(
+            counts,
+            KindCounts {
+                user: 1,
+                feedback: 2,
+                project: 1,
+                reference: 1,
+            }
+        );
+    }
+}

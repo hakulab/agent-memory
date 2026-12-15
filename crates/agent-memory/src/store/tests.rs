@@ -1,7 +1,6 @@
 //! Unit tests for the filesystem-backed memory store.
 
 use super::*;
-use crate::markdown::OVERSIZED_MEMORY_BYTES;
 use crate::model::MemoryKind;
 use crate::test_support::test_store;
 
@@ -38,6 +37,9 @@ fn crud_lifecycle_updates_files_and_memory_md() {
 
     let fetched = store.get(MemoryScope::Project, "cache-policy").unwrap();
     assert_eq!(fetched, updated);
+
+    let rebuilt = store.rebuild_memory_md(MemoryScope::Project).unwrap();
+    assert_eq!(rebuilt, store.paths().memory_md(MemoryScope::Project));
 
     store.delete(MemoryScope::Project, "cache-policy").unwrap();
     assert!(matches!(
@@ -118,7 +120,7 @@ fn moving_file_between_scopes_derives_new_scope_without_frontmatter_drift() {
 fn create_allows_topic_files_exceeding_soft_oversized_threshold() {
     let (_temp, store) = test_store();
     let mut input = new_memory("Large Topic", MemoryScope::Project);
-    input.body = "x".repeat(OVERSIZED_MEMORY_BYTES + 256);
+    input.body = "x".repeat(12_000);
 
     let created = store.create(input).unwrap();
     let path = store
@@ -126,7 +128,31 @@ fn create_allows_topic_files_exceeding_soft_oversized_threshold() {
         .memory_file(MemoryScope::Project, &created.slug);
     let size = fs::metadata(path).unwrap().len();
 
-    assert!(size > OVERSIZED_MEMORY_BYTES as u64);
+    assert!(size > 12_000);
+}
+
+#[test]
+fn scope_store_handles_project_and_user_symmetrically() {
+    let (_temp, store) = test_store();
+
+    for scope in [MemoryScope::Project, MemoryScope::User] {
+        let scoped = store.scope(scope);
+        assert_eq!(scoped.scope(), scope);
+        assert_eq!(scoped.dir(), store.paths().scope_dir(scope));
+
+        let created = scoped.create(new_memory("Scoped Note", scope)).unwrap();
+        assert_eq!(created.scope, scope);
+        assert_eq!(scoped.list().unwrap().len(), 1);
+        assert_eq!(scoped.get("scoped-note").unwrap(), created);
+        assert!(
+            fs::read_to_string(scoped.memory_md_path())
+                .unwrap()
+                .contains("scoped-note.md")
+        );
+
+        scoped.delete("scoped-note").unwrap();
+        assert_eq!(scoped.list().unwrap(), Vec::new());
+    }
 }
 
 #[test]

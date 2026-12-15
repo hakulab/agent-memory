@@ -8,7 +8,7 @@
 
 ## Highlights
 
-- **Markdown-First Storage & Bounded Prompt Index**: Stores project and user memories as plain Markdown files with minimal YAML frontmatter, maintains a bounded `MEMORY.md` index for prompt injection, and backs search with a rebuildable SQLite FTS5 cache using BM25 ranking (see [Storage]).
+- **Markdown-First Storage & Prompt Index**: Stores project and user memories as plain Markdown files with minimal YAML frontmatter, maintains a `MEMORY.md` index for prompt injection, and backs search with a rebuildable SQLite FTS5 cache using BM25 ranking (see [Storage]).
 - **Auto-Dream Consolidation**: Runs deterministic zero-token preflight (backup snapshots, oversized topic advisories, and store health checks) paired with the bundled `memory-dream` skill for read-only transcript inspection, shrink-or-hold consolidation, and configurable graduation targets (see [Configuration] and [Storage]).
 - **Harness-Agnostic Integrations**: Ships CLI lifecycle hooks (`hook`), plus a stdio MCP server (`serve --mcp`) and a native `oxide-code` plugin (`ox-plugin-memory` / `serve --ox-plugin`) over the same memory tools (see [Integrations]).
 - **Bundled Model-Driven Skills**: Ships self-contained `memory-migrate` (incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness stores) and `memory-dream` skills (see [Integrations] and [Migrating Memories]).
