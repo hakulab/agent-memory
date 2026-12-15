@@ -15,7 +15,7 @@ use super::serve;
 use crate::hooks::{GateChecks, GateStatus};
 use crate::jsonrpc::{self, Response, read_line};
 use crate::markdown::OVERSIZED_MEMORY_BYTES;
-use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory};
+use crate::model::{MemoryKind, MemoryScope, NewMemory};
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
 use crate::store::Store;
@@ -51,7 +51,7 @@ fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits()
             "memory_list",
             "memory_read",
             "memory_write",
-            "memory_supersede",
+            "memory_delete",
             "memory_search",
             "memory_index",
         ]
@@ -224,7 +224,6 @@ fn memory_command_dispatches_status_list_and_search() {
             kind: MemoryKind::Reference,
             scope: MemoryScope::Project,
             body: "Reference details.\n".to_owned(),
-            ttl: None,
             tags: Vec::new(),
         })
         .unwrap();
@@ -243,20 +242,20 @@ fn memory_command_dispatches_status_list_and_search() {
         @"
     ## Memory Status
 
-    - **Project**: 2 total (2 active, 0 stale, 0 superseded, 0 expired)
-    - **User**: 0 total (0 active, 0 stale, 0 superseded, 0 expired)
+    - **Project**: 2 total
+    - **User**: 0 total
     - **Dream**: 0 sessions since last consolidation, 0 completed (last: never)
     "
     );
 
     assert_eq!(
         responses[1].result.as_ref().unwrap()["description"],
-        "2 active memories"
+        "2 memories"
     );
     insta::assert_snapshot!(
         responses[1].result.as_ref().unwrap()["content"].as_str().unwrap(),
         @"
-    ## Active Memories
+    ## Memories
 
     - `beta-reference` (project, `reference`): Describes beta
     - `alpha-guide` (project, `project`): Describes alpha
@@ -297,7 +296,7 @@ fn memory_list_and_search_use_singular_descriptions_for_single_match() {
 
     assert_eq!(
         responses[0].result.as_ref().unwrap()["description"],
-        "1 active memory"
+        "1 memory"
     );
     assert_eq!(
         responses[1].result.as_ref().unwrap()["description"],
@@ -319,7 +318,6 @@ fn memory_status_surfaces_oversized_files_as_advisory() {
             kind: MemoryKind::Project,
             scope: MemoryScope::Project,
             body: "z".repeat(OVERSIZED_MEMORY_BYTES + 64),
-            ttl: None,
             tags: Vec::new(),
         })
         .unwrap();
@@ -339,8 +337,8 @@ fn memory_status_surfaces_oversized_files_as_advisory() {
     insta::assert_snapshot!(normalized, @"
     ## Memory Status
 
-    - **Project**: 1 total (1 active, 0 stale, 0 superseded, 0 expired)
-    - **User**: 0 total (0 active, 0 stale, 0 superseded, 0 expired)
+    - **Project**: 1 total
+    - **User**: 0 total
     - **Dream**: 0 sessions since last consolidation, 0 completed (last: never)
     - **Oversized (> 8 KiB)**: `huge-note` (project, <BYTES>)
     ");
@@ -378,7 +376,7 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
 
     - **Readiness**: 6 sessions since last consolidation (threshold: 5)
     - **Lock**: unlocked
-    - **Memories**: 1 active, 0 stale, 0 expired, 0 superseded
+    - **Memories**: 1 project, 0 user
     - **Sessions since last**: 6 / 5
     - **Last consolidated**: never (total runs: 0)
     "
@@ -400,10 +398,9 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
 
     ## Store Health
 
-    - Project memories: 1 total (1 active, 0 stale, 0 expired, 0 superseded)
+    - Project memories: 1 total
     - User memories: 0 total
     - Project `MEMORY.md`: 3/150 lines, 96/8192 bytes
-    - Preflight checks: 0 newly marked expired
     - Dream state: 6 sessions since last consolidation (last: never)
     - Backup: `<BACKUP_DIR>` (2 files)
 
@@ -458,7 +455,7 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
 
     - **Readiness**: not due
     - **Lock**: locked
-    - **Memories**: 1 active, 0 stale, 0 expired, 0 superseded
+    - **Memories**: 1 project, 0 user
     - **Sessions since last**: 2 / 2
     - **Last consolidated**: never (total runs: 0)
     "
@@ -489,7 +486,7 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
 
     - **Readiness**: 2 sessions since last consolidation (threshold: 2)
     - **Lock**: unlocked
-    - **Memories**: 1 active, 0 stale, 0 expired, 0 superseded
+    - **Memories**: 1 project, 0 user
     - **Sessions since last**: 2 / 2
     - **Last consolidated**: never (total runs: 0)
     "
@@ -502,7 +499,7 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
 
     - **Readiness**: not due
     - **Lock**: unlocked
-    - **Memories**: 1 active, 0 stale, 0 expired, 0 superseded
+    - **Memories**: 1 project, 0 user
     - **Sessions since last**: 2 / 5
     - **Last consolidated**: never (total runs: 0)
     "
@@ -515,11 +512,14 @@ fn hooks_emit_bare_hint_ids_return_camel_case_context_and_increment_dream_sessio
     let store = seed_memory(
         &temp,
         MemoryScope::Project,
-        "Stale Note",
-        "Will be marked stale",
+        "Project Note",
+        "Sample project memory",
     );
     store
-        .invalidate(MemoryScope::Project, "stale-note", MemoryStatus::Stale)
+        .save_dream_state(&DreamState {
+            sessions_since_last: 1,
+            ..DreamState::default()
+        })
         .unwrap();
 
     let mut host = MockHost::spawn(temp.path().to_path_buf(), test_env(&temp));
@@ -545,7 +545,7 @@ fn hooks_emit_bare_hint_ids_return_camel_case_context_and_increment_dream_sessio
     assert_eq!(start_hint["params"]["id"], "session-start");
     assert_eq!(
         start_hint["params"]["text"],
-        "Memory: 1 stale. Run /dream run."
+        "Memory: consolidation due. Run /dream run."
     );
     host.send_json(&json!({
         "jsonrpc": "2.0",
@@ -558,7 +558,8 @@ fn hooks_emit_bare_hint_ids_return_camel_case_context_and_increment_dream_sessio
     let additional_context = start_reply["result"]["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    assert!(additional_context.contains("0 active, 1 stale, and 0 expired memories."));
+    assert!(additional_context.contains("Auto-dream is due"));
+    assert!(additional_context.contains("Run `/dream run` to consolidate."));
 
     host.send_json(&json!({
         "jsonrpc": "2.0",
@@ -578,7 +579,7 @@ fn hooks_emit_bare_hint_ids_return_camel_case_context_and_increment_dream_sessio
     let end_reply = host.recv_json();
     assert_eq!(end_reply["id"], 3);
     assert_eq!(end_reply["result"], json!({}));
-    assert_eq!(store.load_dream_state().unwrap().sessions_since_last, 1);
+    assert_eq!(store.load_dream_state().unwrap().sessions_since_last, 2);
 
     host.send_json(&json!({ "jsonrpc": "2.0", "id": 4, "method": "shutdown" }));
     assert_eq!(host.recv_json()["result"], json!({}));
@@ -688,7 +689,6 @@ fn seed_memory(temp: &TempDir, scope: MemoryScope, name: &str, description: &str
             kind: MemoryKind::Project,
             scope,
             body: format!("Body for {name}.\n"),
-            ttl: None,
             tags: vec!["test".to_owned()],
         })
         .unwrap();

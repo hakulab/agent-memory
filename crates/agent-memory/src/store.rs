@@ -9,9 +9,7 @@ use jiff::Timestamp;
 use crate::error::{Error, Result};
 use crate::fs_util::{FileLock, atomic_create_new, atomic_write, list_markdown_files};
 use crate::markdown::{parse_memory, render_memory, render_memory_md, slugify, validate_slug};
-use crate::model::{
-    Frontmatter, Memory, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, parse_ttl,
-};
+use crate::model::{Frontmatter, Memory, MemoryPatch, MemoryScope, NewMemory};
 use crate::paths::StorePaths;
 use crate::state::{ConsolidateLock, DreamState};
 
@@ -61,7 +59,10 @@ impl Store {
     pub fn create(&self, input: NewMemory) -> Result<Memory> {
         let scope = input.scope;
         let _lock = self.lock_scope(scope)?;
-        let memory = self.create_unlocked(input)?;
+        let memory = build_new_memory(input, Timestamp::now())?;
+        let path = self.paths.memory_file(scope, &memory.slug);
+        let rendered = render_memory(&memory)?;
+        atomic_create_new(&path, rendered.as_bytes(), &memory.slug)?;
         self.rebuild_memory_md_unlocked(scope)?;
         Ok(memory)
     }
@@ -98,18 +99,8 @@ impl Store {
         if let Some(kind) = patch.kind {
             memory.frontmatter.kind = kind;
         }
-        if let Some(status) = patch.status {
-            memory.frontmatter.status = status;
-        }
         if let Some(body) = patch.body {
             memory.body = body;
-        }
-        if let Some(ttl_update) = patch.ttl {
-            if let Some(ttl) = ttl_update {
-                memory.frontmatter.expires_at = Some(compute_expires(now, &ttl)?);
-            } else {
-                memory.frontmatter.expires_at = None;
-            }
         }
         if let Some(tags) = patch.tags {
             memory.frontmatter.tags = tags;
@@ -125,15 +116,20 @@ impl Store {
     /// Deletes a memory file and refreshes `MEMORY.md`.
     pub fn delete(&self, scope: MemoryScope, slug: &str) -> Result<()> {
         let _lock = self.lock_scope(scope)?;
-        self.delete_unlocked(scope, slug)?;
+        validate_slug(slug)?;
+        let path = self.paths.memory_file(scope, slug);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(Error::NotFound {
+                    slug: slug.to_owned(),
+                    scope: Some(scope),
+                });
+            }
+            Err(err) => return Err(err.into()),
+        }
         self.rebuild_memory_md_unlocked(scope)?;
         Ok(())
-    }
-
-    /// Deletes a memory file without refreshing `MEMORY.md`.
-    pub(crate) fn delete_without_rebuild(&self, scope: MemoryScope, slug: &str) -> Result<()> {
-        let _lock = self.lock_scope(scope)?;
-        self.delete_unlocked(scope, slug)
     }
 
     /// Lists all memories in `scope`, sorted by `updated_at DESC, slug ASC`.
@@ -147,66 +143,6 @@ impl Store {
         memories.extend(self.list(MemoryScope::User)?);
         memories.sort_by(Memory::cmp_by_recency);
         Ok(memories)
-    }
-
-    /// Marks `old_slug` as [`MemoryStatus::Superseded`] linked to the replacement slug and creates
-    /// its replacement, returning `(old, new)`.
-    pub fn supersede(
-        &self,
-        scope: MemoryScope,
-        old_slug: &str,
-        replacement: NewMemory,
-    ) -> Result<(Memory, Memory)> {
-        if replacement.scope != scope {
-            let replacement_scope = replacement.scope;
-            return Err(Error::InvalidArgument(format!(
-                "replacement scope `{replacement_scope}` does not match target scope `{scope}`"
-            )));
-        }
-
-        let _lock = self.lock_scope(scope)?;
-        let mut old = self.get(scope, old_slug)?;
-        let now = Timestamp::now();
-        let new_memory = build_new_memory(replacement, now)?;
-
-        old.frontmatter.status = MemoryStatus::Superseded;
-        old.frontmatter.superseded_by = Some(new_memory.slug.clone());
-        old.frontmatter.updated_at = now;
-
-        self.create_memory(&new_memory)?;
-        if let Err(err) = self.write_memory(&old) {
-            let new_path = self.paths.memory_file(scope, &new_memory.slug);
-            _ = fs::remove_file(new_path);
-            return Err(err);
-        }
-        self.rebuild_memory_md_unlocked(scope)?;
-
-        Ok((old, new_memory))
-    }
-
-    /// Sets a non-active `status` on a memory, then refreshes `MEMORY.md`.
-    pub fn invalidate(
-        &self,
-        scope: MemoryScope,
-        slug: &str,
-        status: MemoryStatus,
-    ) -> Result<Memory> {
-        let _lock = self.lock_scope(scope)?;
-        let memory = self.invalidate_at_unlocked(scope, slug, status, Timestamp::now())?;
-        self.rebuild_memory_md_unlocked(scope)?;
-        Ok(memory)
-    }
-
-    /// Sets a non-active `status` with a specific `now` timestamp without refreshing `MEMORY.md`.
-    pub(crate) fn invalidate_at_without_rebuild(
-        &self,
-        scope: MemoryScope,
-        slug: &str,
-        status: MemoryStatus,
-        now: Timestamp,
-    ) -> Result<Memory> {
-        let _lock = self.lock_scope(scope)?;
-        self.invalidate_at_unlocked(scope, slug, status, now)
     }
 
     /// Rebuilds and atomically writes `MEMORY.md` for `scope`.
@@ -234,58 +170,12 @@ impl Store {
         FileLock::acquire_blocking(&self.paths.store_lock_file(scope))
     }
 
-    fn create_unlocked(&self, input: NewMemory) -> Result<Memory> {
-        let memory = build_new_memory(input, Timestamp::now())?;
-        self.create_memory(&memory)?;
-        Ok(memory)
-    }
-
-    fn delete_unlocked(&self, scope: MemoryScope, slug: &str) -> Result<()> {
-        validate_slug(slug)?;
-        let path = self.paths.memory_file(scope, slug);
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Err(Error::NotFound {
-                slug: slug.to_owned(),
-                scope: Some(scope),
-            }),
-            Err(err) => Err(err.into()),
-        }
-    }
-
-    fn invalidate_at_unlocked(
-        &self,
-        scope: MemoryScope,
-        slug: &str,
-        status: MemoryStatus,
-        now: Timestamp,
-    ) -> Result<Memory> {
-        if status == MemoryStatus::Active {
-            return Err(Error::InvalidArgument(
-                "cannot invalidate a memory with active status".to_owned(),
-            ));
-        }
-
-        let mut memory = self.get(scope, slug)?;
-        memory.frontmatter.status = status;
-        memory.frontmatter.updated_at = now;
-
-        self.write_memory(&memory)?;
-        Ok(memory)
-    }
-
     fn rebuild_memory_md_unlocked(&self, scope: MemoryScope) -> Result<PathBuf> {
         let memories = self.scan_memories(scope, true)?;
-        let rendered = render_memory_md(&memories, Timestamp::now());
+        let rendered = render_memory_md(&memories);
         let path = self.paths.memory_md(scope);
         atomic_write(&path, rendered.as_bytes())?;
         Ok(path)
-    }
-
-    fn create_memory(&self, memory: &Memory) -> Result<()> {
-        let path = self.paths.memory_file(memory.scope, &memory.slug);
-        let rendered = render_memory(memory)?;
-        atomic_create_new(&path, rendered.as_bytes(), &memory.slug)
     }
 
     fn write_memory(&self, memory: &Memory) -> Result<()> {
@@ -319,20 +209,12 @@ fn build_new_memory(input: NewMemory, now: Timestamp) -> Result<Memory> {
     let slug = input.slug.unwrap_or_else(|| slugify(&input.name));
     validate_slug(&slug)?;
 
-    let expires_at = match &input.ttl {
-        Some(ttl) => Some(compute_expires(now, ttl)?),
-        None => None,
-    };
-
     let frontmatter = Frontmatter {
         name: input.name,
         description: input.description,
         kind: input.kind,
-        status: MemoryStatus::Active,
         tags: input.tags,
         updated_at: now,
-        expires_at,
-        superseded_by: None,
     };
 
     Ok(Memory {
@@ -341,12 +223,6 @@ fn build_new_memory(input: NewMemory, now: Timestamp) -> Result<Memory> {
         frontmatter,
         body: input.body,
     })
-}
-
-fn compute_expires(now: Timestamp, ttl: &str) -> Result<Timestamp> {
-    let delta = parse_ttl(ttl)?;
-    now.checked_add(delta)
-        .map_err(|_| Error::InvalidTtl(ttl.to_owned()))
 }
 
 #[cfg(test)]

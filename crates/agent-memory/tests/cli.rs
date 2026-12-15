@@ -16,19 +16,17 @@ fn resolve_and_status_are_readonly_and_do_not_create_dirs_or_cache() {
 
     let resolved = parse_json(&env.cmd(&["--json", "resolve"]));
     let status = parse_json(&env.cmd(&["--json", "status"]));
-    let gc_dry = parse_json(&env.cmd(&["--json", "gc", "--dry-run"]));
 
     assert!(resolved["project_key"]["raw"].is_string());
     assert_eq!(status["project"]["total"], 0);
     assert_eq!(status["user"]["total"], 0);
     assert_eq!(status["cache_db"]["exists"], false);
-    assert_eq!(gc_dry["marked_expired"], 0);
     assert!(!env.project_store().exists());
     assert!(!env.cache_dir().exists());
 }
 
 #[test]
-fn write_read_list_supersede_and_delete_lifecycle() {
+fn write_read_list_and_delete_lifecycle() {
     let env = TestEnv::new();
 
     let created = parse_json(&env.cmd_with_stdin(
@@ -56,15 +54,8 @@ fn write_read_list_supersede_and_delete_lifecycle() {
         "build-rules",
         "--description",
         "Updated rule",
-        "--ttl",
-        "7d",
     ]));
     assert_eq!(updated["frontmatter"]["description"], "Updated rule");
-    assert!(updated["frontmatter"]["expires_at"].is_string());
-
-    let cleared =
-        parse_json(&env.cmd(&["--json", "write", "--slug", "build-rules", "--clear-ttl"]));
-    assert!(cleared["frontmatter"].get("expires_at").is_none());
 
     let raw_out = env.cmd(&["read", "build-rules", "--raw"]);
     assert!(raw_out.status.success());
@@ -100,29 +91,12 @@ fn write_read_list_supersede_and_delete_lifecycle() {
     let listed = parse_json(&env.cmd(&["--json", "list", "--scope", "project", "--tag", "ci"]));
     assert_eq!(listed.as_array().unwrap().len(), 1);
 
-    let superseded = parse_json(&env.cmd(&[
-        "--json",
-        "supersede",
-        "build-rules",
-        "--name",
-        "Build Rules V2",
-        "--description",
-        "Replacement rule",
-        "--body",
-        "Use nix develop -c run-hooks.\n",
-    ]));
-    assert_eq!(
-        superseded["superseded"]["frontmatter"]["status"],
-        "superseded"
-    );
-    assert_eq!(superseded["replacement"]["slug"], "build-rules-v2");
-
-    let deleted = parse_json(&env.cmd(&["--json", "delete", "build-rules-v2"]));
+    let deleted = parse_json(&env.cmd(&["--json", "delete", "build-rules"]));
     assert_eq!(deleted["deleted"], true);
 }
 
 #[test]
-fn search_index_and_gc_end_to_end() {
+fn search_and_index_end_to_end() {
     let env = TestEnv::new();
 
     parse_json(&env.cmd(&[
@@ -143,21 +117,6 @@ fn search_index_and_gc_end_to_end() {
     let hits = parse_json(&env.cmd(&["--json", "search", "entry_point"]));
     assert_eq!(hits.as_array().unwrap().len(), 1);
     assert_eq!(hits[0]["slug"], "entry-point");
-
-    parse_json(&env.cmd(&[
-        "--json",
-        "supersede",
-        "entry-point",
-        "--name",
-        "Entry Point V2",
-        "--description",
-        "Updated entry point",
-        "--body",
-        "Located in src/main.rs.\n",
-    ]));
-
-    let gc_prune = parse_json(&env.cmd(&["--json", "gc", "--prune"]));
-    assert_eq!(gc_prune["deleted"], 1);
 }
 
 #[test]
@@ -232,21 +191,6 @@ fn invalid_write_create_does_not_create_store_directories() {
 }
 
 #[test]
-fn gc_include_stale_requires_prune_or_older_than() {
-    let env = TestEnv::new();
-
-    let rejected = env.cmd(&["gc", "--include-stale"]);
-    let with_older_than = env.cmd(&["gc", "--older-than", "30d", "--include-stale", "--dry-run"]);
-    let with_prune = env.cmd(&["gc", "--prune", "--include-stale", "--dry-run"]);
-
-    assert_eq!(rejected.status.code(), Some(2));
-    assert!(String::from_utf8_lossy(&rejected.stderr).contains("--prune"));
-    assert!(with_older_than.status.success());
-    assert!(with_prune.status.success());
-    assert!(!env.project_store().exists());
-}
-
-#[test]
 fn serve_mcp_handles_stdio_session_end_to_end() {
     let env = TestEnv::new();
     let mut child = env.spawn_piped(&["serve", "--mcp"]);
@@ -284,7 +228,7 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
             "memory_list",
             "memory_read",
             "memory_write",
-            "memory_supersede",
+            "memory_delete",
             "memory_search",
             "memory_index",
         ]
@@ -373,7 +317,7 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
             "memory_list",
             "memory_read",
             "memory_write",
-            "memory_supersede",
+            "memory_delete",
             "memory_search",
             "memory_index",
         ]
@@ -442,10 +386,9 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
 
     ## Store Health
 
-    - Project memories: 1 total (1 active, 0 stale, 0 expired, 0 superseded)
+    - Project memories: 1 total
     - User memories: 0 total
     - Project `MEMORY.md`: 3/150 lines, 109/8192 bytes
-    - Preflight checks: 0 newly marked expired
     - Dream state: 0 sessions since last consolidation (last: never)
     - Backup: `<BACKUP_DIR>` (2 files)
 

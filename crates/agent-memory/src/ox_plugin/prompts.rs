@@ -6,7 +6,6 @@ use std::path::Path;
 use indoc::{formatdoc, writedoc};
 use jiff::Timestamp;
 
-use super::commands::count_all_memories;
 use super::protocol::{
     HookSpecificOutput, PluginConfigInput, PluginHint, PluginHookResult, PromptSection,
     PromptSectionsResult,
@@ -15,16 +14,12 @@ use crate::config::{DreamConfig, load_config};
 use crate::error::Result;
 use crate::hooks::{GateStatus, evaluate_gates};
 use crate::markdown::render_memory_md;
-use crate::model::{MemoryScope, MemoryStatus};
+use crate::model::MemoryScope;
 use crate::paths::{PathEnv, StorePaths};
 use crate::store::Store;
 
-pub(super) fn build_prompt_sections(
-    store: &Store,
-    trusted: bool,
-    now: Timestamp,
-) -> Result<PromptSectionsResult> {
-    let user_md = render_active_scope_index(store, MemoryScope::User, now)?;
+pub(super) fn build_prompt_sections(store: &Store, trusted: bool) -> Result<PromptSectionsResult> {
+    let user_md = render_scope_index(store, MemoryScope::User)?;
     if !trusted {
         let Some(user_index) = user_md else {
             return Ok(PromptSectionsResult {
@@ -45,7 +40,7 @@ pub(super) fn build_prompt_sections(
         });
     }
 
-    let project_md = render_active_scope_index(store, MemoryScope::Project, now)?;
+    let project_md = render_scope_index(store, MemoryScope::Project)?;
     let mut content = String::new();
     if let Some(project_index) = project_md {
         _ = writedoc! {content, "
@@ -62,7 +57,7 @@ pub(super) fn build_prompt_sections(
         "};
     }
     content.push_str(
-        "Use `memory_search` and `memory_read` before repeating discoveries, and `memory_write` or `memory_supersede` to record durable facts.\n",
+        "Use `memory_search` and `memory_read` before repeating discoveries, and `memory_write` or `memory_delete` to manage durable facts.\n",
     );
 
     Ok(PromptSectionsResult {
@@ -73,19 +68,12 @@ pub(super) fn build_prompt_sections(
     })
 }
 
-fn render_active_scope_index(
-    store: &Store,
-    scope: MemoryScope,
-    now: Timestamp,
-) -> Result<Option<String>> {
+fn render_scope_index(store: &Store, scope: MemoryScope) -> Result<Option<String>> {
     let memories = store.list(scope)?;
-    let has_active = memories
-        .iter()
-        .any(|memory| memory.effective_status(now) == MemoryStatus::Active);
-    if !has_active {
+    if memories.is_empty() {
         return Ok(None);
     }
-    Ok(Some(render_memory_md(&memories, now)))
+    Ok(Some(render_memory_md(&memories)))
 }
 
 pub(super) fn handle_session_start(
@@ -98,44 +86,18 @@ pub(super) fn handle_session_start(
     let store = Store::from_paths(paths);
     let dream_state = store.load_dream_state()?;
     let dream_cfg = resolve_dream_config(cwd, store.paths(), env, config)?;
-    let counts = count_all_memories(&store, now)?;
 
     let gates = evaluate_gates(&store, &dream_state, &dream_cfg, now);
-    let due_reason = format_due_reason(&gates);
-    if due_reason.is_none() && counts.stale == 0 && counts.expired == 0 {
+    let Some(reason) = format_due_reason(&gates) else {
         return Ok((PluginHookResult::default(), None));
-    }
-
-    let active = counts.active;
-    let stale = counts.stale;
-    let expired = counts.expired;
-
-    let mut hint_parts = Vec::new();
-    if due_reason.is_some() {
-        hint_parts.push("consolidation due".to_owned());
-    }
-    if stale > 0 {
-        hint_parts.push(format!("{stale} stale"));
-    }
-    if expired > 0 {
-        hint_parts.push(format!("{expired} expired"));
-    }
-    let hint_summary = hint_parts.join(", ");
+    };
 
     let hint = PluginHint {
         id: "session-start".to_owned(),
-        text: format!("Memory: {hint_summary}. Run /dream run."),
+        text: "Memory: consolidation due. Run /dream run.".to_owned(),
         priority: 10,
     };
-
-    let mut context_sentences = vec![format!(
-        "Memory store has {active} active, {stale} stale, and {expired} expired memories."
-    )];
-    if let Some(reason) = due_reason {
-        context_sentences.push(format!("Auto-dream is due ({reason})."));
-    }
-    context_sentences.push("Run `/dream run` to consolidate.".to_owned());
-    let context = context_sentences.join(" ");
+    let context = format!("Auto-dream is due ({reason}). Run `/dream run` to consolidate.");
 
     let result = PluginHookResult {
         hook_specific_output: Some(HookSpecificOutput {

@@ -30,10 +30,6 @@ pub enum Error {
     #[error("invalid frontmatter: {0}")]
     InvalidFrontmatter(String),
 
-    /// TTL string is malformed or overflows.
-    #[error("invalid ttl: {0}")]
-    InvalidTtl(String),
-
     /// CLI or API argument is invalid or ambiguous.
     #[error("invalid argument: {0}")]
     InvalidArgument(String),

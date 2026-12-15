@@ -19,11 +19,11 @@ Check both user-global and project-local locations:
 
 ## Kind and Scope Mapping
 
-| Source Artifact                                     | `agent-memory` `kind` | Default `scope` | Notes                                          |
-| --------------------------------------------------- | --------------------- | --------------- | ---------------------------------------------- |
-| Personal rules in `~/.omp/agent/` or `~/.pi/agent/` | `feedback` or `user`  | `user`          | Use `feedback` for behavioral corrections.     |
-| Project notes in `.omp/`, `.pi/`, or `.agents/`     | `project`             | `project`       | Use `reference` for links to external systems. |
-| Time-bounded task or debugging notes                | `project`             | `project`       | Attach `--ttl`.                                |
+| Source Artifact                                     | `agent-memory` `kind` | Default `scope` | Notes                                                                     |
+| --------------------------------------------------- | --------------------- | --------------- | ------------------------------------------------------------------------- |
+| Personal rules in `~/.omp/agent/` or `~/.pi/agent/` | `feedback` or `user`  | `user`          | Use `feedback` for behavioral corrections.                                |
+| Project notes in `.omp/`, `.pi/`, or `.agents/`     | `project`             | `project`       | Use `reference` for links to external systems.                            |
+| Time-bounded task or debugging notes                | `project`             | `project`       | Record absolute dates in the body so Auto-Dream can prune them once done. |
 
 ## What to Migrate and What to Leave in Place
 

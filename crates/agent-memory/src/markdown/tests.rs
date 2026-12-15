@@ -1,6 +1,7 @@
 //! Unit tests for Markdown frontmatter parsing, rendering, and `MEMORY.md` generation.
 
 use indoc::indoc;
+use jiff::Timestamp;
 
 use super::*;
 use crate::model::MemoryKind;
@@ -65,7 +66,6 @@ fn round_trip_preserves_frontmatter_and_body_horizontal_rules() {
     name: FTS5 Notes
     description: BM25 ranking
     kind: project
-    status: active
     tags:
     - rust
     - sqlite
@@ -96,11 +96,8 @@ fn minimal_frontmatter_omits_empty_optional_fields_and_round_trips() {
             name: "Minimal Note".to_owned(),
             description: "Compact YAML output".to_owned(),
             kind: MemoryKind::User,
-            status: MemoryStatus::Active,
             tags: Vec::new(),
             updated_at: ts,
-            expires_at: None,
-            superseded_by: None,
         },
         body: "Concise body.\n".to_owned(),
     };
@@ -114,7 +111,6 @@ fn minimal_frontmatter_omits_empty_optional_fields_and_round_trips() {
     name: Minimal Note
     description: Compact YAML output
     kind: user
-    status: active
     updated_at: "2026-02-01T10:30:00Z"
     ---
 
@@ -123,11 +119,11 @@ fn minimal_frontmatter_omits_empty_optional_fields_and_round_trips() {
 }
 
 #[test]
-fn parse_memory_defaults_omitted_kind_and_status() {
+fn parse_memory_defaults_omitted_kind() {
     let raw = indoc! {r#"
         ---
         name: Hand-Authored Note
-        description: Omits kind and status
+        description: Omits kind
         updated_at: "2026-02-01T10:30:00Z"
         ---
 
@@ -137,7 +133,6 @@ fn parse_memory_defaults_omitted_kind_and_status() {
     let parsed = parse_memory(MemoryScope::Project, "hand-authored", raw).unwrap();
 
     assert_eq!(parsed.frontmatter.kind, MemoryKind::Project);
-    assert_eq!(parsed.frontmatter.status, MemoryStatus::Active);
     assert_eq!(parsed.body, "Body text.\n");
 }
 
@@ -184,14 +179,14 @@ fn parse_memory_rejects_missing_delimiters_invalid_yaml_and_bad_slug() {
 }
 
 #[test]
-fn render_memory_md_handles_empty_active_list_and_escapes_brackets() {
+fn render_memory_md_handles_empty_list_and_escapes_brackets() {
     let ts: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
 
-    let empty = render_memory_md(&[], ts);
+    let empty = render_memory_md(&[]);
     insta::assert_snapshot!(empty, @"
     # Memory Index
 
-    No active memories.
+    No memories.
     ");
 
     let memory = sample_memory(
@@ -200,7 +195,7 @@ fn render_memory_md_handles_empty_active_list_and_escapes_brackets() {
         "Escape link text",
         ts,
     );
-    let rendered = render_memory_md(&[memory], ts);
+    let rendered = render_memory_md(&[memory]);
     insta::assert_snapshot!(rendered, @r"
     # Memory Index
 
@@ -209,7 +204,7 @@ fn render_memory_md_handles_empty_active_list_and_escapes_brackets() {
 }
 
 #[test]
-fn render_memory_md_filters_sorts_and_enforces_line_cap() {
+fn render_memory_md_sorts_by_recency_and_enforces_line_cap() {
     let base: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
     let mut memories = Vec::new();
     for idx in 0..170 {
@@ -224,26 +219,12 @@ fn render_memory_md_filters_sorts_and_enforces_line_cap() {
         ));
     }
 
-    let mut stale = sample_memory("stale-entry", "Stale", "Should be omitted", base);
-    stale.frontmatter.status = MemoryStatus::Stale;
-    memories.push(stale);
-
-    let mut expired = sample_memory("expired-entry", "Expired", "Should be omitted", base);
-    expired.frontmatter.expires_at = Some(base);
-    memories.push(expired);
-
-    let now = base
-        .checked_add(jiff::SignedDuration::from_secs(500))
-        .unwrap();
-
-    let rendered = render_memory_md(&memories, now);
+    let rendered = render_memory_md(&memories);
 
     assert_eq!(rendered.lines().count(), MAX_MEMORY_MD_LINES);
     assert!(rendered.len() <= MAX_MEMORY_MD_BYTES);
     assert!(rendered.contains("m-169.md"));
-    assert!(!rendered.contains("stale-entry"));
-    assert!(!rendered.contains("expired-entry"));
-    assert!(rendered.ends_with("<!-- truncated: 23 more active memories omitted -->\n"));
+    assert!(rendered.ends_with("<!-- truncated: 23 more memories omitted -->\n"));
 }
 
 #[test]
@@ -254,7 +235,7 @@ fn render_memory_md_enforces_byte_cap_with_multibyte_utf8() {
         .map(|idx| sample_memory(&format!("utf8-{idx:02}"), "UTF-8 Entry", &long_desc, ts))
         .collect();
 
-    let rendered = render_memory_md(&memories, ts);
+    let rendered = render_memory_md(&memories);
 
     assert!(rendered.len() <= MAX_MEMORY_MD_BYTES);
     assert!(rendered.lines().count() <= MAX_MEMORY_MD_LINES);
@@ -269,11 +250,8 @@ fn sample_memory(slug: &str, name: &str, description: &str, updated_at: Timestam
             name: name.to_owned(),
             description: description.to_owned(),
             kind: MemoryKind::Project,
-            status: MemoryStatus::Active,
             tags: vec!["rust".to_owned(), "sqlite".to_owned()],
             updated_at,
-            expires_at: None,
-            superseded_by: None,
         },
         body: indoc! {"
             # Notes

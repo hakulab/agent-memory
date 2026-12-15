@@ -15,10 +15,10 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use self::handlers::{
-    handle_index, handle_list, handle_read, handle_search, handle_supersede, handle_write,
+    handle_delete, handle_index, handle_list, handle_read, handle_search, handle_write,
 };
 use crate::error::{Error, Result};
-use crate::model::{MemoryKind, MemoryScope, MemoryStatus};
+use crate::model::{MemoryKind, MemoryScope};
 use crate::paths::PathEnv;
 
 /// Declarative specification for a memory tool exposed to agent hosts.
@@ -122,17 +122,6 @@ struct ListToolArgs {
     scope: ScopeFilter,
     /// Filter by memory kind.
     kind: Option<MemoryKind>,
-    /// Filter by exact effective status.
-    status: Option<MemoryStatus>,
-    /// Include stale memories when status is not specified.
-    #[serde(default)]
-    include_stale: bool,
-    /// Include superseded memories when status is not specified.
-    #[serde(default)]
-    include_superseded: bool,
-    /// Include expired memories when status is not specified.
-    #[serde(default)]
-    include_expired: bool,
     /// Maximum number of memories to return.
     limit: Option<usize>,
 }
@@ -159,11 +148,6 @@ struct WriteToolArgs {
     scope: Option<MemoryScope>,
     /// Markdown body content.
     body: Option<String>,
-    /// Expiration duration such as 24h, 7d, or 2w.
-    ttl: Option<String>,
-    /// Remove expiration when updating an existing memory.
-    #[serde(default)]
-    clear_ttl: bool,
     /// Tags attached to the memory.
     tags: Option<Vec<String>>,
     /// Update an existing memory with the same slug instead of failing.
@@ -172,26 +156,11 @@ struct WriteToolArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-struct SupersedeToolArgs {
-    /// Slug of the existing memory to supersede.
-    old_slug: String,
-    /// Scope containing the memory to supersede. Defaults to `project`.
+struct DeleteToolArgs {
+    /// Memory slug to delete.
+    slug: String,
+    /// Optional scope when the slug exists in both scopes.
     scope: Option<MemoryScope>,
-    /// Replacement slug. Derived from name when omitted.
-    slug: Option<String>,
-    /// Title of the replacement memory.
-    name: String,
-    /// Short summary of the replacement memory.
-    description: String,
-    /// Category of the replacement memory. Defaults to `project`.
-    kind: Option<MemoryKind>,
-    /// Markdown body of the replacement memory.
-    body: Option<String>,
-    /// Optional expiration duration such as 7d or 2w.
-    ttl: Option<String>,
-    /// Tags attached to the replacement memory.
-    #[serde(default)]
-    tags: Vec<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -206,15 +175,6 @@ struct SearchToolArgs {
     /// Require all listed tags to be present.
     #[serde(default)]
     tags: Vec<String>,
-    /// Include stale memories in results.
-    #[serde(default)]
-    include_stale: bool,
-    /// Include superseded memories in results.
-    #[serde(default)]
-    include_superseded: bool,
-    /// Include expired memories in results.
-    #[serde(default)]
-    include_expired: bool,
     /// Maximum number of hits to return.
     limit: Option<usize>,
 }
@@ -234,7 +194,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
             name: "memory_list",
-            description: "List memories filtered by scope, kind, and status.",
+            description: "List memories filtered by scope and kind.",
             display_arg: Some("scope"),
             input_schema: input_schema::<ListToolArgs>(),
         },
@@ -251,10 +211,10 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             input_schema: input_schema::<WriteToolArgs>(),
         },
         ToolSpec {
-            name: "memory_supersede",
-            description: "Mark an existing memory superseded and create its linked replacement, then sync the search index.",
-            display_arg: Some("old_slug"),
-            input_schema: input_schema::<SupersedeToolArgs>(),
+            name: "memory_delete",
+            description: "Delete a memory by slug, rebuild MEMORY.md, and sync the search index.",
+            display_arg: Some("slug"),
+            input_schema: input_schema::<DeleteToolArgs>(),
         },
         ToolSpec {
             name: "memory_search",
@@ -293,9 +253,9 @@ pub fn dispatch(
             let parsed: WriteToolArgs = parse_args(args)?;
             handle_write(ctx, parsed)
         }
-        "memory_supersede" => {
-            let parsed: SupersedeToolArgs = parse_args(args)?;
-            Ok(wrap_runtime(handle_supersede(ctx, parsed)))
+        "memory_delete" => {
+            let parsed: DeleteToolArgs = parse_args(args)?;
+            Ok(wrap_runtime(handle_delete(ctx, &parsed)))
         }
         "memory_search" => {
             let parsed: SearchToolArgs = parse_args(args)?;

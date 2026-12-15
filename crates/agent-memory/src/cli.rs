@@ -10,7 +10,7 @@ use clap::{ArgGroup, Args, CommandFactory as _, Parser, Subcommand, ValueEnum};
 
 use crate::error::Result;
 use crate::hooks::{HookEvent, HookHarness};
-use crate::model::{MemoryKind, MemoryScope, MemoryStatus};
+use crate::model::{MemoryKind, MemoryScope};
 use crate::paths::{PathEnv, StorePaths};
 
 /// Command-line interface for `agent-memory`.
@@ -52,17 +52,14 @@ pub enum Command {
     /// Resolve and display store and cache paths without creating directories.
     Resolve,
 
-    /// List memories with optional scope, kind, status, and tag filters.
+    /// List memories with optional scope, kind, and tag filters.
     List(ListArgs),
 
     /// Read a single memory by slug.
     Read(ReadArgs),
 
-    /// Create or update a memory entry (updating preserves an existing `stale` status).
+    /// Create or update a memory entry.
     Write(WriteArgs),
-
-    /// Mark an existing memory superseded and create its replacement.
-    Supersede(SupersedeArgs),
 
     /// Delete a memory entry by slug.
     Delete(DeleteArgs),
@@ -72,9 +69,6 @@ pub enum Command {
 
     /// Synchronize or rebuild the SQLite search index and optional `MEMORY.md`.
     Index(IndexArgs),
-
-    /// Mark expired memories and optionally prune inactive entries.
-    Gc(GcArgs),
 
     /// Run consolidation preflight (`--preflight`) or record completion (`--complete`).
     Dream(DreamArgs),
@@ -125,26 +119,6 @@ impl From<KindArg> for MemoryKind {
     }
 }
 
-/// CLI status argument mapping to [`MemoryStatus`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-pub enum StatusArg {
-    Active,
-    Stale,
-    Superseded,
-    Expired,
-}
-
-impl From<StatusArg> for MemoryStatus {
-    fn from(value: StatusArg) -> Self {
-        match value {
-            StatusArg::Active => Self::Active,
-            StatusArg::Stale => Self::Stale,
-            StatusArg::Superseded => Self::Superseded,
-            StatusArg::Expired => Self::Expired,
-        }
-    }
-}
-
 /// Arguments for `agent-memory list`.
 #[derive(Debug, Args)]
 pub struct ListArgs {
@@ -155,14 +129,6 @@ pub struct ListArgs {
     /// Filter memories by knowledge kind.
     #[arg(long, value_enum)]
     pub kind: Option<KindArg>,
-
-    /// Filter memories by effective lifecycle status.
-    #[arg(long, value_enum)]
-    pub status: Option<StatusArg>,
-
-    /// Include expired memories when no explicit status filter is set.
-    #[arg(long)]
-    pub include_expired: bool,
 
     /// Require memories to carry every specified tag (repeatable).
     #[arg(long = "tag", value_name = "TAG")]
@@ -184,7 +150,7 @@ pub struct ReadArgs {
     pub raw: bool,
 }
 
-/// Arguments for `agent-memory write` (updating preserves an existing `stale` status).
+/// Arguments for `agent-memory write`.
 #[derive(Debug, Args)]
 pub struct WriteArgs {
     /// Explicit memory slug (derived from `--name` when omitted).
@@ -207,14 +173,6 @@ pub struct WriteArgs {
     #[arg(long, value_enum, default_value_t = ScopeArg::Project)]
     pub scope: ScopeArg,
 
-    /// Relative expiration duration such as `7d` or `24h`.
-    #[arg(long, conflicts_with = "clear_ttl")]
-    pub ttl: Option<String>,
-
-    /// Remove any existing expiration TTL when updating a memory.
-    #[arg(long)]
-    pub clear_ttl: bool,
-
     /// Tag to attach to the memory (repeatable, replaces existing tags on update).
     #[arg(long = "tag", value_name = "TAG")]
     pub tags: Vec<String>,
@@ -224,49 +182,6 @@ pub struct WriteArgs {
     pub body: Option<String>,
 
     /// Read the Markdown body from a file path (or `-` for stdin).
-    #[arg(long, value_name = "PATH", conflicts_with = "body")]
-    pub body_file: Option<PathBuf>,
-}
-
-/// Arguments for `agent-memory supersede`.
-#[derive(Debug, Args)]
-pub struct SupersedeArgs {
-    /// Slug of the existing memory to mark superseded.
-    pub old_slug: String,
-
-    /// Scope containing the existing and replacement memories.
-    #[arg(long, value_enum, default_value_t = ScopeArg::Project)]
-    pub scope: ScopeArg,
-
-    /// Explicit slug for the replacement memory (derived from `--name` when omitted).
-    #[arg(long)]
-    pub slug: Option<String>,
-
-    /// Human-readable title for the replacement memory.
-    #[arg(long)]
-    pub name: String,
-
-    /// Short one-line summary for the replacement memory.
-    #[arg(long)]
-    pub description: String,
-
-    /// Memory kind for the replacement memory.
-    #[arg(long, value_enum, default_value_t = KindArg::Project)]
-    pub kind: KindArg,
-
-    /// Relative expiration duration for the replacement memory.
-    #[arg(long)]
-    pub ttl: Option<String>,
-
-    /// Tag to attach to the replacement memory (repeatable).
-    #[arg(long = "tag", value_name = "TAG")]
-    pub tags: Vec<String>,
-
-    /// Inline Markdown body text for the replacement memory.
-    #[arg(long, conflicts_with = "body_file")]
-    pub body: Option<String>,
-
-    /// Read the replacement Markdown body from a file path (or `-` for stdin).
     #[arg(long, value_name = "PATH", conflicts_with = "body")]
     pub body_file: Option<PathBuf>,
 }
@@ -300,18 +215,6 @@ pub struct SearchArgs {
     #[arg(long = "tag", value_name = "TAG")]
     pub tags: Vec<String>,
 
-    /// Include stale memories in search results.
-    #[arg(long)]
-    pub include_stale: bool,
-
-    /// Include superseded memories in search results.
-    #[arg(long)]
-    pub include_superseded: bool,
-
-    /// Include expired memories in search results.
-    #[arg(long)]
-    pub include_expired: bool,
-
     /// Maximum number of search hits to return.
     #[arg(long)]
     pub limit: Option<usize>,
@@ -327,34 +230,6 @@ pub struct IndexArgs {
     /// Also regenerate `MEMORY.md` index files for both scopes.
     #[arg(long)]
     pub memory_md: bool,
-}
-
-/// Arguments for `agent-memory gc`.
-#[derive(Debug, Args)]
-#[command(group(
-    ArgGroup::new("prune_mode")
-        .multiple(true)
-))]
-pub struct GcArgs {
-    /// Limit garbage collection to a single scope.
-    #[arg(long, value_enum)]
-    pub scope: Option<ScopeArg>,
-
-    /// Delete expired and superseded memories.
-    #[arg(long, group = "prune_mode")]
-    pub prune: bool,
-
-    /// Prune inactive memories older than this duration (such as `30d`).
-    #[arg(long, value_name = "TTL", group = "prune_mode")]
-    pub older_than: Option<String>,
-
-    /// Also delete stale memories when pruning (requires `--prune` or `--older-than`).
-    #[arg(long, requires = "prune_mode")]
-    pub include_stale: bool,
-
-    /// Report planned actions without mutating files on disk.
-    #[arg(long)]
-    pub dry_run: bool,
 }
 
 /// Arguments for `agent-memory dream`.
@@ -377,7 +252,7 @@ pub struct DreamArgs {
     #[arg(long)]
     pub dry_run: bool,
 
-    /// Limit preflight backup and GC checks to a single memory scope.
+    /// Limit preflight backup to a single memory scope.
     #[arg(long, value_enum)]
     pub scope: Option<ScopeArg>,
 }
@@ -478,11 +353,9 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::List(args) => commands::list(&ctx, &args),
         Command::Read(args) => commands::read(&ctx, args),
         Command::Write(args) => commands::write(&ctx, args),
-        Command::Supersede(args) => commands::supersede(&ctx, args),
         Command::Delete(args) => commands::delete(&ctx, args),
         Command::Search(args) => commands::search(&ctx, args),
         Command::Index(args) => commands::index(&ctx, &args),
-        Command::Gc(args) => commands::gc(&ctx, &args),
         Command::Dream(args) => commands::dream(&ctx, &args),
         Command::Hook(args) => commands::hook(&ctx, &args),
         Command::Status => commands::status(&ctx),

@@ -3,13 +3,11 @@
 use std::fmt::Write as _;
 
 use indoc::{formatdoc, writedoc};
-use jiff::Timestamp;
 use serde::Serialize;
 
-use crate::cli::commands::{DeleteOutput, IndexOutput, ScopeStatus, StatusOutput, SupersedeOutput};
+use crate::cli::commands::{DeleteOutput, IndexOutput, ScopeStatus, StatusOutput};
 use crate::dream::DreamPreflightReport;
 use crate::error::Result;
-use crate::gc::{GcAction, GcReport};
 use crate::hooks::{HookOutcome, format_hook_output};
 use crate::index::SearchHit;
 use crate::model::Memory;
@@ -56,7 +54,7 @@ pub(super) fn format_resolve(paths: &StorePaths) -> String {
     "}
 }
 
-pub(super) fn format_list(memories: &[Memory], now: Timestamp) -> String {
+pub(super) fn format_list(memories: &[Memory]) -> String {
     if memories.is_empty() {
         return "No memories found.\n".to_owned();
     }
@@ -67,25 +65,20 @@ pub(super) fn format_list(memories: &[Memory], now: Timestamp) -> String {
         let slug = &memory.slug;
         let scope = memory.scope;
         let kind = fm.kind;
-        let eff = memory.effective_status(now);
         let name = &fm.name;
         let description = &fm.description;
-        _ = writeln!(
-            out,
-            "{slug}  [{scope}|{kind}|{eff}]  {name} - {description}"
-        );
+        _ = writeln!(out, "{slug}  [{scope}|{kind}]  {name} - {description}");
     }
     out
 }
 
-pub(super) fn format_read(memory: &Memory, now: Timestamp) -> String {
+pub(super) fn format_read(memory: &Memory) -> String {
     let fm = &memory.frontmatter;
     let slug = &memory.slug;
     let name = &fm.name;
     let description = &fm.description;
     let scope = memory.scope;
     let kind = fm.kind;
-    let eff = memory.effective_status(now);
     let updated_at = fm.updated_at;
     let mut out = formatdoc! {"
         slug:        {slug}
@@ -93,15 +86,11 @@ pub(super) fn format_read(memory: &Memory, now: Timestamp) -> String {
         description: {description}
         scope:       {scope}
         kind:        {kind}
-        status:      {eff}
         updated_at:  {updated_at}
     "};
     if !fm.tags.is_empty() {
         let tags = fm.tags.join(", ");
         _ = writeln!(out, "tags:        {tags}");
-    }
-    if let Some(expires_at) = fm.expires_at {
-        _ = writeln!(out, "expires_at:  {expires_at}");
     }
     if !memory.body.is_empty() {
         out.push('\n');
@@ -117,13 +106,6 @@ pub(super) fn format_write(memory: &Memory) -> String {
     let slug = &memory.slug;
     let scope = memory.scope;
     format!("wrote {slug} ({scope})\n")
-}
-
-pub(super) fn format_supersede(out: &SupersedeOutput) -> String {
-    let old_slug = &out.superseded.slug;
-    let new_slug = &out.replacement.slug;
-    let scope = out.replacement.scope;
-    format!("superseded {old_slug} -> {new_slug} ({scope})\n")
 }
 
 pub(super) fn format_delete(out: &DeleteOutput) -> String {
@@ -142,13 +124,12 @@ pub(super) fn format_search(hits: &[SearchHit]) -> String {
         let slug = &hit.slug;
         let scope = hit.scope;
         let kind = hit.kind;
-        let status = hit.status;
         let hit_score = hit.score;
         let name = &hit.name;
         let description = &hit.description;
         _ = writeln!(
             out,
-            "{slug}  [{scope}|{kind}|{status}]  ({hit_score:.2})  {name} - {description}"
+            "{slug}  [{scope}|{kind}]  ({hit_score:.2})  {name} - {description}"
         );
         if let Some(snippet) = &hit.snippet {
             _ = writeln!(out, "  {snippet}");
@@ -176,31 +157,10 @@ pub(super) fn format_index(out: &IndexOutput) -> String {
     buf
 }
 
-pub(super) fn format_gc(report: &GcReport) -> String {
-    let marked_expired = report.marked_expired;
-    let deleted = report.deleted;
-    let dry_run = report.dry_run;
-    let mut out =
-        format!("gc: marked_expired={marked_expired} deleted={deleted} dry_run={dry_run}\n");
-    for entry in &report.entries {
-        let action = match entry.action {
-            GcAction::MarkedExpired => "marked_expired",
-            GcAction::Deleted => "deleted",
-        };
-        let slug = &entry.slug;
-        let scope = entry.scope;
-        _ = writeln!(out, "  {slug} ({scope}): {action}");
-    }
-    out
-}
-
 pub(super) fn format_dream_preflight(report: &DreamPreflightReport) -> String {
     let dry_run = report.dry_run;
     let lock_acquired = report.lock_acquired;
-    let gc_expired = report.gc.marked_expired;
-    let mut out = format!(
-        "dream-preflight: dry_run={dry_run} lock_acquired={lock_acquired} gc_expired={gc_expired}\n"
-    );
+    let mut out = format!("dream-preflight: dry_run={dry_run} lock_acquired={lock_acquired}\n");
     if let Some(backup) = &report.backup {
         let dir = backup.backup_dir.display();
         let files_copied = backup.files_copied;
@@ -260,11 +220,6 @@ fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
 
 fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
     let total = scope.total;
-    let active = scope.by_status.active;
-    let stale = scope.by_status.stale;
-    let superseded = scope.by_status.superseded;
-    let expired = scope.by_status.expired;
-    let unmarked_expired = scope.expired_unmarked;
     let user = scope.by_kind.user;
     let feedback = scope.by_kind.feedback;
     let project = scope.by_kind.project;
@@ -275,7 +230,7 @@ fn write_scope_status(out: &mut String, label: &str, scope: &ScopeStatus) {
     let bytes = scope.memory_md.bytes;
     let max_bytes = scope.memory_md.max_bytes;
     _ = writedoc! {out, "
-        {label}: total={total} (active={active} stale={stale} superseded={superseded} expired={expired} unmarked_expired={unmarked_expired})
+        {label}: total={total}
           kinds: user={user} feedback={feedback} project={project} reference={reference}
           MEMORY.md: exists={exists} lines={lines}/{max_lines} bytes={bytes}/{max_bytes}
     "};

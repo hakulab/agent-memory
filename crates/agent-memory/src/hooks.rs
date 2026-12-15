@@ -9,7 +9,6 @@ use serde_json::{Value, json};
 
 use crate::config::{Config, DreamConfig};
 use crate::error::{Error, Result};
-use crate::model::StatusCounts;
 use crate::state::DreamState;
 use crate::store::Store;
 
@@ -112,8 +111,6 @@ pub struct HookOutcome {
     pub harness: HookHarness,
     pub event: HookEvent,
     pub gates: GateStatus,
-    pub stale_count: usize,
-    pub expired_count: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nudge: Option<String>,
 }
@@ -169,23 +166,12 @@ pub fn handle_hook(
     }
 
     let gates = evaluate_gates(store, &dream_state, &config.dream, now);
-
-    let (stale_count, expired_count) = if event == HookEvent::SessionStart {
-        count_stale_and_expired(store, now)?
-    } else {
-        (0, 0)
-    };
-
-    let nudge = gates
-        .should_dream
-        .then(|| build_nudge(event, &gates, stale_count, expired_count));
+    let nudge = gates.should_dream.then(|| build_nudge(&gates));
 
     Ok(HookOutcome {
         harness,
         event,
         gates,
-        stale_count,
-        expired_count,
         nudge,
     })
 }
@@ -235,27 +221,10 @@ fn is_consolidate_lock_free(store: &Store) -> bool {
     store.try_lock_consolidate().is_ok()
 }
 
-fn count_stale_and_expired(store: &Store, now: Timestamp) -> Result<(usize, usize)> {
-    let counts = StatusCounts::from_memories(&store.list_all()?, now);
-    Ok((counts.stale, counts.expired))
-}
-
-fn build_nudge(
-    event: HookEvent,
-    gates: &GateStatus,
-    stale_count: usize,
-    expired_count: usize,
-) -> String {
+fn build_nudge(gates: &GateStatus) -> String {
     let sessions = gates.sessions_since_last;
-    let detail = if event == HookEvent::SessionStart && (stale_count > 0 || expired_count > 0) {
-        format!(
-            "{sessions} sessions since last dream, {stale_count} stale, {expired_count} expired"
-        )
-    } else {
-        format!("{sessions} sessions since last dream")
-    };
     format!(
-        "Memory consolidation is due ({detail}). Run `agent-memory dream --preflight` to self-clean, merge duplicates, and prune outdated notes."
+        "Memory consolidation is due ({sessions} sessions since last dream). Run `agent-memory dream --preflight` to self-clean, merge duplicates, and prune outdated notes."
     )
 }
 
@@ -264,7 +233,6 @@ mod tests {
     use jiff::SignedDuration;
 
     use super::*;
-    use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory};
     use crate::test_support::test_store;
 
     #[test]
@@ -335,50 +303,19 @@ mod tests {
     }
 
     #[test]
-    fn handle_hook_increments_on_session_end_and_counts_health_on_session_start() {
+    fn handle_hook_increments_on_session_end_and_nudges_when_gates_pass() {
         let (_temp, store) = test_store();
         let mut config = Config::default();
         config.dream.min_sessions = 2;
 
-        store
-            .create(NewMemory {
-                slug: Some("stale-note".to_owned()),
-                name: "Stale Note".to_owned(),
-                description: "Marked stale".to_owned(),
-                kind: MemoryKind::Project,
-                scope: MemoryScope::Project,
-                body: "Body.\n".to_owned(),
-                ttl: None,
-                tags: Vec::new(),
-            })
-            .unwrap();
-        store
-            .invalidate(MemoryScope::Project, "stale-note", MemoryStatus::Stale)
-            .unwrap();
-
-        store
-            .create(NewMemory {
-                slug: Some("short-note".to_owned()),
-                name: "Short Note".to_owned(),
-                description: "Expires soon".to_owned(),
-                kind: MemoryKind::Project,
-                scope: MemoryScope::Project,
-                body: "Body.\n".to_owned(),
-                ttl: Some("1h".to_owned()),
-                tags: Vec::new(),
-            })
-            .unwrap();
-
-        let future = Timestamp::now()
-            .checked_add(SignedDuration::from_secs(7_200))
-            .unwrap();
+        let now: Timestamp = "2026-04-10T12:00:00Z".parse().unwrap();
 
         let first_end = handle_hook(
             &store,
             &config,
             HookHarness::Claude,
             HookEvent::SessionEnd,
-            future,
+            now,
         )
         .unwrap();
         assert_eq!(first_end.gates.sessions_since_last, 1);
@@ -386,8 +323,7 @@ mod tests {
         assert!(first_end.nudge.is_none());
         assert_eq!(format_hook_output(&first_end).unwrap(), "");
 
-        let stop =
-            handle_hook(&store, &config, HookHarness::Codex, HookEvent::Stop, future).unwrap();
+        let stop = handle_hook(&store, &config, HookHarness::Codex, HookEvent::Stop, now).unwrap();
         assert_eq!(stop.gates.sessions_since_last, 1);
 
         let second_end = handle_hook(
@@ -395,7 +331,7 @@ mod tests {
             &config,
             HookHarness::Claude,
             HookEvent::SessionEnd,
-            future,
+            now,
         )
         .unwrap();
         assert_eq!(second_end.gates.sessions_since_last, 2);
@@ -414,13 +350,11 @@ mod tests {
             &config,
             HookHarness::Generic,
             HookEvent::SessionStart,
-            future,
+            now,
         )
         .unwrap();
-        assert_eq!(start.stale_count, 1);
-        assert_eq!(start.expired_count, 1);
         let plain_out = format_hook_output(&start).unwrap();
-        assert!(plain_out.contains("1 stale, 1 expired"));
+        assert!(plain_out.contains("2 sessions since last dream"));
     }
 
     #[test]
@@ -485,8 +419,6 @@ mod tests {
                 harness,
                 event: HookEvent::SessionEnd,
                 gates: base_gates.clone(),
-                stale_count: 0,
-                expired_count: 0,
                 nudge: maybe_nudge.clone(),
             };
 

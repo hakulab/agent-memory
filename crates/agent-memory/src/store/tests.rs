@@ -28,28 +28,16 @@ fn crud_lifecycle_updates_files_and_memory_md() {
             "cache-policy",
             MemoryPatch {
                 description: Some("Updated cache policy".to_owned()),
-                ttl: Some(Some("7d".to_owned())),
+                tags: Some(vec!["cache".to_owned()]),
                 ..MemoryPatch::default()
             },
         )
         .unwrap();
     assert_eq!(updated.frontmatter.description, "Updated cache policy");
-    assert!(updated.frontmatter.expires_at.is_some());
-
-    let cleared_ttl = store
-        .update(
-            MemoryScope::Project,
-            "cache-policy",
-            MemoryPatch {
-                ttl: Some(None),
-                ..MemoryPatch::default()
-            },
-        )
-        .unwrap();
-    assert_eq!(cleared_ttl.frontmatter.expires_at, None);
+    assert_eq!(updated.frontmatter.tags, vec!["cache"]);
 
     let fetched = store.get(MemoryScope::Project, "cache-policy").unwrap();
-    assert_eq!(fetched, cleared_ttl);
+    assert_eq!(fetched, updated);
 
     store.delete(MemoryScope::Project, "cache-policy").unwrap();
     assert!(matches!(
@@ -71,71 +59,6 @@ fn crud_lifecycle_updates_files_and_memory_md() {
             .unwrap()
             .contains("cache-policy.md")
     );
-}
-
-#[test]
-fn supersede_links_old_and_new_memories_and_hides_old_from_index() {
-    let (_temp, store) = test_store();
-    let original = store
-        .create(new_memory("Old Rule", MemoryScope::Project))
-        .unwrap();
-
-    let (superseded, replacement) = store
-        .supersede(
-            MemoryScope::Project,
-            &original.slug,
-            new_memory("New Rule", MemoryScope::Project),
-        )
-        .unwrap();
-
-    assert_eq!(superseded.frontmatter.status, MemoryStatus::Superseded);
-    assert_eq!(
-        superseded.frontmatter.superseded_by.as_deref(),
-        Some(replacement.slug.as_str())
-    );
-    assert_eq!(replacement.frontmatter.superseded_by, None);
-
-    let index = fs::read_to_string(store.paths().memory_md(MemoryScope::Project)).unwrap();
-    assert!(!index.contains("old-rule.md"));
-    assert!(index.contains("new-rule.md"));
-}
-
-#[test]
-fn supersede_rejects_mismatched_replacement_scope() {
-    let (_temp, store) = test_store();
-    let original = store
-        .create(new_memory("Scoped Rule", MemoryScope::Project))
-        .unwrap();
-
-    let result = store.supersede(
-        MemoryScope::Project,
-        &original.slug,
-        new_memory("Cross Scope Rule", MemoryScope::User),
-    );
-
-    assert!(matches!(result, Err(Error::InvalidArgument(_))));
-}
-
-#[test]
-fn invalidate_updates_stale_across_scopes_and_rejects_active_status() {
-    let (_temp, store) = test_store();
-    store
-        .create(new_memory("Project Note", MemoryScope::Project))
-        .unwrap();
-    store
-        .create(new_memory("User Preference", MemoryScope::User))
-        .unwrap();
-
-    let invalidated = store
-        .invalidate(MemoryScope::Project, "project-note", MemoryStatus::Stale)
-        .unwrap();
-    let all = store.list_all().unwrap();
-
-    assert_eq!(invalidated.frontmatter.status, MemoryStatus::Stale);
-    assert_eq!(all.len(), 2);
-
-    let rejected = store.invalidate(MemoryScope::Project, "project-note", MemoryStatus::Active);
-    assert!(matches!(rejected, Err(Error::InvalidArgument(_))));
 }
 
 #[test]
@@ -246,7 +169,6 @@ fn new_memory(name: &str, scope: MemoryScope) -> NewMemory {
         kind: MemoryKind::Project,
         scope,
         body: format!("Body for {name}\n"),
-        ttl: None,
         tags: vec!["core".to_owned()],
     }
 }
