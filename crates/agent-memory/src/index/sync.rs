@@ -160,7 +160,6 @@ fn upsert_row(
             fm.name,
             fm.description,
             fm.kind.as_str(),
-            tags_text,
             tags_json,
             memory.body,
             updated_at,

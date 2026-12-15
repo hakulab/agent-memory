@@ -458,6 +458,48 @@ fn search_ranks_and_hits_strictly_above_coverage_weighted_or_backfill() {
 }
 
 #[test]
+fn search_or_backfill_credits_connector_subslice_coverage() {
+    let (_temp, store) = test_store();
+    for idx in 0..8 {
+        seed_memory(
+            &store,
+            &format!("filler-{idx}"),
+            "Neutral Note",
+            "Padding",
+            "Routine operational note.\n",
+        );
+    }
+    seed_memory(
+        &store,
+        "path-and-alpha",
+        "Plain Title",
+        "Plain summary",
+        "See crates/agent-memory/src/index/search.rs and alpha.\n",
+    );
+    seed_memory(
+        &store,
+        "alpha-only",
+        "Plain Title",
+        "Plain summary",
+        "Only mentions alpha here.\n",
+    );
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+
+    let hits = index
+        .search(&SearchQuery {
+            text: "search.rs alpha missing".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    let slugs: Vec<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
+
+    assert_eq!(slugs, vec!["path-and-alpha", "alpha-only"]);
+    assert!(hits[0].score > hits[1].score);
+}
+
+#[test]
 fn search_applies_gentle_recency_decay_for_equal_relevance() {
     let (_temp, store) = test_store();
     seed_memory(

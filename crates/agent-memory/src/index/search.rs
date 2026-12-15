@@ -29,8 +29,6 @@ const SEARCH_FTS_SQL: &str = indoc! {"
     WHERE memories_fts MATCH ?1
       AND (?2 IS NULL OR m.scope IN (SELECT value FROM json_each(?2)))
       AND (?3 IS NULL OR m.kind IN (SELECT value FROM json_each(?3)))
-    ORDER BY score DESC, m.updated_at_ms DESC, m.slug ASC
-    LIMIT ?4
 "};
 
 const SEARCH_BROWSE_SQL: &str = indoc! {"
@@ -273,7 +271,7 @@ fn query_fts_rows(
 ) -> Result<Vec<RawFtsRow>> {
     let mut stmt = conn.prepare(SEARCH_FTS_SQL)?;
     let rows = stmt.query_map(
-        params![fts_query, filters.scopes_json, filters.kinds_json, -1_i64],
+        params![fts_query, filters.scopes_json, filters.kinds_json],
         read_fts_row,
     )?;
 
@@ -460,16 +458,30 @@ fn compute_coverage(
     body: &str,
     groups: &[QueryTermGroup],
 ) -> f64 {
+    let tags_text = tags.join(" ");
+    let fields = [
+        meta.name.as_str(),
+        meta.description.as_str(),
+        tags_text.as_str(),
+        body,
+    ];
     let mut doc_tokens = HashSet::new();
-    for field in [&meta.name, &meta.description, &tags.join(" "), body] {
+    for field in fields {
         for token in tokenize::tokenize_for_index(field).split_whitespace() {
             doc_tokens.insert(token.to_owned());
         }
     }
+    let lowered_fields: Vec<String> = fields.iter().map(|field| field.to_lowercase()).collect();
 
     let matched = groups
         .iter()
-        .filter(|group| doc_tokens.contains(&group.raw_term))
+        .filter(|group| {
+            doc_tokens.contains(&group.raw_term)
+                || (group.raw_term.chars().any(tokenize::is_ident_connector)
+                    && lowered_fields
+                        .iter()
+                        .any(|field| field.contains(&group.raw_term)))
+        })
         .count()
         .max(1);
     let matched_f64 = f64::from(u32::try_from(matched).unwrap_or(u32::MAX));

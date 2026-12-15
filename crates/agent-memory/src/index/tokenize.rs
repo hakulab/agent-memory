@@ -216,7 +216,7 @@ fn is_ident_char(ch: char) -> bool {
     !is_cjk(ch) && (ch.is_alphanumeric() || is_ident_connector(ch))
 }
 
-fn is_ident_connector(ch: char) -> bool {
+pub(super) fn is_ident_connector(ch: char) -> bool {
     matches!(ch, '_' | '-' | '/' | ':' | '.')
 }
 

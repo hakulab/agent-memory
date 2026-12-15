@@ -29,7 +29,6 @@ const SCHEMA_SQL: &str = indoc! {"
         name TEXT NOT NULL,
         description TEXT NOT NULL,
         kind TEXT NOT NULL,
-        tags TEXT NOT NULL,
         tags_json TEXT NOT NULL,
         body TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -52,20 +51,19 @@ const SCHEMA_SQL: &str = indoc! {"
 pub(super) const UPSERT_ROW_SQL: &str = indoc! {"
     INSERT INTO memories (
         scope, slug, name, description, kind,
-        tags, tags_json, body,
+        tags_json, body,
         updated_at, updated_at_ms,
         file_mtime_ns, file_size, content_sha256
     ) VALUES (
         ?1, ?2, ?3, ?4, ?5,
-        ?6, ?7, ?8,
-        ?9, ?10,
-        ?11, ?12, ?13
+        ?6, ?7,
+        ?8, ?9,
+        ?10, ?11, ?12
     )
     ON CONFLICT(scope, slug) DO UPDATE SET
         name = excluded.name,
         description = excluded.description,
         kind = excluded.kind,
-        tags = excluded.tags,
         tags_json = excluded.tags_json,
         body = excluded.body,
         updated_at = excluded.updated_at,
