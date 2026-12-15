@@ -5,6 +5,7 @@ mod search;
 mod sync;
 #[cfg(test)]
 mod tests;
+mod tokenize;
 
 use std::fs;
 use std::path::{Path, PathBuf};
