@@ -11,10 +11,10 @@ use super::protocol::{
     PluginCommand, PluginCommandArg, PluginCommandOutput, PluginCommandOutputMode,
     PluginConfigInput,
 };
-use crate::config::{AdvisoryConfig, DreamConfig, load_config};
+use crate::config::{AdvisoryConfig, DreamConfig, load_config, load_config_from_paths};
 use crate::dream::{
-    DreamPreflightOptions, StoreHealthSnapshot, format_memory_md_summary, format_oversized_label,
-    run_preflight,
+    DreamPreflightOptions, OversizedMemory, ScopeHealth, StoreHealthSnapshot,
+    format_memory_md_summary, format_oversized_label, inspect_scope_health, run_preflight,
 };
 use crate::error::{Error, Result};
 use crate::hooks::evaluate_gates;
@@ -51,15 +51,16 @@ pub(super) fn handle_memory_command(
     cwd: &Path,
     env: &PathEnv,
     raw_args: &str,
+    trusted: bool,
 ) -> Result<PluginCommandOutput> {
     let (subcommand, rest) = split_first_word(raw_args);
     let paths = StorePaths::resolve(cwd, env)?;
     let store = Store::from_paths(paths);
 
     match subcommand {
-        "" | "status" => handle_memory_status(env, &store),
-        "list" => handle_memory_list(&store),
-        "search" => handle_memory_search(&store, rest),
+        "" | "status" => handle_memory_status(env, &store, trusted),
+        "list" => handle_memory_list(&store, trusted),
+        "search" => handle_memory_search(&store, rest, trusted),
         other => Ok(PluginCommandOutput {
             content: format!(
                 "Unknown `/memory` subcommand `{other}`. Supported: `status`, `list`, `search <query>`."
@@ -75,7 +76,16 @@ pub(super) fn handle_dream_command(
     env: &PathEnv,
     config: &PluginConfigInput,
     raw_args: &str,
+    trusted: bool,
 ) -> Result<PluginCommandOutput> {
+    if !trusted {
+        return Ok(PluginCommandOutput {
+            content: "Dream commands are unavailable in untrusted workspaces.".to_owned(),
+            description: Some("Dream unavailable".to_owned()),
+            mode: PluginCommandOutputMode::System,
+        });
+    }
+
     let (action, _rest) = split_first_word(raw_args);
     let paths = StorePaths::resolve(cwd, env)?;
     let store = Store::from_paths(paths);
@@ -103,20 +113,35 @@ fn split_first_word(input: &str) -> (&str, &str) {
     }
 }
 
-fn handle_memory_status(env: &PathEnv, store: &Store) -> Result<PluginCommandOutput> {
-    let config = load_config(store.paths(), env)?;
-    let health = StoreHealthSnapshot::inspect(store.paths(), &config.advisories)?;
-    let dream = store.load_dream_state()?;
+fn handle_memory_status(
+    env: &PathEnv,
+    store: &Store,
+    trusted: bool,
+) -> Result<PluginCommandOutput> {
+    let content = if trusted {
+        let config = load_config(store.paths(), env)?;
+        let health = StoreHealthSnapshot::inspect(store.paths(), &config.advisories)?;
+        let dream = store.load_dream_state()?;
+        render_memory_status(&health, &config.advisories, &dream)
+    } else {
+        let config = load_config_from_paths(env.config_file().as_deref(), &[])?;
+        let user = inspect_scope_health(store.paths(), MemoryScope::User, &config.advisories)?;
+        render_untrusted_memory_status(&user, &config.advisories)
+    };
 
     Ok(PluginCommandOutput {
-        content: render_memory_status(&health, &config.advisories, &dream),
+        content,
         description: Some("Memory store status".to_owned()),
         mode: PluginCommandOutputMode::Markdown,
     })
 }
 
-fn handle_memory_list(store: &Store) -> Result<PluginCommandOutput> {
-    let memories = store.list_all()?;
+fn handle_memory_list(store: &Store, trusted: bool) -> Result<PluginCommandOutput> {
+    let memories = if trusted {
+        store.list_all()?
+    } else {
+        store.list(MemoryScope::User)?
+    };
     let summary = format_count(memories.len(), "memory", "memories");
 
     Ok(PluginCommandOutput {
@@ -126,7 +151,7 @@ fn handle_memory_list(store: &Store) -> Result<PluginCommandOutput> {
     })
 }
 
-fn handle_memory_search(store: &Store, rest: &str) -> Result<PluginCommandOutput> {
+fn handle_memory_search(store: &Store, rest: &str, trusted: bool) -> Result<PluginCommandOutput> {
     let query_text = rest.trim();
     if query_text.is_empty() {
         return Ok(PluginCommandOutput {
@@ -136,10 +161,18 @@ fn handle_memory_search(store: &Store, rest: &str) -> Result<PluginCommandOutput
         });
     }
 
-    let mut index = MemoryIndex::open(&store.paths().cache_db)?;
-    index.sync(store.paths())?;
+    let (index, scopes) = if trusted {
+        let mut index = MemoryIndex::open(&store.paths().cache_db)?;
+        index.sync(store.paths())?;
+        (index, Vec::new())
+    } else {
+        let mut index = MemoryIndex::open(&store.paths().user_cache_db())?;
+        index.sync_scopes(store.paths(), &[MemoryScope::User])?;
+        (index, vec![MemoryScope::User])
+    };
     let hits = index.search(&SearchQuery {
         text: query_text.to_owned(),
+        scopes,
         limit: Some(20),
         ..SearchQuery::default()
     })?;
@@ -244,23 +277,45 @@ fn render_memory_status(
         - **Dream**: {sessions_since_last} sessions since last consolidation, {consolidated_count} completed (last: {last_consolidated})
     "};
 
-    let oversized = health.all_oversized();
-    if !oversized.is_empty() {
-        let items: Vec<String> = oversized
-            .iter()
-            .map(|entry| {
-                let slug = &entry.slug;
-                let scope = entry.scope;
-                let bytes = entry.bytes;
-                format!("`{slug}` ({scope}, {bytes}B)")
-            })
-            .collect();
+    append_oversized_line(&mut out, health.all_oversized(), advisories);
+
+    out
+}
+
+fn render_untrusted_memory_status(user: &ScopeHealth, advisories: &AdvisoryConfig) -> String {
+    let user_total = user.total;
+    let user_md = format_memory_md_summary(&user.memory_md);
+
+    let mut out = formatdoc! {"
+        ## Memory Status
+
+        - **User**: {user_total} total (`MEMORY.md`: {user_md})
+    "};
+
+    append_oversized_line(&mut out, &user.oversized_memories, advisories);
+
+    out
+}
+
+fn append_oversized_line<'a>(
+    out: &mut String,
+    oversized: impl IntoIterator<Item = &'a OversizedMemory>,
+    advisories: &AdvisoryConfig,
+) {
+    let items: Vec<String> = oversized
+        .into_iter()
+        .map(|entry| {
+            let slug = &entry.slug;
+            let scope = entry.scope;
+            let bytes = entry.bytes;
+            format!("`{slug}` ({scope}, {bytes}B)")
+        })
+        .collect();
+    if !items.is_empty() {
         let joined = items.join(", ");
         let oversized_label = format_oversized_label("Oversized", advisories.topic_max_bytes);
         _ = writeln!(out, "- **{oversized_label}**: {joined}");
     }
-
-    out
 }
 
 fn format_count(count: usize, singular: &str, plural: &str) -> String {

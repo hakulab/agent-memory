@@ -90,10 +90,19 @@ impl MemoryIndex {
     /// Corrupt Markdown files emit warnings and are excluded from the index, removing any
     /// previously indexed row for that file.
     pub fn sync(&mut self, paths: &StorePaths) -> Result<SyncReport> {
+        self.sync_scopes(paths, &[MemoryScope::Project, MemoryScope::User])
+    }
+
+    /// Incrementally synchronizes the index with Markdown files for the selected `scopes`.
+    pub fn sync_scopes(
+        &mut self,
+        paths: &StorePaths,
+        scopes: &[MemoryScope],
+    ) -> Result<SyncReport> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let report = sync::sync_in_tx(&tx, paths)?;
+        let report = sync::sync_in_tx(&tx, paths, scopes)?;
         tx.commit()?;
         Ok(report)
     }
@@ -104,7 +113,7 @@ impl MemoryIndex {
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         schema::recreate_schema_in_tx(&tx)?;
-        let report = sync::sync_in_tx(&tx, paths)?;
+        let report = sync::sync_in_tx(&tx, paths, &[MemoryScope::Project, MemoryScope::User])?;
         tx.commit()?;
         Ok(report)
     }

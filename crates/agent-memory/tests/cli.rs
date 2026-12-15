@@ -216,9 +216,8 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
         r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#,
     );
     assert_eq!(list_tools["id"], 2);
-    let mcp_tool_names: Vec<&str> = list_tools["result"]["tools"]
-        .as_array()
-        .unwrap()
+    let mcp_tools = list_tools["result"]["tools"].as_array().unwrap();
+    let mcp_tool_names: Vec<&str> = mcp_tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
@@ -231,6 +230,18 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
             "memory_delete",
             "memory_search",
         ]
+    );
+    let mcp_read_only: Vec<Option<bool>> = mcp_tools
+        .iter()
+        .map(|tool| {
+            tool.get("annotations")
+                .and_then(|annotations| annotations.get("readOnlyHint"))
+                .and_then(Value::as_bool)
+        })
+        .collect();
+    assert_eq!(
+        mcp_read_only,
+        vec![Some(true), Some(true), None, None, Some(true)]
     );
 
     let write = mcp_request(
@@ -304,9 +315,8 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
         .collect();
     assert_eq!(replies.len(), 6);
     assert_eq!(replies[0]["result"]["name"], "agent-memory");
-    let ox_tool_names: Vec<&str> = replies[0]["result"]["tools"]
-        .as_array()
-        .unwrap()
+    let ox_tools = replies[0]["result"]["tools"].as_array().unwrap();
+    let ox_tool_names: Vec<&str> = ox_tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
@@ -319,6 +329,14 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
             "memory_delete",
             "memory_search",
         ]
+    );
+    let ox_read_only: Vec<Option<bool>> = ox_tools
+        .iter()
+        .map(|tool| tool.get("read_only").and_then(Value::as_bool))
+        .collect();
+    assert_eq!(
+        ox_read_only,
+        vec![Some(true), Some(true), None, None, Some(true)]
     );
     assert!(replies[1]["result"].get("is_error").is_none());
     assert!(

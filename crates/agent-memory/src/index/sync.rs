@@ -20,12 +20,16 @@ struct ExistingRow {
     content_sha256: String,
 }
 
-pub(super) fn sync_in_tx(tx: &Transaction<'_>, paths: &StorePaths) -> Result<SyncReport> {
+pub(super) fn sync_in_tx(
+    tx: &Transaction<'_>,
+    paths: &StorePaths,
+    scopes: &[MemoryScope],
+) -> Result<SyncReport> {
     let existing = load_existing_rows(tx)?;
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut report = SyncReport::default();
 
-    for scope in [MemoryScope::Project, MemoryScope::User] {
+    for &scope in scopes {
         let dir = paths.memories_dir(scope);
         for entry in list_markdown_files(&dir)? {
             sync_file_entry(tx, scope, &entry, &existing, &mut seen, &mut report)?;

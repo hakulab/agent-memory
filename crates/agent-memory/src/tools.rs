@@ -26,6 +26,8 @@ pub struct ToolSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_arg: Option<&'static str>,
     pub input_schema: Value,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
 }
 
 /// Outcome returned by a dispatched memory tool.
@@ -72,6 +74,7 @@ pub enum ToolDispatchError {
 pub struct ToolContext<'a> {
     pub cwd: &'a Path,
     pub env: &'a PathEnv,
+    pub trusted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -155,30 +158,35 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             description: "List memories filtered by scope and kind.",
             display_arg: Some("scope"),
             input_schema: input_schema::<ListToolArgs>(),
+            read_only: true,
         },
         ToolSpec {
             name: "memory_read",
             description: "Read a single memory by slug with frontmatter and body.",
             display_arg: Some("slug"),
             input_schema: input_schema::<ReadToolArgs>(),
+            read_only: true,
         },
         ToolSpec {
             name: "memory_write",
             description: "Create a memory or update an existing one when overwrite is true.",
             display_arg: Some("slug"),
             input_schema: input_schema::<WriteToolArgs>(),
+            read_only: false,
         },
         ToolSpec {
             name: "memory_delete",
             description: "Delete a memory by slug and rebuild MEMORY.md.",
             display_arg: Some("slug"),
             input_schema: input_schema::<DeleteToolArgs>(),
+            read_only: false,
         },
         ToolSpec {
             name: "memory_search",
             description: "Incrementally sync and search the SQLite FTS5 memory index with BM25 ranking.",
             display_arg: Some("query"),
             input_schema: input_schema::<SearchToolArgs>(),
+            read_only: true,
         },
     ]
 }
