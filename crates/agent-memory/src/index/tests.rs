@@ -4,6 +4,7 @@ use std::collections::HashSet;
 use std::fs;
 
 use indoc::indoc;
+use jiff::Timestamp;
 use rusqlite::Connection;
 
 use super::schema::SCHEMA_VERSION;
@@ -13,7 +14,7 @@ use crate::store::Store;
 use crate::test_support::test_store;
 
 #[test]
-fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_version_mismatch() {
+fn open_auto_rebuilds_on_corrupt_sqlite_file_and_v1_schema_upgrade() {
     let (_temp, store) = test_store();
     seed_memory(
         &store,
@@ -33,14 +34,29 @@ fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_version_mismatch() {
     assert_eq!(report.added, 1);
     drop(recovered);
 
-    let mismatch = Connection::open(db_path).unwrap();
-    mismatch.execute_batch("PRAGMA user_version = 99;").unwrap();
-    drop(mismatch);
+    let legacy = Connection::open(db_path).unwrap();
+    legacy
+        .execute_batch(indoc! {"
+            CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories BEGIN
+                SELECT 1;
+            END;
+            PRAGMA user_version = 1;
+        "})
+        .unwrap();
+    drop(legacy);
 
     let mut upgraded = MemoryIndex::open(db_path).unwrap();
     let version: i32 = upgraded
         .conn
         .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    let trigger_count: i64 = upgraded
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'",
+            [],
+            |row| row.get(0),
+        )
         .unwrap();
     let sync_report = upgraded.sync(store.paths()).unwrap();
     let hits = upgraded
@@ -51,6 +67,7 @@ fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_version_mismatch() {
         .unwrap();
 
     assert_eq!(version, SCHEMA_VERSION);
+    assert_eq!(trigger_count, 0);
     assert_eq!(sync_report.added, 1);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].slug, "cjk-migration");
@@ -111,21 +128,36 @@ fn sync_tracks_add_unchanged_mtime_refresh_update_delete_and_corrupt_warning() {
             MemoryScope::Project,
             "alpha",
             MemoryPatch {
-                body: Some("Updated body content\n".to_owned()),
+                body: Some("Updated solstice content\n".to_owned()),
                 ..MemoryPatch::default()
             },
         )
         .unwrap();
 
     let third = index.sync(store.paths()).unwrap();
+    let updated_hits = index
+        .search(&SearchQuery {
+            text: "solstice".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
 
     assert_eq!(third.updated, 1);
+    assert_eq!(updated_hits.len(), 1);
+    assert_eq!(updated_hits[0].slug, "alpha");
 
     store.delete(MemoryScope::Project, "alpha").unwrap();
 
     let fourth = index.sync(store.paths()).unwrap();
+    let after_delete = index
+        .search(&SearchQuery {
+            text: "solstice".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
 
     assert_eq!(fourth.removed, 1);
+    assert_eq!(after_delete, Vec::new());
 }
 
 #[test]
@@ -242,165 +274,338 @@ fn search_weights_name_above_body_and_handles_fts5_special_chars() {
         text: r#"AND "unclosed (parens) -negation :col*"#.to_owned(),
         ..SearchQuery::default()
     });
-    let short_special = index.search(&SearchQuery {
-        text: r#"OR "unclosed (parens) -negation :col*"#.to_owned(),
-        ..SearchQuery::default()
-    });
+    let punctuation_only = index
+        .search(&SearchQuery {
+            text: "--- % \\".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
 
     assert_eq!(hits.len(), 2);
     assert_eq!(hits[0].slug, "name-match");
     assert!(hits[0].score > hits[1].score);
     assert!(hits[0].score > 0.0);
     assert!(fts_special.is_ok());
-    assert!(short_special.is_ok());
+    assert_eq!(punctuation_only, Vec::new());
 }
 
 #[test]
-fn search_snippet_matches_across_name_description_and_body_columns() {
+fn search_matches_short_cjk_and_continuous_cjk_phrases() {
     let (_temp, store) = test_store();
     seed_memory(
         &store,
-        "name-only",
+        "cache-proxy",
+        "代理与缓存配置",
+        "本地代理设置",
+        "配置 HTTP 代理并启用本地缓存以加速构建。\n",
+    );
+    seed_memory(
+        &store,
+        "memory-compact",
+        "压缩策略笔记",
+        "自动整理规则",
+        "介绍记忆的压缩策略，定期合并冗余条目。\n",
+    );
+    seed_memory(
+        &store,
+        "memory-only",
+        "基础记忆",
+        "普通说明",
+        "仅提到记忆本身，不涉及其他主题。\n",
+    );
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+
+    for (query_text, expected_slug) in [
+        ("缓存", "cache-proxy"),
+        ("代理", "cache-proxy"),
+        ("缓", "cache-proxy"),
+    ] {
+        let hits = index
+            .search(&SearchQuery {
+                text: query_text.to_owned(),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1, "expected one hit for `{query_text}`");
+        assert_eq!(hits[0].slug, expected_slug);
+    }
+
+    let phrase_hits = index
+        .search(&SearchQuery {
+            text: "记忆压缩策略".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    let phrase_slugs: Vec<&str> = phrase_hits.iter().map(|h| h.slug.as_str()).collect();
+    assert_eq!(phrase_slugs, vec!["memory-compact", "memory-only"]);
+    assert!(phrase_hits[0].score > phrase_hits[1].score);
+}
+
+#[test]
+fn search_splits_code_identifiers_and_matches_short_ascii_tokens() {
+    let (_temp, store) = test_store();
+    seed_memory(
+        &store,
+        "camel-and-acronym",
+        "Parser Helpers",
+        "HTML parsing notes",
+        "Use parseHTMLDoc and camelCaseField for DOM extraction.\n",
+    );
+    seed_memory(
+        &store,
+        "pnpm-error",
+        "PNPM Troubleshooting",
+        "Workspace install error",
+        "Fix ERR_PNPM_UNSAFE_MODULES_DIR by clearing store.\n",
+    );
+    seed_memory(
+        &store,
+        "paths-and-short",
+        "ox b2 config",
+        "Module path reference",
+        "See crates/agent-memory/src/index/search.rs and std::io::Error for ox and b2.\n",
+    );
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+
+    for (query_text, expected_slug) in [
+        ("camelCaseField", "camel-and-acronym"),
+        ("camel", "camel-and-acronym"),
+        ("html", "camel-and-acronym"),
+        ("parseHTMLDoc", "camel-and-acronym"),
+        ("ERR_PNPM_UNSAFE_MODULES_DIR", "pnpm-error"),
+        ("unsafe", "pnpm-error"),
+        ("search.rs", "paths-and-short"),
+        ("std::io::Error", "paths-and-short"),
+        ("ox", "paths-and-short"),
+        ("b2", "paths-and-short"),
+    ] {
+        let hits = index
+            .search(&SearchQuery {
+                text: query_text.to_owned(),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1, "expected one hit for `{query_text}`");
+        assert_eq!(hits[0].slug, expected_slug);
+    }
+}
+
+#[test]
+fn search_ranks_and_hits_strictly_above_coverage_weighted_or_backfill() {
+    let (_temp, store) = test_store();
+    for idx in 0..12 {
+        seed_memory(
+            &store,
+            &format!("filler-{idx}"),
+            "Unrelated Filler Note",
+            "Neutral corpus padding",
+            "Routine operational note without target keywords.\n",
+        );
+    }
+    let padding = "context ".repeat(100);
+    let long_body = format!("{padding}alpha beta gamma once.\n");
+    seed_memory(
+        &store,
+        "all-three",
+        "Plain Title",
+        "Plain summary",
+        &long_body,
+    );
+    seed_memory(
+        &store,
+        "two-of-three",
+        "alpha beta guide",
+        "alpha beta overview",
+        "alpha beta repeated alpha beta.\n",
+    );
+    seed_memory(
+        &store,
+        "one-of-three",
+        "alpha only",
+        "alpha overview",
+        "alpha repeated alpha.\n",
+    );
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+
+    let hits = index
+        .search(&SearchQuery {
+            text: "alpha beta gamma".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    let slugs: Vec<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
+
+    assert_eq!(slugs, vec!["all-three", "two-of-three", "one-of-three"]);
+    assert!(hits[0].score > hits[1].score);
+    assert!(hits[1].score > hits[2].score);
+    assert!(hits[2].score > 0.0);
+
+    let limited = index
+        .search(&SearchQuery {
+            text: "alpha beta gamma".to_owned(),
+            limit: Some(1),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    assert_eq!(limited.len(), 1);
+    assert_eq!(limited[0].slug, "all-three");
+}
+
+#[test]
+fn search_or_backfill_credits_connector_subslice_coverage() {
+    let (_temp, store) = test_store();
+    for idx in 0..8 {
+        seed_memory(
+            &store,
+            &format!("filler-{idx}"),
+            "Neutral Note",
+            "Padding",
+            "Routine operational note.\n",
+        );
+    }
+    let padding = "context ".repeat(150);
+    let padded_body = format!("{padding}See crates/agent-memory/src/index/search.rs and alpha.\n");
+    seed_memory(
+        &store,
+        "path-and-alpha",
+        "Plain Title",
+        "Plain summary",
+        &padded_body,
+    );
+    seed_memory(
+        &store,
+        "alpha-only",
+        "Plain Title",
+        "Plain summary",
+        "Only mentions alpha and alpha here.\n",
+    );
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+
+    let hits = index
+        .search(&SearchQuery {
+            text: "search.rs alpha missing".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    let slugs: Vec<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
+
+    assert_eq!(slugs, vec!["path-and-alpha", "alpha-only"]);
+    assert!(hits[0].score > hits[1].score);
+}
+
+#[test]
+fn search_applies_gentle_recency_decay_for_equal_relevance() {
+    let (_temp, store) = test_store();
+    seed_memory(
+        &store,
+        "older-note",
+        "Identical Quartz Title",
+        "Identical summary",
+        "Identical quartz body.\n",
+    );
+    seed_memory(
+        &store,
+        "fresher-note",
+        "Identical Quartz Title",
+        "Identical summary",
+        "Identical quartz body.\n",
+    );
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+
+    let now_ms = Timestamp::now().as_millisecond();
+    let six_months_ago_ms = now_ms - 180 * 86_400_000;
+    index
+        .conn
+        .execute(
+            "UPDATE memories SET updated_at_ms = ?1 WHERE slug = 'older-note'",
+            [six_months_ago_ms],
+        )
+        .unwrap();
+    index
+        .conn
+        .execute(
+            "UPDATE memories SET updated_at_ms = ?1 WHERE slug = 'fresher-note'",
+            [now_ms],
+        )
+        .unwrap();
+
+    let hits = index
+        .search(&SearchQuery {
+            text: "quartz".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+
+    assert_eq!(hits.len(), 2);
+    assert_eq!(hits[0].slug, "fresher-note");
+    assert_eq!(hits[1].slug, "older-note");
+    assert!(hits[0].score > hits[1].score);
+    assert!(hits[1].score > hits[0].score * 0.85);
+}
+
+#[test]
+fn search_extracts_utf8_safe_raw_markdown_snippets_with_fallback() {
+    let (_temp, store) = test_store();
+    let long_prefix = "前".repeat(80);
+    let long_suffix = "后".repeat(80);
+    seed_memory(
+        &store,
+        "long-cjk",
+        "长文本",
+        "摘要",
+        &format!("{long_prefix}记忆迁移\n换行测试{long_suffix}\n"),
+    );
+    seed_memory(
+        &store,
+        "desc-fallback",
+        "Plain Title",
+        "Nebula summary fallback",
+        "Plain body text without target.\n",
+    );
+    seed_memory(
+        &store,
+        "name-fallback",
         "Quasar Title",
         "Plain summary",
         "Plain body text.\n",
     );
     seed_memory(
         &store,
-        "desc-only",
-        "Plain Title",
-        "Nebula summary",
-        "Plain body text.\n",
-    );
-    seed_memory(
-        &store,
-        "body-only",
-        "Plain Title",
-        "Plain summary",
-        "Pulsar details in body.\n",
+        "turkish-case-expand",
+        "Regional Notes",
+        "Case folding check",
+        "Prefix \u{0130} deployment checklist for edge nodes.\n",
     );
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
     index.sync(store.paths()).unwrap();
 
-    for (query_text, expected_slug, expected_highlight) in [
-        ("Quasar", "name-only", "[Quasar]"),
-        ("Nebula", "desc-only", "[Nebula]"),
-        ("Pulsar", "body-only", "[Pulsar]"),
-    ] {
-        let hits = index
-            .search(&SearchQuery {
-                text: query_text.to_owned(),
-                ..SearchQuery::default()
-            })
-            .unwrap();
-
-        assert_eq!(hits.len(), 1, "expected one hit for `{query_text}`");
-        assert_eq!(hits[0].slug, expected_slug);
-        let snippet = &hits[0].snippet;
-        assert!(
-            snippet
-                .as_deref()
-                .is_some_and(|text| text.contains(expected_highlight)),
-            "expected snippet for `{query_text}` to contain `{expected_highlight}`, got {snippet:?}"
-        );
-    }
-}
-
-#[test]
-fn search_matches_cjk_substrings_via_trigram() {
-    let (_temp, store) = test_store();
-    seed_memory(
-        &store,
-        "harness-migration",
-        "Harness 笔记",
-        "导入导出设计",
-        "支持各 harness 的记忆迁移方式，便于跨工具切换。\n",
-    );
-    seed_memory(
-        &store,
-        "unrelated-zh",
-        "构建说明",
-        "本地开发环境",
-        "使用默认测试命令运行验证。\n",
-    );
-
-    let mut index = MemoryIndex::open_in_memory().unwrap();
-    index.sync(store.paths()).unwrap();
-
-    let hits = index
+    let cjk_hits = index
         .search(&SearchQuery {
             text: "记忆迁移".to_owned(),
             ..SearchQuery::default()
         })
         .unwrap();
+    let cjk_snippet = cjk_hits[0].snippet.as_deref().unwrap();
+    assert!(cjk_snippet.starts_with("..."));
+    assert!(cjk_snippet.ends_with("..."));
+    assert!(cjk_snippet.contains("[记忆迁移]"));
+    assert!(!cjk_snippet.contains('\n'));
 
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].slug, "harness-migration");
-    assert!(hits[0].score > 0.0);
-    let snippet = &hits[0].snippet;
-    assert!(
-        snippet
-            .as_deref()
-            .is_some_and(|text| text.contains("[记忆迁移]")),
-        "expected highlighted CJK snippet, got {snippet:?}"
-    );
-}
-
-#[test]
-fn search_short_token_fallback_ranks_and_filters_short_and_mixed_queries() {
-    let (_temp, store) = test_store();
-    for (slug, scope, kind, name, body, tags) in [
-        (
-            "ox-name",
-            MemoryScope::Project,
-            MemoryKind::Project,
-            "ox memory plugin",
-            "支持各 harness 的记忆迁移方式。\n",
-            vec!["plugin", "ox"],
-        ),
-        (
-            "ox-body",
-            MemoryScope::User,
-            MemoryKind::Feedback,
-            "General Memory Guide",
-            "Mentions OX once in the body.\n",
-            vec!["guide"],
-        ),
-    ] {
-        store
-            .create(NewMemory {
-                slug: Some(slug.to_owned()),
-                name: name.to_owned(),
-                description: "Short-token test".to_owned(),
-                kind,
-                scope,
-                body: body.to_owned(),
-                tags: tags.into_iter().map(str::to_owned).collect(),
-            })
-            .unwrap();
-    }
-
-    let mut index = MemoryIndex::open_in_memory().unwrap();
-    index.sync(store.paths()).unwrap();
-
-    let ox_hits = index
-        .search(&SearchQuery {
-            text: "ox".to_owned(),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    assert_eq!(ox_hits.len(), 2);
-    assert_eq!(ox_hits[0].slug, "ox-name");
-    assert_eq!(ox_hits[1].slug, "ox-body");
-    assert!(ox_hits[0].score > ox_hits[1].score);
-    assert_eq!(ox_hits[0].snippet, None);
-
-    for (query_text, expected_slugs) in [
-        ("ox memory", vec!["ox-name", "ox-body"]),
-        ("ox harness", vec!["ox-name"]),
-        ("记忆", vec!["ox-name"]),
-        ("记忆 harness", vec!["ox-name"]),
+    for (query_text, expected_slug, expected_highlight) in [
+        ("Nebula", "desc-fallback", "[Nebula]"),
+        ("Quasar", "name-fallback", "[Quasar]"),
+        ("deployment", "turkish-case-expand", "[deployment]"),
     ] {
         let hits = index
             .search(&SearchQuery {
@@ -408,143 +613,19 @@ fn search_short_token_fallback_ranks_and_filters_short_and_mixed_queries() {
                 ..SearchQuery::default()
             })
             .unwrap();
-        let slugs: Vec<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
-        assert_eq!(slugs, expected_slugs, "unexpected hits for `{query_text}`");
-    }
-
-    let filtered = index
-        .search(&SearchQuery {
-            text: "ox".to_owned(),
-            scopes: vec![MemoryScope::User],
-            kinds: vec![MemoryKind::Feedback],
-            tags: vec!["guide".to_owned()],
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    assert_eq!(filtered.len(), 1);
-    assert_eq!(filtered[0].slug, "ox-body");
-}
-
-#[test]
-fn search_short_token_fallback_escapes_like_wildcards() {
-    let (_temp, store) = test_store();
-    seed_memory(
-        &store,
-        "wildcards",
-        "Literal Symbols",
-        "Escaping check",
-        "Contains 100% literal_name, back\\slash, and Ü.\n",
-    );
-    seed_memory(
-        &store,
-        "plain",
-        "Plain Entry",
-        "No special characters",
-        "Regular prose body.\n",
-    );
-
-    let mut index = MemoryIndex::open_in_memory().unwrap();
-    index.sync(store.paths()).unwrap();
-
-    for literal in ["%", "_", "\\", "Ü"] {
-        let escaped = index
-            .search(&SearchQuery {
-                text: literal.to_owned(),
-                ..SearchQuery::default()
-            })
-            .unwrap();
-        assert_eq!(
-            escaped.len(),
-            1,
-            "short token `{literal}` should match only the literal row"
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].slug, expected_slug);
+        assert!(
+            hits[0]
+                .snippet
+                .as_deref()
+                .is_some_and(|text| text.contains(expected_highlight))
         );
-        assert_eq!(escaped[0].slug, "wildcards");
     }
 }
 
 #[test]
-fn search_short_token_weights_fields_combines_and_tokens_and_breaks_ties() {
-    let (_temp, store) = test_store();
-    for (slug, name, description, tag, body) in [
-        ("in-body-z", "Plain Zeta", "Plain", "misc", "Contains zz.\n"),
-        ("in-body-b", "Plain Alpha", "Plain", "misc", "Has zz qq.\n"),
-        ("in-body-a", "Plain Beta", "Plain", "misc", "Contains zz.\n"),
-        ("in-tags", "Plain Gamma", "Plain", "zz", "Plain body.\n"),
-        ("in-desc", "Plain Delta", "Has zz", "misc", "Mentions qq.\n"),
-        ("in-name", "Title zz", "Plain", "misc", "Plain body.\n"),
-    ] {
-        store
-            .create(NewMemory {
-                slug: Some(slug.to_owned()),
-                name: name.to_owned(),
-                description: description.to_owned(),
-                kind: MemoryKind::Project,
-                scope: MemoryScope::Project,
-                body: body.to_owned(),
-                tags: vec![tag.to_owned()],
-            })
-            .unwrap();
-    }
-
-    let mut index = MemoryIndex::open_in_memory().unwrap();
-    index.sync(store.paths()).unwrap();
-    index
-        .conn
-        .execute("UPDATE memories SET updated_at_ms = 1000", [])
-        .unwrap();
-    index
-        .conn
-        .execute(
-            "UPDATE memories SET updated_at_ms = 2000 WHERE slug = 'in-body-z'",
-            [],
-        )
-        .unwrap();
-
-    let hits = index
-        .search(&SearchQuery {
-            text: "zz".to_owned(),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    let slugs: Vec<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
-    let scores: Vec<f64> = hits.iter().map(|h| h.score).collect();
-    assert_eq!(
-        slugs,
-        vec![
-            "in-name",
-            "in-desc",
-            "in-tags",
-            "in-body-z",
-            "in-body-a",
-            "in-body-b",
-        ]
-    );
-    assert_eq!(scores, vec![10.0, 8.0, 5.0, 1.0, 1.0, 1.0]);
-
-    let limited = index
-        .search(&SearchQuery {
-            text: "zz".to_owned(),
-            limit: Some(2),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    let limited_slugs: Vec<&str> = limited.iter().map(|h| h.slug.as_str()).collect();
-    assert_eq!(limited_slugs, vec!["in-name", "in-desc"]);
-
-    let multi = index
-        .search(&SearchQuery {
-            text: "zz qq".to_owned(),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    let multi_slugs: Vec<&str> = multi.iter().map(|h| h.slug.as_str()).collect();
-    assert_eq!(multi_slugs, vec!["in-desc", "in-body-b"]);
-    assert_eq!(multi[0].score, 9.0);
-    assert_eq!(multi[1].score, 2.0);
-}
-
-#[test]
-fn search_short_token_matches_unicode_case_insensitively() {
+fn search_matches_unicode_case_insensitively() {
     let (_temp, store) = test_store();
     seed_memory(
         &store,
@@ -667,7 +748,7 @@ fn search_filters_by_scope_kind_tags_and_limit() {
 }
 
 #[test]
-fn search_filters_multi_value_scopes_and_kinds_across_all_paths() {
+fn search_filters_multi_value_scopes_and_kinds_across_browse_and_fts() {
     let (_temp, store) = test_store();
     for (slug, scope, kind, tag) in [
         (
@@ -724,21 +805,6 @@ fn search_filters_multi_value_scopes_and_kinds_across_all_paths() {
         );
     }
 
-    let project_only_fts = index
-        .search(&SearchQuery {
-            text: "quartz".to_owned(),
-            scopes: vec![MemoryScope::Project],
-            kinds: vec![MemoryKind::Feedback, MemoryKind::Reference],
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    let project_only_slugs: HashSet<&str> =
-        project_only_fts.iter().map(|h| h.slug.as_str()).collect();
-    assert_eq!(
-        project_only_slugs,
-        HashSet::from(["proj-feedback", "proj-feedback-other"])
-    );
-
     let expected_tagged = HashSet::from(["proj-feedback", "user-ref"]);
     for query_text in ["quartz", "qx"] {
         let hits = index
@@ -756,18 +822,6 @@ fn search_filters_multi_value_scopes_and_kinds_across_all_paths() {
             "unexpected tag-filtered hits for `{query_text}`"
         );
     }
-
-    let limited_fts = index
-        .search(&SearchQuery {
-            text: "quartz".to_owned(),
-            scopes: vec![MemoryScope::Project, MemoryScope::User],
-            kinds: vec![MemoryKind::Feedback, MemoryKind::Reference],
-            tags: vec!["keep".to_owned()],
-            limit: Some(1),
-        })
-        .unwrap();
-    assert_eq!(limited_fts.len(), 1);
-    assert!(expected_tagged.contains(limited_fts[0].slug.as_str()));
 }
 
 fn seed_memory(store: &Store, slug: &str, name: &str, description: &str, body: &str) {

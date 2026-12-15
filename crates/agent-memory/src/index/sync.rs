@@ -7,7 +7,8 @@ use std::io;
 use rusqlite::{Connection, Transaction, params};
 
 use super::SyncReport;
-use super::schema::{UPDATE_FILE_META_SQL, UPSERT_ROW_SQL};
+use super::schema::{DELETE_FTS_ROW_SQL, INSERT_FTS_ROW_SQL, UPDATE_FILE_META_SQL, UPSERT_ROW_SQL};
+use super::tokenize;
 use crate::error::Result;
 use crate::fs_util::{MarkdownEntry, list_markdown_files, mtime_ns, sha256_hex};
 use crate::markdown::parse_memory;
@@ -15,6 +16,7 @@ use crate::model::{Memory, MemoryScope};
 use crate::paths::StorePaths;
 
 struct ExistingRow {
+    id: i64,
     mtime_ns: i64,
     file_size: i64,
     content_sha256: String,
@@ -41,16 +43,18 @@ pub(super) fn sync_in_tx(
 }
 
 fn load_existing_rows(conn: &Connection) -> Result<HashMap<(String, String), ExistingRow>> {
-    let mut stmt =
-        conn.prepare("SELECT scope, slug, file_mtime_ns, file_size, content_sha256 FROM memories")?;
+    let mut stmt = conn.prepare(
+        "SELECT id, scope, slug, file_mtime_ns, file_size, content_sha256 FROM memories",
+    )?;
     let rows = stmt.query_map([], |row| {
         Ok((
-            row.get::<_, String>(0)?,
             row.get::<_, String>(1)?,
+            row.get::<_, String>(2)?,
             ExistingRow {
-                mtime_ns: row.get(2)?,
-                file_size: row.get(3)?,
-                content_sha256: row.get(4)?,
+                id: row.get(0)?,
+                mtime_ns: row.get(3)?,
+                file_size: row.get(4)?,
+                content_sha256: row.get(5)?,
             },
         ))
     })?;
@@ -148,7 +152,7 @@ fn upsert_row(
     let updated_at = fm.updated_at.to_string();
     let updated_at_ms = fm.updated_at.as_millisecond();
 
-    conn.execute(
+    let row_id: i64 = conn.query_row(
         UPSERT_ROW_SQL,
         params![
             scope.as_str(),
@@ -156,7 +160,6 @@ fn upsert_row(
             fm.name,
             fm.description,
             fm.kind.as_str(),
-            tags_text,
             tags_json,
             memory.body,
             updated_at,
@@ -165,6 +168,18 @@ fn upsert_row(
             file_size,
             content_sha256,
         ],
+        |row| row.get(0),
+    )?;
+
+    let fts_name = tokenize::tokenize_for_index(&fm.name);
+    let fts_description = tokenize::tokenize_for_index(&fm.description);
+    let fts_tags = tokenize::tokenize_for_index(&tags_text);
+    let fts_body = tokenize::tokenize_for_index(&memory.body);
+
+    conn.execute(DELETE_FTS_ROW_SQL, params![row_id])?;
+    conn.execute(
+        INSERT_FTS_ROW_SQL,
+        params![row_id, fts_name, fts_description, fts_tags, fts_body],
     )?;
     Ok(())
 }
@@ -175,12 +190,10 @@ fn delete_removed_rows(
     seen: &HashSet<(String, String)>,
 ) -> Result<usize> {
     let mut removed = 0;
-    for key in existing.keys() {
+    for (key, row) in existing {
         if !seen.contains(key) {
-            tx.execute(
-                "DELETE FROM memories WHERE scope = ?1 AND slug = ?2",
-                params![&key.0, &key.1],
-            )?;
+            tx.execute(DELETE_FTS_ROW_SQL, params![row.id])?;
+            tx.execute("DELETE FROM memories WHERE id = ?1", params![row.id])?;
             removed += 1;
         }
     }

@@ -5,7 +5,7 @@ use rusqlite::{Connection, Transaction, TransactionBehavior};
 
 use crate::error::Result;
 
-pub(super) const SCHEMA_VERSION: i32 = 1;
+pub(super) const SCHEMA_VERSION: i32 = 2;
 
 const PRAGMAS_SQL: &str = indoc! {"
     PRAGMA journal_mode = WAL;
@@ -29,7 +29,6 @@ const SCHEMA_SQL: &str = indoc! {"
         name TEXT NOT NULL,
         description TEXT NOT NULL,
         kind TEXT NOT NULL,
-        tags TEXT NOT NULL,
         tags_json TEXT NOT NULL,
         body TEXT NOT NULL,
         updated_at TEXT NOT NULL,
@@ -45,52 +44,26 @@ const SCHEMA_SQL: &str = indoc! {"
         description,
         tags,
         body,
-        content='memories',
-        content_rowid='id',
-        tokenize='trigram'
+        tokenize='unicode61'
     );
-
-    CREATE TRIGGER memories_ai AFTER INSERT ON memories BEGIN
-        INSERT INTO memories_fts(rowid, name, description, tags, body)
-        VALUES (new.id, new.name, new.description, new.tags, new.body);
-    END;
-
-    CREATE TRIGGER memories_ad AFTER DELETE ON memories BEGIN
-        INSERT INTO memories_fts(
-            memories_fts, rowid, name, description, tags, body
-        ) VALUES (
-            'delete', old.id, old.name, old.description, old.tags, old.body
-        );
-    END;
-
-    CREATE TRIGGER memories_au AFTER UPDATE ON memories BEGIN
-        INSERT INTO memories_fts(
-            memories_fts, rowid, name, description, tags, body
-        ) VALUES (
-            'delete', old.id, old.name, old.description, old.tags, old.body
-        );
-        INSERT INTO memories_fts(rowid, name, description, tags, body)
-        VALUES (new.id, new.name, new.description, new.tags, new.body);
-    END;
 "};
 
 pub(super) const UPSERT_ROW_SQL: &str = indoc! {"
     INSERT INTO memories (
         scope, slug, name, description, kind,
-        tags, tags_json, body,
+        tags_json, body,
         updated_at, updated_at_ms,
         file_mtime_ns, file_size, content_sha256
     ) VALUES (
         ?1, ?2, ?3, ?4, ?5,
-        ?6, ?7, ?8,
-        ?9, ?10,
-        ?11, ?12, ?13
+        ?6, ?7,
+        ?8, ?9,
+        ?10, ?11, ?12
     )
     ON CONFLICT(scope, slug) DO UPDATE SET
         name = excluded.name,
         description = excluded.description,
         kind = excluded.kind,
-        tags = excluded.tags,
         tags_json = excluded.tags_json,
         body = excluded.body,
         updated_at = excluded.updated_at,
@@ -98,6 +71,14 @@ pub(super) const UPSERT_ROW_SQL: &str = indoc! {"
         file_mtime_ns = excluded.file_mtime_ns,
         file_size = excluded.file_size,
         content_sha256 = excluded.content_sha256
+    RETURNING id
+"};
+
+pub(super) const DELETE_FTS_ROW_SQL: &str = "DELETE FROM memories_fts WHERE rowid = ?1";
+
+pub(super) const INSERT_FTS_ROW_SQL: &str = indoc! {"
+    INSERT INTO memories_fts(rowid, name, description, tags, body)
+    VALUES (?1, ?2, ?3, ?4, ?5)
 "};
 
 pub(super) const UPDATE_FILE_META_SQL: &str = indoc! {"
