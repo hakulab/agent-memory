@@ -625,6 +625,75 @@ fn search_extracts_utf8_safe_raw_markdown_snippets_with_fallback() {
 }
 
 #[test]
+fn search_snippet_prefers_word_boundary_over_substring_match() {
+    let (_temp, store) = test_store();
+    seed_memory(
+        &store,
+        "gh-word-boundary",
+        "CLI Notes",
+        "Pull request workflow",
+        "Prefix \u{0130} might run gh pr view.\n",
+    );
+    seed_memory(
+        &store,
+        "gh-cjk-boundary",
+        "CJK Notes",
+        "Mixed script workflow",
+        "You might 运行gh测试.\n",
+    );
+    seed_memory(
+        &store,
+        "gh-substring-fallback",
+        "gh notes",
+        "Plain summary",
+        "You might highlight target here.\n",
+    );
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+
+    let hits = index
+        .search(&SearchQuery {
+            text: "gh".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    let multi_hits = index
+        .search(&SearchQuery {
+            text: "gh target".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+
+    let snippet_for = |slug: &str| {
+        hits.iter()
+            .find(|hit| hit.slug == slug)
+            .and_then(|hit| hit.snippet.as_deref())
+    };
+    let cross_needle_snippet = multi_hits
+        .iter()
+        .find(|hit| hit.slug == "gh-substring-fallback")
+        .and_then(|hit| hit.snippet.as_deref());
+
+    assert_eq!(
+        snippet_for("gh-word-boundary"),
+        Some("Prefix \u{0130} might run [gh] pr view.")
+    );
+    assert_eq!(
+        snippet_for("gh-cjk-boundary"),
+        Some("You might 运行[gh]测试.")
+    );
+    assert_eq!(
+        snippet_for("gh-substring-fallback"),
+        Some("You mi[gh]t highlight target here.")
+    );
+    assert_eq!(
+        cross_needle_snippet,
+        Some("You might highlight [target] here.")
+    );
+}
+
+#[test]
 fn search_matches_unicode_case_insensitively() {
     let (_temp, store) = test_store();
     seed_memory(

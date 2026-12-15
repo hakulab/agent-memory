@@ -201,6 +201,7 @@ pub struct DeleteArgs {
 #[derive(Debug, Args)]
 pub struct SearchArgs {
     /// Full-text search query.
+    #[arg(allow_hyphen_values = true)]
     pub query: String,
 
     /// Limit results to one or more scopes (repeatable).

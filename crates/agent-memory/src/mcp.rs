@@ -19,6 +19,8 @@ use tokio::runtime::Builder;
 use crate::paths::PathEnv;
 use crate::tools::{self, ToolContext, ToolSpec};
 
+const SERVER_INSTRUCTIONS: &str = "Persistent cross-session user and project memories live in agent-memory. Use `memory_search` and `memory_read` to recall existing notes, and `memory_write` or `memory_delete` to maintain them.";
+
 /// Runs the newline-delimited stdio MCP server until stdin reaches EOF.
 pub fn serve(cwd: &Path, env: &PathEnv) -> io::Result<()> {
     let runtime = Builder::new_current_thread()
@@ -62,9 +64,12 @@ impl MemoryMcpServer {
 
 impl ServerHandler for MemoryMcpServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(
-            Implementation::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION")),
-        )
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new(
+                env!("CARGO_PKG_NAME"),
+                env!("CARGO_PKG_VERSION"),
+            ))
+            .with_instructions(SERVER_INSTRUCTIONS)
     }
 
     fn list_tools(
@@ -147,6 +152,9 @@ mod tests {
                 env!("CARGO_PKG_VERSION")
             );
             assert!(init_result["capabilities"]["tools"].is_object());
+            let instructions = init_result["instructions"].as_str().unwrap();
+            assert!(instructions.contains("memory_search"));
+            assert!(instructions.contains("memory_write"));
 
             let list_tools = session
                 .request(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#)

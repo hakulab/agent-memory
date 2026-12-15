@@ -220,7 +220,7 @@ pub(super) fn is_ident_connector(ch: char) -> bool {
     matches!(ch, '_' | '-' | '/' | ':' | '.')
 }
 
-fn is_cjk(ch: char) -> bool {
+pub(super) fn is_cjk(ch: char) -> bool {
     matches!(
         ch as u32,
         0x1100..=0x11FF
