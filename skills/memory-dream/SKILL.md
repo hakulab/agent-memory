@@ -46,8 +46,8 @@ agent-memory dream --preflight --dry-run --json
 Review the preflight report before taking further action:
 
 - Note the backup path and `dream_state` (`last_consolidated_at` and `sessions_since_last`).
-- Check `MEMORY.md` line and byte counts against the index size budget.
-- Check any oversized topic files surfaced in the preflight report (`health.oversized_memories` / `## Oversized Memories`).
+- Check `MEMORY.md` line and byte size advisories for both project and user scopes.
+- Check any oversized topic file advisories surfaced in the preflight report across both project and user scopes.
 - Read the configured `graduation_targets` criteria, `delivery` modes, and `auto_merge` flags so you can handle mature memories at the end.
 
 ### Layer 2: Read-Only Transcript Inspection
@@ -94,12 +94,12 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
    - **Apply the trigger-recurrence test**: delete memories whose triggering situation can no longer recur (a finished migration, a removed file, or a one-off incident), even when the recorded facts remain accurate. Keep memories that still describe live behavior or an ongoing constraint.
    - **Update or delete contradictions and outdated entries**: check claims against the current repository with your file and search tools, update entries in place with `agent-memory write` (or `memory_write`) when the topic still applies, and remove obsolete or contradicted entries with `agent-memory delete <slug>` (or `memory_delete`).
    - **Prune one-off noise**: delete transient scratch notes and obsolete reminders with `agent-memory delete <slug>` (or `memory_delete`).
-   - **Prune or split oversized topic files**: when preflight flags an oversized topic file, trim outdated detail or split distinct topics into focused entries so individual memories stay concise.
+   - **Prune or split oversized topic files**: when preflight flags an oversized topic file in either project or user scope, trim outdated detail or split distinct topics into focused entries so individual memories stay concise.
    - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope` and `--kind`, and citing concrete file paths or symbols in the body when relevant.
 
 3. **Keep `MEMORY.md` concise and rebuild indexes.**
 
-   Rebuild the SQLite FTS5 index and regenerate `MEMORY.md` for both scopes, ensuring each `MEMORY.md` stays well within its size budget:
+   Rebuild the SQLite FTS5 index and regenerate `MEMORY.md` for both scopes, keeping each `MEMORY.md` concise relative to its configured size advisory thresholds:
 
    ```bash
    agent-memory index --rebuild --memory-md
@@ -119,7 +119,7 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
 
    Present a concise summary covering:
 
-   - **Store changes**: report counts of merged, updated, deleted, and newly added memories, plus before / after total counts and `MEMORY.md` budget usage.
+   - **Store changes**: report counts of merged, updated, deleted, and newly added memories, plus before / after total counts and any remaining `MEMORY.md` or topic file size advisories across project and user scopes.
 
    - **Freshness check**: report any outdated claims updated or deleted after checking against the codebase, plus any unresolved ambiguities or broken references that need human input.
 

@@ -12,10 +12,9 @@ use crate::cli::{
     CliContext, DeleteArgs, DreamArgs, HookArgs, IndexArgs, ListArgs, ReadArgs, SearchArgs,
     ServeArgs, WriteArgs,
 };
-use crate::config::load_config;
+use crate::config::{AdvisoryConfig, load_config};
 use crate::dream::{
-    DreamPreflightOptions, OversizedMemory, complete_dream, find_oversized_memories,
-    inspect_memory_md as inspect_memory_md_health, run_preflight,
+    DreamPreflightOptions, ScopeHealth, StoreHealthSnapshot, complete_dream, run_preflight,
 };
 use crate::error::{Error, Result};
 use crate::hooks::{HookEvent, handle_hook, parse_event_from_stdin};
@@ -42,31 +41,11 @@ pub(super) struct IndexOutput {
     pub(super) memory_md_paths: Vec<PathBuf>,
 }
 
-#[derive(Debug, Default, Serialize)]
-pub(super) struct KindCounts {
-    pub(super) user: usize,
-    pub(super) feedback: usize,
-    pub(super) project: usize,
-    pub(super) reference: usize,
-}
-
-#[derive(Debug, Serialize)]
-pub(super) struct MemoryMdStatus {
-    pub(super) path: PathBuf,
-    pub(super) exists: bool,
-    pub(super) lines: usize,
-    pub(super) max_lines: usize,
-    pub(super) bytes: usize,
-    pub(super) max_bytes: usize,
-}
-
 #[derive(Debug, Serialize)]
 pub(super) struct ScopeStatus {
-    pub(super) total: usize,
-    pub(super) by_kind: KindCounts,
-    pub(super) memory_md: MemoryMdStatus,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub(super) oversized: Vec<OversizedMemory>,
+    pub(super) memory_md_path: PathBuf,
+    #[serde(flatten)]
+    pub(super) health: ScopeHealth,
 }
 
 #[derive(Debug, Serialize)]
@@ -79,6 +58,7 @@ pub(super) struct CacheDbStatus {
 #[derive(Debug, Serialize)]
 pub(super) struct StatusOutput {
     pub(super) paths: StorePaths,
+    pub(super) advisories: AdvisoryConfig,
     pub(super) project: ScopeStatus,
     pub(super) user: ScopeStatus,
     pub(super) cache_db: CacheDbStatus,
@@ -221,8 +201,9 @@ pub(super) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
     let mut memory_md_paths = Vec::new();
     if args.memory_md {
         let store = Store::open(ctx.paths.clone())?;
-        memory_md_paths.push(store.rebuild_memory_md(MemoryScope::Project)?);
-        memory_md_paths.push(store.rebuild_memory_md(MemoryScope::User)?);
+        for scope in [MemoryScope::Project, MemoryScope::User] {
+            memory_md_paths.push(store.scope(scope).rebuild_memory_md()?);
+        }
     }
 
     let mut index = MemoryIndex::open(&ctx.paths.cache_db)?;
@@ -293,15 +274,22 @@ pub(super) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
 }
 
 pub(super) fn status(ctx: &CliContext) -> Result<()> {
-    let project = inspect_scope_readonly(&ctx.paths, MemoryScope::Project)?;
-    let user = inspect_scope_readonly(&ctx.paths, MemoryScope::User)?;
+    let config = load_config(&ctx.cwd, &ctx.paths, &ctx.env)?;
+    let health = StoreHealthSnapshot::inspect(&ctx.paths, &config.advisories)?;
     let cache_db = inspect_cache_db(&ctx.paths.cache_db)?;
     let dream_state = DreamState::load(&ctx.paths.dream_state_file())?;
 
     let status_out = StatusOutput {
         paths: ctx.paths.clone(),
-        project,
-        user,
+        advisories: config.advisories,
+        project: ScopeStatus {
+            memory_md_path: ctx.paths.memory_md(MemoryScope::Project),
+            health: health.project,
+        },
+        user: ScopeStatus {
+            memory_md_path: ctx.paths.memory_md(MemoryScope::User),
+            health: health.user,
+        },
         cache_db,
         dream_state,
     };
@@ -387,38 +375,6 @@ fn open_store(paths: &StorePaths, dry_run: bool) -> Result<Store> {
     } else {
         Store::open(paths.clone())
     }
-}
-
-fn inspect_scope_readonly(paths: &StorePaths, scope: MemoryScope) -> Result<ScopeStatus> {
-    let memories = Store::from_paths(paths.clone()).list(scope)?;
-    let mut by_kind = KindCounts::default();
-
-    for memory in &memories {
-        match memory.frontmatter.kind {
-            MemoryKind::User => by_kind.user += 1,
-            MemoryKind::Feedback => by_kind.feedback += 1,
-            MemoryKind::Project => by_kind.project += 1,
-            MemoryKind::Reference => by_kind.reference += 1,
-        }
-    }
-
-    let md_path = paths.memory_md(scope);
-    let md_health = inspect_memory_md_health(&md_path)?;
-    let oversized = find_oversized_memories(paths, scope)?;
-    let memory_md = MemoryMdStatus {
-        path: md_path,
-        exists: md_health.exists,
-        lines: md_health.lines,
-        max_lines: md_health.max_lines,
-        bytes: md_health.bytes,
-        max_bytes: md_health.max_bytes,
-    };
-    Ok(ScopeStatus {
-        total: memories.len(),
-        by_kind,
-        memory_md,
-        oversized,
-    })
 }
 
 fn inspect_cache_db(path: &Path) -> Result<CacheDbStatus> {

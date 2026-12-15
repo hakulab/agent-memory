@@ -69,7 +69,7 @@ pub(super) fn build_prompt_sections(store: &Store, trusted: bool) -> Result<Prom
 }
 
 fn render_scope_index(store: &Store, scope: MemoryScope) -> Result<Option<String>> {
-    let memories = store.list(scope)?;
+    let memories = store.scope(scope).list()?;
     if memories.is_empty() {
         return Ok(None);
     }

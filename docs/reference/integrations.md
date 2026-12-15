@@ -53,13 +53,13 @@ command = ["agent-memory", "serve", "--ox-plugin"]
 
 ### Capabilities
 
-- **Prompt sections (`prompt/sections`)**: injects bounded project and user `MEMORY.md` indexes into the system prompt. Untrusted workspaces receive user-scope memories only.
+- **Prompt sections (`prompt/sections`)**: injects project and user `MEMORY.md` indexes into the system prompt. Untrusted workspaces receive user-scope memories only.
 
 - **Lifecycle hooks (`hook/invoke`)**: subscribes to `SessionStart` and `SessionEnd` (with `on_error = "allow"`), increments `sessions_since_last`, and emits `host/emit_hint` nudges when auto-dream gates pass.
 
 - **Slash commands (`command/invoke`)**:
 
-  - `/memory [status | list | search <query>]` (defaults to `status`): inspect counts, oversized topic advisories, and dream state, list memories, or search via FTS5.
+  - `/memory [status | list | search <query>]` (defaults to `status`): inspect counts, size advisories, and dream state, list memories, or search via FTS5.
   - `/dream [status | run]` (defaults to `status`): check auto-dream gate readiness and lock state, or run zero-token preflight and return the preflight telemetry report.
 
 ### `[plugins.config]`

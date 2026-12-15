@@ -1,6 +1,6 @@
 # Storage Reference
 
-`agent-memory` persists memories as human-readable Markdown files with minimal YAML frontmatter, pairs each scope with a bounded `MEMORY.md` index, and maintains a rebuildable SQLite FTS5 cache. Path resolution lives in [`paths.rs`][paths-rs] and the data model lives in [`model.rs`][model-rs].
+`agent-memory` persists memories as human-readable Markdown files with minimal YAML frontmatter, pairs each scope with a `MEMORY.md` index, and maintains a rebuildable SQLite FTS5 cache. Path resolution lives in [`paths.rs`][paths-rs] and the data model lives in [`model.rs`][model-rs].
 
 ## Project Keys
 
@@ -64,15 +64,15 @@ Run `nix develop -c run-hooks` before pushing.
 | `tags`        | `list<string>` | None      | Topic and metadata tags (`role:*`, `host:*`, `migrated-from-*`), omitted when empty |
 | `updated_at`  | `timestamp`    | Required  | RFC 3339 last update time                                                           |
 
-## Size Bounds
+## Size Advisories
 
-`MEMORY.md` lists all topic files in the scope ordered by `updated_at DESC` (breaking ties by `slug ASC`). Rendering enforces hard bounds of **150 lines** and **8 KiB** (`8192` UTF-8 bytes) so prompt injection stays predictable across harnesses. Regenerate both scope indexes with:
+`MEMORY.md` renders all memories in the scope intact, ordered by `updated_at DESC` (breaking ties by `slug ASC`). Regenerate both scope indexes with:
 
 ```bash
 agent-memory index --memory-md
 ```
 
-`agent-memory status`, `agent-memory dream --preflight`, and the `oxide-code` plugin's `/memory status` command flag individual topic files under `memories/<slug>.md` exceeding **8 KiB** (`8192` UTF-8 bytes) as advisories to prune or split during consolidation.
+`agent-memory status`, `agent-memory dream --preflight`, and the `oxide-code` plugin's `/memory status` command inspect both project and user scopes symmetrically and flag large `MEMORY.md` indexes and topic files under `memories/<slug>.md` as soft size advisories using the thresholds configured in [Configuration]. Advisories guide pruning or splitting during consolidation without truncating `MEMORY.md` or rejecting writes.
 
 ## Search Index
 
@@ -93,5 +93,6 @@ agent-memory index --rebuild
 
 After consolidation finishes, `agent-memory dream --complete` acquires `consolidate.lock` again to update `dream-state.json` (resetting `sessions_since_last`, recording `last_consolidated_at`, and incrementing `consolidated_count`) and releases the lock on return. Because `consolidate.lock` serializes `--preflight` and `--complete` calls (and is not held across the agent consolidation pass), individual store mutations remain serialized by `.store.lock`.
 
+[Configuration]: configuration.md#advisories
 [model-rs]: ../../crates/agent-memory/src/model.rs
 [paths-rs]: ../../crates/agent-memory/src/paths.rs
