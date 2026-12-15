@@ -4,12 +4,11 @@ use std::collections::HashSet;
 use std::fs;
 
 use indoc::indoc;
-use jiff::Timestamp;
 use rusqlite::Connection;
 
 use super::schema::SCHEMA_VERSION;
 use super::{MemoryIndex, SearchQuery};
-use crate::model::{MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory};
+use crate::model::{MemoryKind, MemoryPatch, MemoryScope, NewMemory};
 use crate::store::Store;
 use crate::test_support::test_store;
 
@@ -22,7 +21,6 @@ fn open_auto_rebuilds_on_corrupt_sqlite_file_and_schema_version_mismatch() {
         "记忆迁移方案",
         "跨 harness 同步策略",
         "支持各 harness 的记忆迁移方式。\n",
-        None,
     );
 
     let db_path = &store.paths().cache_db;
@@ -67,7 +65,6 @@ fn sync_tracks_add_unchanged_mtime_refresh_update_delete_and_corrupt_warning() {
         "Alpha Note",
         "Initial description",
         "Alpha body\n",
-        None,
     );
     let corrupt_path = store
         .paths()
@@ -140,7 +137,6 @@ fn sync_removes_previously_indexed_row_when_file_becomes_corrupt() {
         "Fragile Note",
         "Will be corrupted",
         "Searchable content\n",
-        None,
     );
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
@@ -180,7 +176,6 @@ fn rebuild_atomically_replaces_rows_on_wal_database() {
         "First Entry",
         "Initial seeded entry",
         "Alpha body.\n",
-        None,
     );
 
     let db_path = &store.paths().cache_db;
@@ -197,7 +192,6 @@ fn rebuild_atomically_replaces_rows_on_wal_database() {
         "Second Entry",
         "Replacement entry",
         "Beta body.\n",
-        None,
     );
 
     let report = writer.rebuild(store.paths()).unwrap();
@@ -226,7 +220,6 @@ fn search_weights_name_above_body_and_handles_fts5_special_chars() {
         "General Notes",
         "Unrelated summary",
         "This body mentions wal_checkpoint once.\n",
-        None,
     );
     seed_memory(
         &store,
@@ -234,7 +227,6 @@ fn search_weights_name_above_body_and_handles_fts5_special_chars() {
         "wal_checkpoint tuning",
         "SQLite checkpoint settings",
         "Keep WAL small.\n",
-        None,
     );
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
@@ -272,7 +264,6 @@ fn search_snippet_matches_across_name_description_and_body_columns() {
         "Quasar Title",
         "Plain summary",
         "Plain body text.\n",
-        None,
     );
     seed_memory(
         &store,
@@ -280,7 +271,6 @@ fn search_snippet_matches_across_name_description_and_body_columns() {
         "Plain Title",
         "Nebula summary",
         "Plain body text.\n",
-        None,
     );
     seed_memory(
         &store,
@@ -288,7 +278,6 @@ fn search_snippet_matches_across_name_description_and_body_columns() {
         "Plain Title",
         "Plain summary",
         "Pulsar details in body.\n",
-        None,
     );
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
@@ -327,7 +316,6 @@ fn search_matches_cjk_substrings_via_trigram() {
         "Harness 笔记",
         "导入导出设计",
         "支持各 harness 的记忆迁移方式，便于跨工具切换。\n",
-        None,
     );
     seed_memory(
         &store,
@@ -335,7 +323,6 @@ fn search_matches_cjk_substrings_via_trigram() {
         "构建说明",
         "本地开发环境",
         "使用默认测试命令运行验证。\n",
-        None,
     );
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
@@ -380,14 +367,6 @@ fn search_short_token_fallback_ranks_and_filters_short_and_mixed_queries() {
             "Mentions OX once in the body.\n",
             vec!["guide"],
         ),
-        (
-            "ox-stale",
-            MemoryScope::Project,
-            MemoryKind::Project,
-            "ox legacy",
-            "Old ox memory details.\n",
-            vec!["plugin"],
-        ),
     ] {
         store
             .create(NewMemory {
@@ -397,14 +376,10 @@ fn search_short_token_fallback_ranks_and_filters_short_and_mixed_queries() {
                 kind,
                 scope,
                 body: body.to_owned(),
-                ttl: None,
                 tags: tags.into_iter().map(str::to_owned).collect(),
             })
             .unwrap();
     }
-    store
-        .invalidate(MemoryScope::Project, "ox-stale", MemoryStatus::Stale)
-        .unwrap();
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
     index.sync(store.paths()).unwrap();
@@ -448,16 +423,6 @@ fn search_short_token_fallback_ranks_and_filters_short_and_mixed_queries() {
         .unwrap();
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].slug, "ox-body");
-
-    let with_stale = index
-        .search(&SearchQuery {
-            text: "ox".to_owned(),
-            include_stale: true,
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    let stale_slugs: HashSet<&str> = with_stale.iter().map(|h| h.slug.as_str()).collect();
-    assert!(stale_slugs.contains("ox-stale"));
 }
 
 #[test]
@@ -469,7 +434,6 @@ fn search_short_token_fallback_escapes_like_wildcards() {
         "Literal Symbols",
         "Escaping check",
         "Contains 100% literal_name, back\\slash, and Ü.\n",
-        None,
     );
     seed_memory(
         &store,
@@ -477,7 +441,6 @@ fn search_short_token_fallback_escapes_like_wildcards() {
         "Plain Entry",
         "No special characters",
         "Regular prose body.\n",
-        None,
     );
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
@@ -536,7 +499,6 @@ fn search_filters_by_scope_kind_tags_and_limit() {
                 kind,
                 scope,
                 body: "Body.\n".to_owned(),
-                ttl: None,
                 tags: tags.into_iter().map(str::to_owned).collect(),
             })
             .unwrap();
@@ -579,224 +541,7 @@ fn search_filters_by_scope_kind_tags_and_limit() {
     assert_eq!(zero_limit, Vec::new());
 }
 
-#[test]
-fn search_applies_read_time_expiration_and_opt_in_status_filters() {
-    let (_temp, store) = test_store();
-    seed_memory(
-        &store,
-        "short-lived",
-        "Short Lived Cache",
-        "Expires in one hour",
-        "Ephemeral token info.\n",
-        Some("1h"),
-    );
-    seed_memory(
-        &store,
-        "stale-note",
-        "Stale Cache",
-        "Marked stale",
-        "Old cache details.\n",
-        None,
-    );
-    store
-        .invalidate(MemoryScope::Project, "stale-note", MemoryStatus::Stale)
-        .unwrap();
-
-    let mut index = MemoryIndex::open_in_memory().unwrap();
-    index.sync(store.paths()).unwrap();
-
-    let future = Timestamp::now()
-        .checked_add(jiff::SignedDuration::from_secs(7_200))
-        .unwrap();
-
-    let default_hits = index
-        .search(&SearchQuery {
-            text: "Cache".to_owned(),
-            now: Some(future),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    assert_eq!(default_hits, Vec::new());
-
-    let all_hits = index
-        .search(&SearchQuery {
-            text: "Cache".to_owned(),
-            include_stale: true,
-            include_expired: true,
-            now: Some(future),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    assert_eq!(all_hits.len(), 2);
-    let expired_hit = all_hits
-        .iter()
-        .find(|hit| hit.slug == "short-lived")
-        .unwrap();
-    assert_eq!(expired_hit.status, MemoryStatus::Expired);
-
-    let short_lived = store.get(MemoryScope::Project, "short-lived").unwrap();
-    let expires_at = short_lived.frontmatter.expires_at.unwrap();
-    let sub_ms_before = expires_at
-        .checked_sub(jiff::SignedDuration::from_nanos(500))
-        .unwrap();
-
-    let sub_ms_active = index
-        .search(&SearchQuery {
-            text: "Cache".to_owned(),
-            now: Some(sub_ms_before),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    assert_eq!(sub_ms_active.len(), 1);
-    assert_eq!(sub_ms_active[0].slug, "short-lived");
-
-    let at_expiry = index
-        .search(&SearchQuery {
-            text: "Cache".to_owned(),
-            now: Some(expires_at),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    assert_eq!(at_expiry, Vec::new());
-}
-
-#[test]
-fn search_limit_does_not_under_return_when_same_ms_expired_row_ranks_first() {
-    let (_temp, store) = test_store();
-    seed_memory(
-        &store,
-        "z-active",
-        "Active Entry",
-        "Still valid",
-        "Active body.\n",
-        None,
-    );
-    seed_memory(
-        &store,
-        "a-expiring",
-        "Expiring Entry",
-        "Expires at exact timestamp",
-        "Expiring body.\n",
-        Some("1h"),
-    );
-
-    let mut index = MemoryIndex::open_in_memory().unwrap();
-    index.sync(store.paths()).unwrap();
-
-    let expiring = store.get(MemoryScope::Project, "a-expiring").unwrap();
-    let expires_at = expiring.frontmatter.expires_at.unwrap();
-
-    let hits = index
-        .search(&SearchQuery {
-            limit: Some(1),
-            now: Some(expires_at),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-
-    assert_eq!(hits.len(), 1);
-    assert_eq!(hits[0].slug, "z-active");
-}
-
-#[test]
-fn search_keeps_stale_and_superseded_with_past_expiry_when_expired_excluded() {
-    let (_temp, store) = test_store();
-    seed_memory(
-        &store,
-        "active-expired",
-        "Active Token",
-        "Active with past ttl",
-        "Shared token keyword.\n",
-        Some("1h"),
-    );
-    seed_memory(
-        &store,
-        "stale-with-past-ttl",
-        "Stale Token",
-        "Stale with past ttl",
-        "Shared token keyword.\n",
-        Some("1h"),
-    );
-    store
-        .invalidate(
-            MemoryScope::Project,
-            "stale-with-past-ttl",
-            MemoryStatus::Stale,
-        )
-        .unwrap();
-    seed_memory(
-        &store,
-        "superseded-with-past-ttl",
-        "Superseded Token",
-        "Superseded with past ttl",
-        "Shared token keyword.\n",
-        Some("1h"),
-    );
-    store
-        .supersede(
-            MemoryScope::Project,
-            "superseded-with-past-ttl",
-            NewMemory {
-                slug: Some("replacement-token".to_owned()),
-                name: "Replacement Token".to_owned(),
-                description: "Durable replacement".to_owned(),
-                kind: MemoryKind::Project,
-                scope: MemoryScope::Project,
-                body: "Shared token keyword.\n".to_owned(),
-                ttl: None,
-                tags: vec!["rust".to_owned()],
-            },
-        )
-        .unwrap();
-
-    let mut index = MemoryIndex::open_in_memory().unwrap();
-    index.sync(store.paths()).unwrap();
-
-    let future = Timestamp::now()
-        .checked_add(jiff::SignedDuration::from_secs(7_200))
-        .unwrap();
-
-    let cases: [(&str, bool, bool, &[&str]); 2] = [
-        (
-            "include_stale",
-            true,
-            false,
-            &["replacement-token", "stale-with-past-ttl"],
-        ),
-        (
-            "include_superseded",
-            false,
-            true,
-            &["replacement-token", "superseded-with-past-ttl"],
-        ),
-    ];
-
-    for (label, include_stale, include_superseded, expected) in cases {
-        let hits = index
-            .search(&SearchQuery {
-                text: "token".to_owned(),
-                include_stale,
-                include_superseded,
-                include_expired: false,
-                now: Some(future),
-                ..SearchQuery::default()
-            })
-            .unwrap();
-        let actual: HashSet<&str> = hits.iter().map(|hit| hit.slug.as_str()).collect();
-        let expected_set: HashSet<&str> = expected.iter().copied().collect();
-
-        assert_eq!(actual, expected_set, "case `{label}`");
-    }
-}
-
-fn seed_memory(
-    store: &Store,
-    slug: &str,
-    name: &str,
-    description: &str,
-    body: &str,
-    ttl: Option<&str>,
-) {
+fn seed_memory(store: &Store, slug: &str, name: &str, description: &str, body: &str) {
     store
         .create(NewMemory {
             slug: Some(slug.to_owned()),
@@ -805,7 +550,6 @@ fn seed_memory(
             kind: MemoryKind::Project,
             scope: MemoryScope::Project,
             body: body.to_owned(),
-            ttl: ttl.map(str::to_owned),
             tags: vec!["rust".to_owned()],
         })
         .unwrap();

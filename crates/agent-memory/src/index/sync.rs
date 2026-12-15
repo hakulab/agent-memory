@@ -4,7 +4,6 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
 
-use jiff::Timestamp;
 use rusqlite::{Connection, Transaction, params};
 
 use super::SyncReport;
@@ -144,8 +143,6 @@ fn upsert_row(
     let tags_json = serde_json::to_string(&fm.tags)?;
     let updated_at = fm.updated_at.to_string();
     let updated_at_ms = fm.updated_at.as_millisecond();
-    let expires_at = fm.expires_at.map(|ts| ts.to_string());
-    let expires_at_ms = fm.expires_at.map(Timestamp::as_millisecond);
 
     conn.execute(
         UPSERT_ROW_SQL,
@@ -155,14 +152,11 @@ fn upsert_row(
             fm.name,
             fm.description,
             fm.kind.as_str(),
-            fm.status.as_str(),
             tags_text,
             tags_json,
             memory.body,
             updated_at,
             updated_at_ms,
-            expires_at,
-            expires_at_ms,
             file_mtime_ns,
             file_size,
             content_sha256,

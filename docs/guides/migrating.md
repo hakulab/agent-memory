@@ -4,7 +4,7 @@
 
 ## Model-Driven Migration
 
-Real-world harness memory directories mix free-form Markdown notes, personal rules, project-local overrides, stale reminders, and overlapping entries across multiple tools. A coding agent running `memory-migrate` assigns each note a [memory kind][Storage] and scope, filters out secrets and checked-in team rules, and presents a confirmation plan before mutating disk. Re-running the skill skips already-migrated entries and merges net-new updates incrementally.
+Real-world harness memory directories mix free-form Markdown notes, personal rules, project-local overrides, outdated reminders, and overlapping entries across multiple tools. A coding agent running `memory-migrate` assigns each note a [memory kind][Storage] and scope, filters out secrets and checked-in team rules, and presents a confirmation plan before mutating disk. Re-running the skill skips already-migrated entries and merges net-new updates incrementally.
 
 ## Installation
 
@@ -16,7 +16,7 @@ Install `memory-migrate` (alongside `memory-dream`) into your coding-agent harne
 
 2. Open your coding agent in the target repository and invoke `/memory-migrate` (or ask the agent to run the `memory-migrate` skill, naming the source harness if you want to migrate only one).
 
-3. Review the **Create**, **Update / Supersede**, **Skip**, and **Manual follow-up** plan, then confirm to write the memories.
+3. Review the **Create**, **Update**, **Skip**, and **Manual follow-up** plan, then confirm to write the memories.
 
 4. Inspect the post-migration `agent-memory status` summary. Source files are left untouched for you to archive or delete when ready. To filter imported entries by harness:
 

@@ -5,7 +5,6 @@ pub mod config;
 pub mod dream;
 pub mod error;
 mod fs_util;
-pub mod gc;
 pub mod hooks;
 pub mod index;
 pub mod jsonrpc;
@@ -28,7 +27,6 @@ pub use dream::{
     StoreHealthSnapshot, complete_dream, create_backup, render_consolidation_prompt, run_preflight,
 };
 pub use error::{Error, Result};
-pub use gc::{GcAction, GcEntry, GcOptions, GcReport, run_gc};
 pub use hooks::{
     GateChecks, GateStatus, HookEvent, HookHarness, HookOutcome, evaluate_gates,
     format_hook_output, handle_hook, parse_event_from_stdin,
@@ -38,9 +36,7 @@ pub use markdown::{
     MAX_MEMORY_MD_BYTES, MAX_MEMORY_MD_LINES, OVERSIZED_MEMORY_BYTES, parse_memory, render_memory,
     render_memory_md, slugify, validate_slug,
 };
-pub use model::{
-    Frontmatter, Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, parse_ttl,
-};
+pub use model::{Frontmatter, Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory};
 pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git_remote};
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
 pub use store::Store;

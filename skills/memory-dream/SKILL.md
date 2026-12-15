@@ -10,11 +10,11 @@ user-invocable: true
 
 # Consolidate Memories with Auto-Dream
 
-Run periodic memory consolidation for `agent-memory` using the `agent-memory` CLI or the equivalent MCP tools (`memory_list`, `memory_read`, `memory_write`, `memory_supersede`, `memory_search`, and `memory_index`). Pass `--cwd <PATH>` on CLI invocations when consolidating a workspace other than the current directory.
+Run periodic memory consolidation for `agent-memory` using the `agent-memory` CLI or the equivalent MCP tools (`memory_list`, `memory_read`, `memory_write`, `memory_delete`, `memory_search`, and `memory_index`). Pass `--cwd <PATH>` on CLI invocations when consolidating a workspace other than the current directory.
 
 ## Safety Invariants
 
-- **Preflight before mutation**: always run `agent-memory dream --preflight` before writing, superseding, deleting, or pruning any memory so `agent-memory` serializes preflight with `consolidate.lock` and creates a rolling backup snapshot under `backups/`. Because `consolidate.lock` is released before `--preflight` returns and re-acquired during `dream --complete`, re-read entries before rewriting them in Layer 3.
+- **Preflight before mutation**: always run `agent-memory dream --preflight` before writing or deleting any memory so `agent-memory` serializes preflight with `consolidate.lock` and creates a rolling backup snapshot under `backups/`. Because `consolidate.lock` is released before `--preflight` returns and re-acquired during `dream --complete`, re-read entries before rewriting them in Layer 3.
 
 - **Per-target graduation delivery**: follow each configured graduation target's `delivery` and `auto_merge` policy when promoting mature memories:
 
@@ -23,7 +23,7 @@ Run periodic memory consolidation for `agent-memory` using the `agent-memory` CL
   - `pr` with `auto_merge = true`: open a pull request targeting the destination file and merge it automatically once review and CI pass.
   - `direct`: edit the destination file directly.
 
-- **Shrink-or-hold bias**: aim for net-negative or net-zero memory growth. Prioritize merging duplicates, superseding outdated entries, and pruning stale or one-off noise, and add a new memory only when recent sessions reveal a durable, non-obvious fact not already covered by code or checked-in docs.
+- **Shrink-or-hold bias**: aim for net-negative or net-zero memory growth. Prioritize merging duplicates, updating or deleting outdated entries, and pruning one-off noise, and add a new memory only when recent sessions reveal a durable, non-obvious fact not already covered by code or checked-in docs.
 
 - **Secret safety**: never copy plaintext API keys, tokens, passwords, private keys, or credential blobs from transcripts or working files into memories.
 
@@ -31,13 +31,13 @@ Run periodic memory consolidation for `agent-memory` using the `agent-memory` CL
 
 ### Layer 1: Deterministic Zero-Token Preflight
 
-Run preflight first to create a backup snapshot, mark expired entries, check `MEMORY.md` and store health, and load configured graduation targets:
+Run preflight first to create a backup snapshot, check `MEMORY.md` and store health, and load configured graduation targets:
 
 ```bash
 agent-memory dream --preflight
 ```
 
-Use `--dry-run` first if you want to preview expiry and store health without acquiring `consolidate.lock` or writing a backup, and pass `--json` when structured output is easier to inspect:
+Use `--dry-run` first if you want to preview store health without acquiring `consolidate.lock` or writing a backup, and pass `--json` when structured output is easier to inspect:
 
 ```bash
 agent-memory dream --preflight --dry-run --json
@@ -46,7 +46,6 @@ agent-memory dream --preflight --dry-run --json
 Review the preflight report before taking further action:
 
 - Note the backup path and `dream_state` (`last_consolidated_at` and `sessions_since_last`).
-- Inspect any memories marked `expired` by `gc` or already marked `stale`.
 - Check `MEMORY.md` line and byte counts against the index size budget.
 - Check any oversized topic files surfaced in the preflight report (`health.oversized_memories` / `## Oversized Memories`).
 - Read the configured `graduation_targets` criteria, `delivery` modes, and `auto_merge` flags so you can handle mature memories at the end.
@@ -85,18 +84,18 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
 
    Read full entries with `agent-memory read <slug>` (or `memory_read`) whenever titles and descriptions are not enough to judge overlap or accuracy. Check memory freshness semantically against the codebase with your file and search tools to confirm whether referenced files, symbols, commands, and workflows still match the repository. Compare existing memories against the repository's `AGENTS.md` and loaded global instructions so duplicates already codified there can be deleted.
 
-2. **Merge, supersede, refresh, and prune.**
+2. **Merge, refresh, and delete.**
 
-   Apply targeted mutations while keeping total active entries flat or smaller. Re-read an entry immediately before rewriting it so concurrent sessions do not lose updates, and update or remove broken `[[wikilinks]]` whenever a merge, rename, or deletion retires a slug.
+   Apply targeted mutations while keeping total memory entries flat or smaller. Re-read an entry immediately before rewriting it so concurrent sessions do not lose updates, and update or remove broken `[[wikilinks]]` whenever a merge, rename, or deletion retires a slug.
 
-   - **Merge duplicates**: combine overlapping memories into one focused entry with `agent-memory write` (or `memory_write`) and remove redundant duplicates with `agent-memory delete <slug>`.
+   - **Merge duplicates**: combine overlapping memories into one focused entry with `agent-memory write` (or `memory_write`) and remove redundant duplicates with `agent-memory delete <slug>` (or `memory_delete`).
    - **Deduplicate against active instructions**: delete memories whose rules are already recorded in the repository's `AGENTS.md` or loaded global instructions.
    - **Resolve relative dates**: resolve relative dates against when the memory was written (using its text or `updated_at` / file mtime). Once the date has passed, delete the memory if the event is done or no longer applies. Otherwise, rewrite it with the absolute date.
    - **Apply the trigger-recurrence test**: delete memories whose triggering situation can no longer recur (a finished migration, a removed file, or a one-off incident), even when the recorded facts remain accurate. Keep memories that still describe live behavior or an ongoing constraint.
-   - **Supersede contradictions and outdated entries**: check claims against the current repository with your file and search tools, then replace any `stale` or outdated entry with `agent-memory supersede <old-slug>` (or `memory_supersede`) so the replacement entry is `active`. Reserve in-place `agent-memory write` (or `memory_write`) updates for entries that are still `active`, since `write` preserves an existing `stale` status.
-   - **Prune expired and inactive noise**: delete one-off scratch notes and run `agent-memory gc --prune` when appropriate.
-   - **Prune or split oversized topic files**: when preflight flags an oversized topic file, trim stale detail or split distinct topics into focused entries so individual memories stay concise.
-   - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope`, `--kind`, and `--ttl` (for time-bounded notes), and citing concrete file paths or symbols in the body when relevant.
+   - **Update or delete contradictions and outdated entries**: check claims against the current repository with your file and search tools, update entries in place with `agent-memory write` (or `memory_write`) when the topic still applies, and remove obsolete or contradicted entries with `agent-memory delete <slug>` (or `memory_delete`).
+   - **Prune one-off noise**: delete transient scratch notes and obsolete reminders with `agent-memory delete <slug>` (or `memory_delete`).
+   - **Prune or split oversized topic files**: when preflight flags an oversized topic file, trim outdated detail or split distinct topics into focused entries so individual memories stay concise.
+   - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope` and `--kind`, and citing concrete file paths or symbols in the body when relevant.
 
 3. **Keep `MEMORY.md` concise and rebuild indexes.**
 
@@ -120,9 +119,9 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
 
    Present a concise summary covering:
 
-   - **Store changes**: report counts of merged, updated, superseded, deleted, pruned, and newly added memories, plus before / after active counts and `MEMORY.md` budget usage.
+   - **Store changes**: report counts of merged, updated, deleted, and newly added memories, plus before / after total counts and `MEMORY.md` budget usage.
 
-   - **Freshness check**: report any outdated claims corrected or pruned after checking against the codebase, plus any remaining stale entries or broken references that need human input.
+   - **Freshness check**: report any outdated claims updated or deleted after checking against the codebase, plus any unresolved ambiguities or broken references that need human input.
 
    - **Graduation**: handle each qualifying memory according to the per-target delivery rules in [Safety Invariants](#safety-invariants), then report its destination, action taken, and rationale in the summary. A memory qualifies for graduation only when all of these hold:
 

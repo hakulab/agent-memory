@@ -1,9 +1,7 @@
 //! Markdown frontmatter parsing, rendering, slug normalization, and `MEMORY.md` generation.
 
-use jiff::Timestamp;
-
 use crate::error::{Error, Result};
-use crate::model::{Frontmatter, Memory, MemoryScope, MemoryStatus};
+use crate::model::{Frontmatter, Memory, MemoryScope};
 
 /// Maximum number of lines allowed in a rendered `MEMORY.md` index.
 pub const MAX_MEMORY_MD_LINES: usize = 150;
@@ -103,23 +101,20 @@ pub fn render_memory(memory: &Memory) -> Result<String> {
     Ok(out)
 }
 
-/// Renders the compact `MEMORY.md` index for active memories, enforcing [`MAX_MEMORY_MD_LINES`]
-/// and [`MAX_MEMORY_MD_BYTES`] (including any marker).
-pub fn render_memory_md(memories: &[Memory], now: Timestamp) -> String {
+/// Renders the compact `MEMORY.md` index, enforcing [`MAX_MEMORY_MD_LINES`] and
+/// [`MAX_MEMORY_MD_BYTES`] (including any marker).
+pub fn render_memory_md(memories: &[Memory]) -> String {
     const HEADER: &str = "# Memory Index\n\n";
     const HEADER_LINES: usize = 2;
 
-    let mut active: Vec<&Memory> = memories
-        .iter()
-        .filter(|memory| memory.effective_status(now) == MemoryStatus::Active)
-        .collect();
-    active.sort_by(|left, right| left.cmp_by_recency(right));
+    let mut sorted: Vec<&Memory> = memories.iter().collect();
+    sorted.sort_by(|left, right| left.cmp_by_recency(right));
 
-    if active.is_empty() {
-        return format!("{HEADER}No active memories.\n");
+    if sorted.is_empty() {
+        return format!("{HEADER}No memories.\n");
     }
 
-    let entries: Vec<String> = active
+    let entries: Vec<String> = sorted
         .iter()
         .map(|memory| format_index_entry(memory))
         .collect();
@@ -242,7 +237,7 @@ fn sanitize_inline(text: &str) -> String {
 }
 
 fn truncation_marker(omitted: usize) -> String {
-    format!("<!-- truncated: {omitted} more active memories omitted -->\n")
+    format!("<!-- truncated: {omitted} more memories omitted -->\n")
 }
 
 #[cfg(test)]

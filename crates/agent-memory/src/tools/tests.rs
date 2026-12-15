@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use super::{ToolContext, ToolDispatchError, ToolResult, dispatch, tool_specs};
-use crate::model::{MemoryKind, MemoryScope, MemoryStatus, NewMemory};
+use crate::model::{MemoryKind, MemoryScope, NewMemory};
 use crate::test_support::{test_env, test_store};
 
 #[test]
@@ -17,7 +17,7 @@ fn tool_specs_registers_all_six_tools_in_order() {
             "memory_list",
             "memory_read",
             "memory_write",
-            "memory_supersede",
+            "memory_delete",
             "memory_search",
             "memory_index",
         ]
@@ -43,7 +43,7 @@ fn tool_specs_registers_all_six_tools_in_order() {
 }
 
 #[test]
-fn memory_list_filters_by_scope_kind_status_and_limit() {
+fn memory_list_filters_by_scope_kind_and_limit() {
     let (temp, store) = test_store();
     let env = test_env(&temp);
     let ctx = ToolContext {
@@ -54,11 +54,10 @@ fn memory_list_filters_by_scope_kind_status_and_limit() {
         .create(NewMemory {
             slug: Some("alpha".to_owned()),
             name: "Alpha".to_owned(),
-            description: "Active project memory".to_owned(),
+            description: "Project memory".to_owned(),
             kind: MemoryKind::Project,
             scope: MemoryScope::Project,
             body: "Body\n".to_owned(),
-            ttl: None,
             tags: Vec::new(),
         })
         .unwrap();
@@ -66,33 +65,28 @@ fn memory_list_filters_by_scope_kind_status_and_limit() {
         .create(NewMemory {
             slug: Some("beta".to_owned()),
             name: "Beta".to_owned(),
-            description: "Will be stale".to_owned(),
+            description: "User feedback memory".to_owned(),
             kind: MemoryKind::Feedback,
             scope: MemoryScope::User,
             body: "Body\n".to_owned(),
-            ttl: None,
             tags: Vec::new(),
         })
         .unwrap();
-    store
-        .invalidate(MemoryScope::User, "beta", MemoryStatus::Stale)
-        .unwrap();
 
-    let cases: [(&str, Value, &[&str]); 6] = [
-        ("active only", Value::Null, &["alpha"]),
+    let cases: [(&str, Value, &[&str]); 5] = [
+        ("all default", Value::Null, &["beta", "alpha"]),
         ("project only", json!({ "scope": "project" }), &["alpha"]),
         (
-            "user stale feedback",
-            json!({ "scope": "user", "kind": "feedback", "include_stale": true }),
+            "user feedback",
+            json!({ "scope": "user", "kind": "feedback" }),
             &["beta"],
         ),
         ("wrong kind", json!({ "kind": "reference" }), &[]),
         (
-            "limit one with stale",
-            json!({ "scope": "all", "include_stale": true, "limit": 1 }),
+            "limit one",
+            json!({ "scope": "all", "limit": 1 }),
             &["beta"],
         ),
-        ("stale only", json!({ "status": "stale" }), &["beta"]),
     ];
 
     for (label, args, expected_slugs) in cases {
@@ -124,7 +118,6 @@ fn memory_read_resolves_scope_and_reports_runtime_errors() {
             kind: MemoryKind::Reference,
             scope: MemoryScope::Project,
             body: "Hello\n".to_owned(),
-            ttl: None,
             tags: Vec::new(),
         })
         .unwrap();
@@ -214,7 +207,7 @@ fn memory_write_creates_updates_with_overwrite_and_syncs_index() {
 }
 
 #[test]
-fn memory_supersede_and_memory_search_update_lifecycle_and_index() {
+fn memory_delete_resolves_scope_removes_file_and_syncs_index() {
     let (temp, _store) = test_store();
     let env = test_env(&temp);
     let ctx = ToolContext {
@@ -228,44 +221,77 @@ fn memory_supersede_and_memory_search_update_lifecycle_and_index() {
             "slug": "old-policy",
             "name": "Old Policy",
             "description": "Deprecated workflow",
+            "scope": "user",
             "body": "Old workflow details.\n"
         }),
     )
     .unwrap();
 
-    let superseded = parse_result_json(
-        &dispatch(
-            &ctx,
-            "memory_supersede",
-            json!({
-                "old_slug": "old-policy",
-                "name": "New Policy",
-                "description": "Current workflow",
-                "body": "Current workflow details.\n"
-            }),
-        )
-        .unwrap(),
+    let deleted = parse_result_json(
+        &dispatch(&ctx, "memory_delete", json!({ "slug": "old-policy" })).unwrap(),
     );
-    let active_hits = parse_result_json(
+    let hits = parse_result_json(
         &dispatch(&ctx, "memory_search", json!({ "query": "workflow" })).unwrap(),
     );
-    let all_hits = parse_result_json(
+    let missing = dispatch(&ctx, "memory_delete", json!({ "slug": "old-policy" })).unwrap();
+
+    assert_eq!(deleted["deleted"], true);
+    assert_eq!(deleted["scope"], "user");
+    assert_eq!(deleted["slug"], "old-policy");
+    assert_eq!(hits.as_array().unwrap().len(), 0);
+    assert!(missing.is_error);
+    assert!(missing.content.contains("memory not found"));
+
+    for scope in ["project", "user"] {
+        dispatch(
+            &ctx,
+            "memory_write",
+            json!({
+                "slug": "shared-note",
+                "name": "Shared Note",
+                "description": format!("Copy in {scope}"),
+                "scope": scope,
+                "body": "Body.\n"
+            }),
+        )
+        .unwrap();
+    }
+
+    let ambiguous = dispatch(&ctx, "memory_delete", json!({ "slug": "shared-note" })).unwrap();
+    let deleted_user = parse_result_json(
         &dispatch(
             &ctx,
-            "memory_search",
-            json!({ "query": "workflow", "include_superseded": true }),
+            "memory_delete",
+            json!({ "slug": "shared-note", "scope": "user" }),
         )
         .unwrap(),
     );
-
-    assert_eq!(
-        superseded["superseded"]["frontmatter"]["status"],
-        "superseded"
+    let remaining = parse_result_json(
+        &dispatch(&ctx, "memory_read", json!({ "slug": "shared-note" })).unwrap(),
     );
-    assert_eq!(superseded["replacement"]["slug"], "new-policy");
-    assert_eq!(active_hits.as_array().unwrap().len(), 1);
-    assert_eq!(active_hits[0]["slug"], "new-policy");
-    assert_eq!(all_hits.as_array().unwrap().len(), 2);
+    let missing_scoped = dispatch(
+        &ctx,
+        "memory_delete",
+        json!({ "slug": "shared-note", "scope": "user" }),
+    )
+    .unwrap();
+
+    assert!(ambiguous.is_error);
+    assert!(
+        ambiguous
+            .content
+            .contains("exists in both project and user scopes")
+    );
+    assert_eq!(deleted_user["deleted"], true);
+    assert_eq!(deleted_user["scope"], "user");
+    assert_eq!(deleted_user["slug"], "shared-note");
+    assert_eq!(remaining["scope"], "project");
+    assert!(missing_scoped.is_error);
+    assert!(
+        missing_scoped
+            .content
+            .contains("memory not found in user scope: shared-note")
+    );
 }
 
 #[test]
@@ -345,11 +371,7 @@ fn dispatch_rejects_unknown_tools_and_invalid_arguments() {
             "memory_write",
             json!({ "name": "No Description" }),
         ),
-        (
-            "write conflicting ttl",
-            "memory_write",
-            json!({ "name": "Conflict", "description": "Bad", "ttl": "7d", "clear_ttl": true }),
-        ),
+        ("delete missing slug", "memory_delete", json!({})),
     ];
 
     for (label, tool, args) in invalid_cases {

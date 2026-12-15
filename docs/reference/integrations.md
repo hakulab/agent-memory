@@ -6,14 +6,14 @@
 
 Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same six tools over newline-delimited JSON-RPC on stdio (implemented in [`tools.rs`][tools-rs]):
 
-| Tool               | Purpose                                                                       |
-| ------------------ | ----------------------------------------------------------------------------- |
-| `memory_list`      | List memories filtered by scope, kind, status, and expiration.                |
-| `memory_read`      | Read a memory entry by slug and optional scope.                               |
-| `memory_write`     | Create or update a memory with tags and TTL.                                  |
-| `memory_supersede` | Mark an existing memory superseded and write its linked replacement.          |
-| `memory_search`    | Run full-text FTS5 search with BM25 ranking and scope, kind, and tag filters. |
-| `memory_index`     | Read, sync, or rebuild the search index and `MEMORY.md`.                      |
+| Tool            | Purpose                                                                             |
+| --------------- | ----------------------------------------------------------------------------------- |
+| `memory_list`   | List memories filtered by scope and kind.                                           |
+| `memory_read`   | Read a memory entry by slug and optional scope.                                     |
+| `memory_write`  | Create or update a memory in place with optional tags.                              |
+| `memory_delete` | Delete a memory by slug, auto-detecting scope if unique, and sync the search index. |
+| `memory_search` | Run full-text FTS5 search with BM25 ranking and scope, kind, and tag filters.       |
+| `memory_index`  | Read, sync, or rebuild the search index and `MEMORY.md`.                            |
 
 ## MCP Server
 
@@ -56,11 +56,11 @@ command = ["agent-memory", "serve", "--ox-plugin"]
 
 - **Prompt sections (`prompt/sections`)**: injects bounded project and user `MEMORY.md` indexes into the system prompt. Untrusted workspaces receive user-scope memories only.
 
-- **Lifecycle hooks (`hook/invoke`)**: subscribes to `SessionStart` and `SessionEnd` (with `on_error = "allow"`), increments `sessions_since_last`, reports stale or expired counts, and emits `host/emit_hint` nudges when auto-dream gates pass.
+- **Lifecycle hooks (`hook/invoke`)**: subscribes to `SessionStart` and `SessionEnd` (with `on_error = "allow"`), increments `sessions_since_last`, and emits `host/emit_hint` nudges when auto-dream gates pass.
 
 - **Slash commands (`command/invoke`)**:
 
-  - `/memory [status | list | search <query>]` (defaults to `status`): inspect counts, oversized topic advisories, and dream state, list active memories, or search via FTS5.
+  - `/memory [status | list | search <query>]` (defaults to `status`): inspect counts, oversized topic advisories, and dream state, list memories, or search via FTS5.
   - `/dream [status | run]` (defaults to `status`): check auto-dream gate readiness and lock state, or run zero-token preflight and return the preflight telemetry report.
 
 ### `[plugins.config]`
@@ -81,7 +81,7 @@ agent-memory hook <harness> [--event <event>]
 ```
 
 - **Stdin contract**: when `--event` is omitted, `hook` reads a JSON object from stdin containing a string `hook_event_name` or `event` field (normalized case-insensitively with `-` converted to `_`, accepting `SessionStart`, `SessionEnd`, or `Stop`). Passing `--event` skips reading stdin.
-- **State and gates**: `session_end` increments `sessions_since_last` in `dream-state.json`, while `session_start` also counts current `stale` and `expired` memories to enrich the nudge. Every event evaluates the three auto-dream gates (`time_ready`, `sessions_ready`, and `lock_free`) against the configured `[dream]` thresholds in [Configuration].
+- **State and gates**: `session_end` increments `sessions_since_last` in `dream-state.json`. Every event evaluates the three auto-dream gates (`time_ready`, `sessions_ready`, and `lock_free`) against the configured `[dream]` thresholds in [Configuration].
 - **Stdout contract**: when any gate does not pass, stdout is empty (unless global `--json` is passed, which always emits the structured `HookOutcome`). When all three gates pass, stdout depends on `<harness>`:
 
 | Harness        | Stdout on Trigger          | Notes                                                                                                    |

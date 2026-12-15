@@ -8,13 +8,13 @@ use jiff::Timestamp;
 use serde::Serialize;
 
 use super::{
-    IndexAction, IndexToolArgs, ListToolArgs, ReadToolArgs, ScopeFilter, SearchToolArgs,
-    SupersedeToolArgs, ToolContext, ToolDispatchError, ToolResult, WriteToolArgs, wrap_runtime,
+    DeleteToolArgs, IndexAction, IndexToolArgs, ListToolArgs, ReadToolArgs, ScopeFilter,
+    SearchToolArgs, ToolContext, ToolDispatchError, ToolResult, WriteToolArgs, wrap_runtime,
 };
 use crate::error::{Error, Result};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{slugify, validate_slug};
-use crate::model::{Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory};
+use crate::model::{MemoryKind, MemoryPatch, MemoryScope, NewMemory};
 use crate::paths::StorePaths;
 use crate::store::Store;
 
@@ -23,19 +23,17 @@ struct MemorySummary {
     slug: String,
     scope: MemoryScope,
     kind: MemoryKind,
-    status: MemoryStatus,
     name: String,
     description: String,
     tags: Vec<String>,
     updated_at: Timestamp,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    expires_at: Option<Timestamp>,
 }
 
 #[derive(Debug, Serialize)]
-struct SupersedeToolOutput {
-    superseded: Memory,
-    replacement: Memory,
+struct DeleteToolOutput {
+    deleted: bool,
+    scope: MemoryScope,
+    slug: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -62,7 +60,6 @@ struct IndexSyncOutput {
 pub(super) fn handle_list(ctx: &ToolContext<'_>, args: &ListToolArgs) -> Result<ToolResult> {
     let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
     let store = Store::from_paths(paths);
-    let now = Timestamp::now();
 
     let memories = match args.scope {
         ScopeFilter::Project => store.list(MemoryScope::Project)?,
@@ -73,19 +70,6 @@ pub(super) fn handle_list(ctx: &ToolContext<'_>, args: &ListToolArgs) -> Result<
     let mut items: Vec<MemorySummary> = memories
         .into_iter()
         .filter_map(|memory| {
-            let eff = memory.effective_status(now);
-            let status_ok = match args.status {
-                Some(target) => eff == target,
-                None => match eff {
-                    MemoryStatus::Active => true,
-                    MemoryStatus::Stale => args.include_stale,
-                    MemoryStatus::Superseded => args.include_superseded,
-                    MemoryStatus::Expired => args.include_expired,
-                },
-            };
-            if !status_ok {
-                return None;
-            }
             if let Some(kind) = args.kind
                 && memory.frontmatter.kind != kind
             {
@@ -95,12 +79,10 @@ pub(super) fn handle_list(ctx: &ToolContext<'_>, args: &ListToolArgs) -> Result<
                 slug: memory.slug,
                 scope: memory.scope,
                 kind: memory.frontmatter.kind,
-                status: eff,
                 name: memory.frontmatter.name,
                 description: memory.frontmatter.description,
                 tags: memory.frontmatter.tags,
                 updated_at: memory.frontmatter.updated_at,
-                expires_at: memory.frontmatter.expires_at,
             })
         })
         .collect();
@@ -129,12 +111,6 @@ pub(super) fn handle_write(
     ctx: &ToolContext<'_>,
     args: WriteToolArgs,
 ) -> std::result::Result<ToolResult, ToolDispatchError> {
-    if args.ttl.is_some() && args.clear_ttl {
-        return Err(ToolDispatchError::InvalidArguments(
-            "`ttl` and `clear_ttl` cannot both be set".to_owned(),
-        ));
-    }
-
     let slug = match (&args.slug, &args.name) {
         (Some(slug), _) => slug.clone(),
         (None, Some(name)) => slugify(name),
@@ -181,44 +157,31 @@ pub(super) fn handle_write(
         kind: args.kind.unwrap_or(MemoryKind::Project),
         scope,
         body: args.body.unwrap_or_default(),
-        ttl: args.ttl,
         tags: args.tags.unwrap_or_default(),
     };
 
     Ok(wrap_runtime(write_create(&paths, input)))
 }
 
-pub(super) fn handle_supersede(
-    ctx: &ToolContext<'_>,
-    args: SupersedeToolArgs,
-) -> Result<ToolResult> {
-    let scope = args.scope.unwrap_or(MemoryScope::Project);
+pub(super) fn handle_delete(ctx: &ToolContext<'_>, args: &DeleteToolArgs) -> Result<ToolResult> {
     let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
-    let store = Store::open(paths.clone())?;
-
-    let replacement = NewMemory {
-        slug: args.slug,
-        name: args.name,
-        description: args.description,
-        kind: args.kind.unwrap_or(MemoryKind::Project),
-        scope,
-        body: args.body.unwrap_or_default(),
-        ttl: args.ttl,
-        tags: args.tags,
+    let store = Store::from_paths(paths.clone());
+    let scope = match args.scope {
+        Some(scope) => scope,
+        None => store.resolve_slug_scope(&args.slug)?,
     };
 
-    let (superseded, replacement) = store.supersede(scope, &args.old_slug, replacement)?;
+    store.delete(scope, &args.slug)?;
     sync_search_index(&paths)?;
 
-    let old_slug = &superseded.slug;
-    let new_slug = &replacement.slug;
-    let display = format!("{old_slug} -> {new_slug}");
+    let slug = &args.slug;
     ToolResult::json(
-        &SupersedeToolOutput {
-            superseded,
-            replacement,
+        &DeleteToolOutput {
+            deleted: true,
+            scope,
+            slug: slug.clone(),
         },
-        display,
+        format!("deleted {scope}/{slug}"),
     )
 }
 
@@ -237,11 +200,7 @@ pub(super) fn handle_search(ctx: &ToolContext<'_>, args: SearchToolArgs) -> Resu
         scopes,
         kinds: args.kind.into_iter().collect(),
         tags: args.tags,
-        include_stale: args.include_stale,
-        include_superseded: args.include_superseded,
-        include_expired: args.include_expired,
         limit: args.limit,
-        now: None,
     };
     let hits = index.search(&query)?;
     let count = hits.len();
@@ -265,19 +224,12 @@ fn write_update(
     args: WriteToolArgs,
 ) -> Result<ToolResult> {
     let store = Store::open(paths.clone())?;
-    let ttl = if args.clear_ttl {
-        Some(None)
-    } else {
-        args.ttl.map(Some)
-    };
     let patch = MemoryPatch {
         name: args.name,
         description: args.description,
         kind: args.kind,
         body: args.body,
-        ttl,
         tags: args.tags,
-        ..MemoryPatch::default()
     };
     let memory = store.update(scope, slug, patch)?;
     sync_search_index(paths)?;

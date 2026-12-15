@@ -160,7 +160,7 @@ mod tests {
                     "memory_list",
                     "memory_read",
                     "memory_write",
-                    "memory_supersede",
+                    "memory_delete",
                     "memory_search",
                     "memory_index",
                 ]

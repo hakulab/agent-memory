@@ -2,14 +2,13 @@
 
 use std::path::PathBuf;
 
-use jiff::SignedDuration;
+use jiff::Timestamp;
 
 use super::*;
 use crate::cli::commands::{CacheDbStatus, KindCounts, MemoryMdStatus};
 use crate::dream::{BackupReport, MemoryMdHealth, OversizedMemory, StoreHealthSnapshot};
-use crate::gc::GcEntry;
 use crate::index::SyncReport;
-use crate::model::{Frontmatter, MemoryKind, MemoryScope, MemoryStatus, StatusCounts};
+use crate::model::{Frontmatter, MemoryKind, MemoryScope};
 use crate::paths::{ProjectKey, ProjectKeySource};
 
 #[test]
@@ -31,72 +30,46 @@ fn format_list_handles_empty_and_populated_memories() {
     let ts: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
     let mem = sample_memory("human-note", "Human Note", "Readable output", ts);
 
-    insta::assert_snapshot!(format_list(&[], ts), @"No memories found.");
+    insta::assert_snapshot!(format_list(&[]), @"No memories found.");
     insta::assert_snapshot!(
-        format_list(&[mem], ts),
-        @"human-note  [project|project|active]  Human Note - Readable output"
+        format_list(&[mem]),
+        @"human-note  [project|project]  Human Note - Readable output"
     );
 }
 
 #[test]
-fn format_read_shows_effective_status_for_expired_memory() {
+fn format_read_renders_metadata_tags_and_body() {
     let created: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
-    let expires = created
-        .checked_add(SignedDuration::from_secs(3_600))
-        .unwrap();
-    let after_expiry = created
-        .checked_add(SignedDuration::from_secs(7_200))
-        .unwrap();
-    let mut memory = sample_memory(
-        "short-note",
-        "Short Note",
-        "Expires after one hour",
-        created,
-    );
+    let mut memory = sample_memory("short-note", "Short Note", "Concise summary", created);
     memory.frontmatter.tags = vec!["temp".to_owned(), "ops".to_owned()];
-    memory.frontmatter.expires_at = Some(expires);
     memory.body = "Temporary note.\n".to_owned();
 
-    let before = format_read(&memory, created);
-    let after = format_read(&memory, after_expiry);
-
-    insta::assert_snapshot!(before, @"
+    insta::assert_snapshot!(format_read(&memory), @"
     slug:        short-note
     name:        Short Note
-    description: Expires after one hour
+    description: Concise summary
     scope:       project
     kind:        project
-    status:      active
     updated_at:  2026-03-01T00:00:00Z
     tags:        temp, ops
-    expires_at:  2026-03-01T01:00:00Z
 
     Temporary note.
     ");
-    assert!(after.contains("status:      expired\n"));
 }
 
 #[test]
 fn format_mutation_outputs_render_concise_summaries() {
     let ts: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
-    let old = sample_memory("note", "Note", "Original note", ts);
-    let replacement = sample_memory("note-v2", "Note V2", "Replacement", ts);
+    let memory = sample_memory("note", "Note", "Original note", ts);
 
-    insta::assert_snapshot!(format_write(&old), @"wrote note (project)");
-    insta::assert_snapshot!(
-        format_supersede(&SupersedeOutput {
-            superseded: old,
-            replacement,
-        }),
-        @"superseded note -> note-v2 (project)"
-    );
+    insta::assert_snapshot!(format_write(&memory), @"wrote note (project)");
     insta::assert_snapshot!(
         format_delete(&DeleteOutput {
-            slug: "note-v2".to_owned(),
+            slug: "note".to_owned(),
             scope: MemoryScope::Project,
             deleted: true,
         }),
-        @"deleted note-v2 (project)"
+        @"deleted note (project)"
     );
 }
 
@@ -107,25 +80,23 @@ fn format_search_renders_empty_and_hits_with_snippets() {
         slug: "human-note".to_owned(),
         scope: MemoryScope::Project,
         kind: MemoryKind::Project,
-        status: MemoryStatus::Active,
         name: "Human Note".to_owned(),
         description: "Readable output".to_owned(),
         tags: vec!["docs".to_owned()],
         updated_at: ts,
-        expires_at: None,
         snippet: Some("Hello [human].".to_owned()),
         score: 1.25,
     };
 
     insta::assert_snapshot!(format_search(&[]), @"No matching memories.");
     insta::assert_snapshot!(format_search(&[hit]), @"
-    human-note  [project|project|active]  (1.25)  Human Note - Readable output
+    human-note  [project|project]  (1.25)  Human Note - Readable output
       Hello [human].
     ");
 }
 
 #[test]
-fn format_index_and_gc_render_reports() {
+fn format_index_renders_sync_report() {
     let index_output = IndexOutput {
         sync: SyncReport {
             added: 1,
@@ -136,33 +107,11 @@ fn format_index_and_gc_render_reports() {
         },
         memory_md_paths: vec![PathBuf::from("/tmp/project/MEMORY.md")],
     };
-    let gc_report = GcReport {
-        marked_expired: 1,
-        deleted: 1,
-        dry_run: false,
-        entries: vec![
-            GcEntry {
-                slug: "expiring-note".to_owned(),
-                scope: MemoryScope::Project,
-                action: GcAction::MarkedExpired,
-            },
-            GcEntry {
-                slug: "stale-note".to_owned(),
-                scope: MemoryScope::User,
-                action: GcAction::Deleted,
-            },
-        ],
-    };
 
     insta::assert_snapshot!(format_index(&index_output), @"
     index: added=1 updated=2 removed=0 unchanged=3 warnings=1
       warning: broken.md: invalid frontmatter
       rebuilt: /tmp/project/MEMORY.md
-    ");
-    insta::assert_snapshot!(format_gc(&gc_report), @"
-    gc: marked_expired=1 deleted=1 dry_run=false
-      expiring-note (project): marked_expired
-      stale-note (user): deleted
     ");
 }
 
@@ -176,16 +125,8 @@ fn format_dream_outputs_render_preflight_and_complete() {
             files_copied: 3,
             pruned_backups: 1,
         }),
-        gc: GcReport {
-            marked_expired: 2,
-            ..GcReport::default()
-        },
         health: StoreHealthSnapshot {
             project_total: 0,
-            project_active: 0,
-            project_stale: 0,
-            project_expired: 0,
-            project_superseded: 0,
             user_total: 0,
             project_memory_md: MemoryMdHealth {
                 exists: false,
@@ -209,7 +150,7 @@ fn format_dream_outputs_render_preflight_and_complete() {
     };
 
     insta::assert_snapshot!(format_dream_preflight(&preflight), @"
-    dream-preflight: dry_run=false lock_acquired=true gc_expired=2
+    dream-preflight: dry_run=false lock_acquired=true
     backup: /tmp/backups/20260412T153000Z (files_copied=3 pruned_backups=1)
 
     # Memory Consolidation (Dream)
@@ -265,11 +206,11 @@ fn format_status_includes_last_consolidated_at() {
     ));
     insta::assert_snapshot!(ran_rendered, @"
     project_key: app-0123456789ab
-    project: total=0 (active=0 stale=0 superseded=0 expired=0 unmarked_expired=0)
+    project: total=0
       kinds: user=0 feedback=0 project=0 reference=0
       MEMORY.md: exists=false lines=0/150 bytes=0/8192
       oversized (> 8 KiB): large-note (9000B)
-    user: total=0 (active=0 stale=0 superseded=0 expired=0 unmarked_expired=0)
+    user: total=0
       kinds: user=0 feedback=0 project=0 reference=0
       MEMORY.md: exists=false lines=0/150 bytes=0/8192
     cache_db:    /tmp/index.sqlite (exists=false, size=0B)
@@ -297,11 +238,8 @@ fn sample_memory(slug: &str, name: &str, description: &str, updated_at: Timestam
             name: name.to_owned(),
             description: description.to_owned(),
             kind: MemoryKind::Project,
-            status: MemoryStatus::Active,
             tags: Vec::new(),
             updated_at,
-            expires_at: None,
-            superseded_by: None,
         },
         body: String::new(),
     }
@@ -311,8 +249,6 @@ fn empty_scope_status() -> ScopeStatus {
     ScopeStatus {
         total: 0,
         by_kind: KindCounts::default(),
-        by_status: StatusCounts::default(),
-        expired_unmarked: 0,
         memory_md: MemoryMdStatus {
             path: PathBuf::from("/tmp/MEMORY.md"),
             exists: false,

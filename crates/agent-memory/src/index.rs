@@ -14,7 +14,7 @@ use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::model::{MemoryKind, MemoryScope, MemoryStatus};
+use crate::model::{MemoryKind, MemoryScope};
 use crate::paths::StorePaths;
 
 /// Filter and ranking options for [`MemoryIndex::search`].
@@ -24,11 +24,7 @@ pub struct SearchQuery {
     pub scopes: Vec<MemoryScope>,
     pub kinds: Vec<MemoryKind>,
     pub tags: Vec<String>,
-    pub include_stale: bool,
-    pub include_superseded: bool,
-    pub include_expired: bool,
     pub limit: Option<usize>,
-    pub now: Option<Timestamp>,
 }
 
 /// Ranked search result returned by [`MemoryIndex::search`].
@@ -37,12 +33,10 @@ pub struct SearchHit {
     pub slug: String,
     pub scope: MemoryScope,
     pub kind: MemoryKind,
-    pub status: MemoryStatus,
     pub name: String,
     pub description: String,
     pub tags: Vec<String>,
     pub updated_at: Timestamp,
-    pub expires_at: Option<Timestamp>,
     pub score: f64,
     pub snippet: Option<String>,
 }
@@ -115,8 +109,7 @@ impl MemoryIndex {
         Ok(report)
     }
 
-    /// Searches the index with weighted relevance (`name` > `description` > `tags` > `body`) and
-    /// read-time expiration filtering.
+    /// Searches the index with weighted relevance (`name` > `description` > `tags` > `body`).
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<SearchHit>> {
         search::search(&self.conn, query)
     }

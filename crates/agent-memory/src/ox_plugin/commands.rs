@@ -18,7 +18,7 @@ use crate::dream::{
 use crate::error::{Error, Result};
 use crate::hooks::evaluate_gates;
 use crate::index::{MemoryIndex, SearchHit, SearchQuery};
-use crate::model::{Memory, MemoryScope, MemoryStatus, StatusCounts};
+use crate::model::{Memory, MemoryScope};
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
 use crate::store::Store;
@@ -54,11 +54,10 @@ pub(super) fn handle_memory_command(
     let (subcommand, rest) = split_first_word(raw_args);
     let paths = StorePaths::resolve(cwd, env)?;
     let store = Store::from_paths(paths);
-    let now = Timestamp::now();
 
     match subcommand {
-        "" | "status" => handle_memory_status(&store, now),
-        "list" => handle_memory_list(&store, now),
+        "" | "status" => handle_memory_status(&store),
+        "list" => handle_memory_list(&store),
         "search" => handle_memory_search(&store, rest),
         other => Ok(PluginCommandOutput {
             content: format!(
@@ -103,26 +102,22 @@ fn split_first_word(input: &str) -> (&str, &str) {
     }
 }
 
-fn handle_memory_status(store: &Store, now: Timestamp) -> Result<PluginCommandOutput> {
-    let project = count_scope_memories(store, MemoryScope::Project, now)?;
-    let user = count_scope_memories(store, MemoryScope::User, now)?;
+fn handle_memory_status(store: &Store) -> Result<PluginCommandOutput> {
+    let project_total = store.list(MemoryScope::Project)?.len();
+    let user_total = store.list(MemoryScope::User)?.len();
     let dream = store.load_dream_state()?;
     let oversized = find_all_oversized_memories(store.paths())?;
 
     Ok(PluginCommandOutput {
-        content: render_memory_status(project, user, &dream, &oversized),
+        content: render_memory_status(project_total, user_total, &dream, &oversized),
         description: Some("Memory store status".to_owned()),
         mode: PluginCommandOutputMode::Markdown,
     })
 }
 
-fn handle_memory_list(store: &Store, now: Timestamp) -> Result<PluginCommandOutput> {
-    let memories: Vec<Memory> = store
-        .list_all()?
-        .into_iter()
-        .filter(|memory| memory.effective_status(now) == MemoryStatus::Active)
-        .collect();
-    let summary = format_count(memories.len(), "active memory", "active memories");
+fn handle_memory_list(store: &Store) -> Result<PluginCommandOutput> {
+    let memories = store.list_all()?;
+    let summary = format_count(memories.len(), "memory", "memories");
 
     Ok(PluginCommandOutput {
         content: render_memory_list(&memories),
@@ -162,7 +157,8 @@ fn build_dream_status(
     config: &DreamConfig,
     now: Timestamp,
 ) -> Result<PluginCommandOutput> {
-    let counts = count_all_memories(store, now)?;
+    let project_total = store.list(MemoryScope::Project)?.len();
+    let user_total = store.list(MemoryScope::User)?.len();
     let dream = store.load_dream_state()?;
     let gates = evaluate_gates(store, &dream, config, now);
     let lock_status = if gates.checks.lock_free {
@@ -172,10 +168,6 @@ fn build_dream_status(
     };
     let due_reason = format_due_reason(&gates);
     let readiness = due_reason.as_deref().unwrap_or("not due");
-    let active = counts.active;
-    let stale = counts.stale;
-    let expired = counts.expired;
-    let superseded = counts.superseded;
     let sessions_since_last = dream.sessions_since_last;
     let min_sessions = config.min_sessions;
     let consolidated_count = dream.consolidated_count;
@@ -188,7 +180,7 @@ fn build_dream_status(
 
         - **Readiness**: {readiness}
         - **Lock**: {lock_status}
-        - **Memories**: {active} active, {stale} stale, {expired} expired, {superseded} superseded
+        - **Memories**: {project_total} project, {user_total} user
         - **Sessions since last**: {sessions_since_last} / {min_sessions}
         - **Last consolidated**: {last_consolidated} (total runs: {consolidated_count})
     "};
@@ -234,26 +226,12 @@ fn run_dream(
     })
 }
 
-fn count_scope_memories(store: &Store, scope: MemoryScope, now: Timestamp) -> Result<StatusCounts> {
-    Ok(StatusCounts::from_memories(&store.list(scope)?, now))
-}
-
 fn render_memory_status(
-    project: StatusCounts,
-    user: StatusCounts,
+    project_total: usize,
+    user_total: usize,
     dream: &DreamState,
     oversized: &[OversizedMemory],
 ) -> String {
-    let project_total = project.total();
-    let project_active = project.active;
-    let project_stale = project.stale;
-    let project_superseded = project.superseded;
-    let project_expired = project.expired;
-    let user_total = user.total();
-    let user_active = user.active;
-    let user_stale = user.stale;
-    let user_superseded = user.superseded;
-    let user_expired = user.expired;
     let sessions_since_last = dream.sessions_since_last;
     let consolidated_count = dream.consolidated_count;
     let last_consolidated = dream
@@ -263,8 +241,8 @@ fn render_memory_status(
     let mut out = formatdoc! {"
         ## Memory Status
 
-        - **Project**: {project_total} total ({project_active} active, {project_stale} stale, {project_superseded} superseded, {project_expired} expired)
-        - **User**: {user_total} total ({user_active} active, {user_stale} stale, {user_superseded} superseded, {user_expired} expired)
+        - **Project**: {project_total} total
+        - **User**: {user_total} total
         - **Dream**: {sessions_since_last} sessions since last consolidation, {consolidated_count} completed (last: {last_consolidated})
     "};
 
@@ -292,10 +270,10 @@ fn format_count(count: usize, singular: &str, plural: &str) -> String {
 
 fn render_memory_list(memories: &[Memory]) -> String {
     if memories.is_empty() {
-        return "No active memories.\n".to_owned();
+        return "No memories.\n".to_owned();
     }
 
-    let mut out = String::from("## Active Memories\n\n");
+    let mut out = String::from("## Memories\n\n");
     for memory in memories {
         let slug = &memory.slug;
         let scope = memory.scope;
@@ -320,8 +298,4 @@ fn render_search_hits(query: &str, hits: &[SearchHit]) -> String {
         _ = writeln!(out, "- `{slug}` ({scope}, `{kind}`): {description}");
     }
     out
-}
-
-pub(super) fn count_all_memories(store: &Store, now: Timestamp) -> Result<StatusCounts> {
-    Ok(StatusCounts::from_memories(&store.list_all()?, now))
 }

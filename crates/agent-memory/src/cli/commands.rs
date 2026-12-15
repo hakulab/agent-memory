@@ -9,8 +9,8 @@ use serde::Serialize;
 
 use crate::cli::output;
 use crate::cli::{
-    CliContext, DeleteArgs, DreamArgs, GcArgs, HookArgs, IndexArgs, ListArgs, ReadArgs, SearchArgs,
-    ServeArgs, SupersedeArgs, WriteArgs,
+    CliContext, DeleteArgs, DreamArgs, HookArgs, IndexArgs, ListArgs, ReadArgs, SearchArgs,
+    ServeArgs, WriteArgs,
 };
 use crate::config::load_config;
 use crate::dream::{
@@ -18,24 +18,15 @@ use crate::dream::{
     inspect_memory_md as inspect_memory_md_health, run_preflight,
 };
 use crate::error::{Error, Result};
-use crate::gc::{GcOptions, run_gc};
 use crate::hooks::{HookEvent, handle_hook, parse_event_from_stdin};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{parse_memory, slugify, validate_slug};
 use crate::mcp;
-use crate::model::{
-    Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, StatusCounts, parse_ttl,
-};
+use crate::model::{Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory};
 use crate::ox_plugin;
 use crate::paths::StorePaths;
 use crate::state::DreamState;
 use crate::store::Store;
-
-#[derive(Debug, Serialize)]
-pub(super) struct SupersedeOutput {
-    pub(super) superseded: Memory,
-    pub(super) replacement: Memory,
-}
 
 #[derive(Debug, Serialize)]
 pub(super) struct DeleteOutput {
@@ -73,8 +64,6 @@ pub(super) struct MemoryMdStatus {
 pub(super) struct ScopeStatus {
     pub(super) total: usize,
     pub(super) by_kind: KindCounts,
-    pub(super) by_status: StatusCounts,
-    pub(super) expired_unmarked: usize,
     pub(super) memory_md: MemoryMdStatus,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub(super) oversized: Vec<OversizedMemory>,
@@ -101,7 +90,6 @@ pub(super) fn resolve(ctx: &CliContext) -> Result<()> {
 }
 
 pub(super) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
-    let now = Timestamp::now();
     let store = Store::from_paths(ctx.paths.clone());
     let memories = if let Some(scope) = args.scope {
         store.list(scope.into())?
@@ -110,19 +98,10 @@ pub(super) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
     };
 
     let target_kind = args.kind.map(MemoryKind::from);
-    let target_status = args.status.map(MemoryStatus::from);
 
     let filtered: Vec<Memory> = memories
         .into_iter()
         .filter(|memory| {
-            let eff = memory.effective_status(now);
-            if let Some(status) = target_status {
-                if eff != status {
-                    return false;
-                }
-            } else if !args.include_expired && eff == MemoryStatus::Expired {
-                return false;
-            }
             if let Some(kind) = target_kind
                 && memory.frontmatter.kind != kind
             {
@@ -134,7 +113,7 @@ pub(super) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
         })
         .collect();
 
-    output::print_or_json(&filtered, ctx.json, |items| output::format_list(items, now))
+    output::print_or_json(filtered.as_slice(), ctx.json, output::format_list)
 }
 
 pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
@@ -168,8 +147,7 @@ pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     }
 
     let memory = parse_memory(scope, &args.slug, &raw)?;
-    let now = Timestamp::now();
-    output::print_or_json(&memory, ctx.json, |item| output::format_read(item, now))
+    output::print_or_json(&memory, ctx.json, output::format_read)
 }
 
 pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
@@ -207,33 +185,6 @@ pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
     output::print_or_json(&memory, ctx.json, output::format_write)
 }
 
-pub(super) fn supersede(ctx: &CliContext, args: SupersedeArgs) -> Result<()> {
-    let scope = MemoryScope::from(args.scope);
-    let body = load_body(args.body, args.body_file.as_deref())?.unwrap_or_default();
-    let store = Store::open(ctx.paths.clone())?;
-
-    let replacement = NewMemory {
-        slug: args.slug,
-        name: args.name,
-        description: args.description,
-        kind: MemoryKind::from(args.kind),
-        scope,
-        body,
-        ttl: args.ttl,
-        tags: args.tags,
-    };
-
-    let (superseded, replacement) = store.supersede(scope, &args.old_slug, replacement)?;
-    output::print_or_json(
-        &SupersedeOutput {
-            superseded,
-            replacement,
-        },
-        ctx.json,
-        output::format_supersede,
-    )
-}
-
 pub(super) fn delete(ctx: &CliContext, args: DeleteArgs) -> Result<()> {
     let scope = MemoryScope::from(args.scope);
     let store = Store::open(ctx.paths.clone())?;
@@ -259,11 +210,7 @@ pub(super) fn search(ctx: &CliContext, args: SearchArgs) -> Result<()> {
         scopes: args.scopes.into_iter().map(MemoryScope::from).collect(),
         kinds: args.kinds.into_iter().map(MemoryKind::from).collect(),
         tags: args.tags,
-        include_stale: args.include_stale,
-        include_superseded: args.include_superseded,
-        include_expired: args.include_expired,
         limit: args.limit,
-        now: None,
     };
     let hits = index.search(&query)?;
 
@@ -293,24 +240,6 @@ pub(super) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
         ctx.json,
         output::format_index,
     )
-}
-
-pub(super) fn gc(ctx: &CliContext, args: &GcArgs) -> Result<()> {
-    let older_than = args.older_than.as_deref().map(parse_ttl).transpose()?;
-    let store = open_store(&ctx.paths, args.dry_run)?;
-    let report = run_gc(
-        &store,
-        &GcOptions {
-            scope: args.scope.map(MemoryScope::from),
-            prune: args.prune,
-            older_than,
-            include_stale: args.include_stale,
-            dry_run: args.dry_run,
-            now: Timestamp::now(),
-        },
-    )?;
-
-    output::print_or_json(&report, ctx.json, output::format_gc)
 }
 
 pub(super) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
@@ -364,9 +293,8 @@ pub(super) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
 }
 
 pub(super) fn status(ctx: &CliContext) -> Result<()> {
-    let now = Timestamp::now();
-    let project = inspect_scope_readonly(&ctx.paths, MemoryScope::Project, now)?;
-    let user = inspect_scope_readonly(&ctx.paths, MemoryScope::User, now)?;
+    let project = inspect_scope_readonly(&ctx.paths, MemoryScope::Project)?;
+    let user = inspect_scope_readonly(&ctx.paths, MemoryScope::User)?;
     let cache_db = inspect_cache_db(&ctx.paths.cache_db)?;
     let dream_state = DreamState::load(&ctx.paths.dream_state_file())?;
 
@@ -422,19 +350,12 @@ fn write_update(
     args: WriteArgs,
     body: Option<String>,
 ) -> Result<Memory> {
-    let ttl = if args.clear_ttl {
-        Some(None)
-    } else {
-        args.ttl.map(Some)
-    };
     let patch = MemoryPatch {
         name: args.name,
         description: args.description,
         kind: args.kind.map(MemoryKind::from),
         body,
-        ttl,
         tags: (!args.tags.is_empty()).then_some(args.tags),
-        ..MemoryPatch::default()
     };
     store.update(scope, slug, patch)
 }
@@ -455,7 +376,6 @@ fn write_create(
         kind: args.kind.map_or(MemoryKind::Project, MemoryKind::from),
         scope,
         body: body.unwrap_or_default(),
-        ttl: args.ttl,
         tags: args.tags,
     };
     store.create(input)
@@ -469,15 +389,9 @@ fn open_store(paths: &StorePaths, dry_run: bool) -> Result<Store> {
     }
 }
 
-fn inspect_scope_readonly(
-    paths: &StorePaths,
-    scope: MemoryScope,
-    now: Timestamp,
-) -> Result<ScopeStatus> {
+fn inspect_scope_readonly(paths: &StorePaths, scope: MemoryScope) -> Result<ScopeStatus> {
     let memories = Store::from_paths(paths.clone()).list(scope)?;
     let mut by_kind = KindCounts::default();
-    let mut by_status = StatusCounts::default();
-    let mut expired_unmarked = 0;
 
     for memory in &memories {
         match memory.frontmatter.kind {
@@ -486,12 +400,6 @@ fn inspect_scope_readonly(
             MemoryKind::Project => by_kind.project += 1,
             MemoryKind::Reference => by_kind.reference += 1,
         }
-
-        let eff = memory.effective_status(now);
-        if memory.frontmatter.status == MemoryStatus::Active && eff == MemoryStatus::Expired {
-            expired_unmarked += 1;
-        }
-        by_status.record(eff);
     }
 
     let md_path = paths.memory_md(scope);
@@ -508,8 +416,6 @@ fn inspect_scope_readonly(
     Ok(ScopeStatus {
         total: memories.len(),
         by_kind,
-        by_status,
-        expired_unmarked,
         memory_md,
         oversized,
     })

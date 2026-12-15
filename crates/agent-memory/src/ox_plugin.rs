@@ -164,10 +164,9 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
             Err(err) => return Response::err(id, RpcError::internal_error(err.to_string())),
         };
         let store = Store::from_paths(paths);
-        let now = Timestamp::now();
         let trusted = parsed.trusted != Some(false);
 
-        let result = match build_prompt_sections(&store, trusted, now) {
+        let result = match build_prompt_sections(&store, trusted) {
             Ok(result) => result,
             Err(err) => return Response::err(id, RpcError::internal_error(err.to_string())),
         };
