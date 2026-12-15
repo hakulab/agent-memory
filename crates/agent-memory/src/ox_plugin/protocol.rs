@@ -51,6 +51,7 @@ pub(super) struct ToolCallParams {
     pub(super) name: String,
     pub(super) arguments: Option<Value>,
     pub(super) cwd: Option<PathBuf>,
+    pub(super) trusted: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -89,6 +90,7 @@ pub(super) struct CommandInvokeParams {
     pub(super) name: String,
     pub(super) args: Option<String>,
     pub(super) context: Option<PluginCommandContext>,
+    pub(super) trusted: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]

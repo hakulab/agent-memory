@@ -71,6 +71,11 @@ fn resolve_prefers_agent_memory_dir_override() {
             .join(&paths.project_key.raw)
             .join("index.sqlite")
     );
+    assert_eq!(
+        paths.user_cache_db(),
+        temp.path()
+            .join("home/.cache/agent-memory/global/index.sqlite")
+    );
 }
 
 #[test]

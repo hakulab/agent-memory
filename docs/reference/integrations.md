@@ -6,13 +6,15 @@
 
 Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the same five tools over newline-delimited JSON-RPC on stdio (implemented in [`tools.rs`][tools-rs]):
 
-| Tool            | Purpose                                                                                                               |
-| --------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `memory_list`   | List memories filtered by scope and kind.                                                                             |
-| `memory_read`   | Read a memory entry by slug and optional scope.                                                                       |
-| `memory_write`  | Create or update a memory in place with optional tags.                                                                |
-| `memory_delete` | Delete a memory by slug, auto-detecting scope if unique.                                                              |
-| `memory_search` | Incrementally sync the SQLite FTS5 index and run full-text search with BM25 ranking and scope, kind, and tag filters. |
+| Tool            | Read-only | Purpose                                                                                                               |
+| --------------- | --------- | --------------------------------------------------------------------------------------------------------------------- |
+| `memory_list`   | Yes       | List memories filtered by scope and kind.                                                                             |
+| `memory_read`   | Yes       | Read a memory entry by slug and optional scope.                                                                       |
+| `memory_write`  | No        | Create or update a memory in place with optional tags.                                                                |
+| `memory_delete` | No        | Delete a memory by slug, auto-detecting scope if unique.                                                              |
+| `memory_search` | Yes       | Incrementally sync the SQLite FTS5 index and run full-text search with BM25 ranking and scope, kind, and tag filters. |
+
+Read-only tools expose `annotations.readOnlyHint = true` in MCP `tools/list` and `read_only = true` in the `ox-protocol` plugin manifest.
 
 ## MCP Server
 
@@ -53,7 +55,7 @@ command = ["agent-memory", "serve", "--ox-plugin"]
 
 ### Capabilities
 
-- **Prompt sections (`prompt/sections`)**: injects project and user `MEMORY.md` indexes into the system prompt. Untrusted workspaces receive user-scope memories only.
+- **Prompt sections (`prompt/sections`)**: injects project and user `MEMORY.md` indexes into the system prompt.
 
 - **Lifecycle hooks (`hook/invoke`)**: subscribes to `SessionStart` and `SessionEnd` (with `on_error = "allow"`), increments `sessions_since_last`, and emits `host/emit_hint` nudges when auto-dream gates pass.
 
@@ -61,6 +63,14 @@ command = ["agent-memory", "serve", "--ox-plugin"]
 
   - `/memory [status | list | search <query>]` (defaults to `status`): inspect counts, size advisories, and dream state, list memories, or search via FTS5.
   - `/dream [status | run]` (defaults to `status`): check auto-dream gate readiness and lock state, or run zero-token preflight and return the preflight telemetry report.
+
+### Untrusted Workspaces
+
+When `oxide-code` passes `trusted: false`, the plugin isolates the session from project-scoped state across memory prompt, tool, and command requests:
+
+- **`prompt/sections`**: injects only `user`-scope memories.
+- **`tool/call`**: restricts `memory_list`, `memory_read`, `memory_delete`, and `memory_search` to `user` scope, rejects explicit `project`-scope requests and `memory_write` calls without `scope: "user"`, and isolates search indexing to a user-only cache.
+- **`command/invoke`**: restricts `/memory status`, `/memory list`, and `/memory search` to `user` scope while loading only user-global configuration, and disables `/dream` commands.
 
 ### `[plugins.config]`
 

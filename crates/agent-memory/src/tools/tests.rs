@@ -1,9 +1,12 @@
 //! Unit tests for memory tool specifications and dispatcher behavior.
 
 use serde_json::{Value, json};
+use tempfile::TempDir;
 
 use super::{ToolContext, ToolDispatchError, ToolResult, dispatch, tool_specs};
 use crate::model::{MemoryKind, MemoryScope, NewMemory};
+use crate::paths::StorePaths;
+use crate::store::Store;
 use crate::test_support::{test_env, test_store};
 
 #[test]
@@ -19,6 +22,20 @@ fn tool_specs_registers_all_five_tools_in_order() {
             "memory_write",
             "memory_delete",
             "memory_search",
+        ]
+    );
+    let read_only_flags: Vec<(&str, bool)> = specs
+        .iter()
+        .map(|spec| (spec.name, spec.read_only))
+        .collect();
+    assert_eq!(
+        read_only_flags,
+        vec![
+            ("memory_list", true),
+            ("memory_read", true),
+            ("memory_write", false),
+            ("memory_delete", false),
+            ("memory_search", true),
         ]
     );
     for spec in &specs {
@@ -48,6 +65,7 @@ fn memory_list_filters_by_scope_kind_and_limit() {
     let ctx = ToolContext {
         cwd: temp.path(),
         env: &env,
+        trusted: true,
     };
     store
         .create(NewMemory {
@@ -108,6 +126,7 @@ fn memory_read_resolves_scope_and_reports_runtime_errors() {
     let ctx = ToolContext {
         cwd: temp.path(),
         env: &env,
+        trusted: true,
     };
     store
         .create(NewMemory {
@@ -142,6 +161,7 @@ fn memory_write_creates_updates_with_overwrite_and_search_syncs_lazily() {
     let ctx = ToolContext {
         cwd: temp.path(),
         env: &env,
+        trusted: true,
     };
 
     let created = parse_result_json(
@@ -214,6 +234,7 @@ fn memory_delete_resolves_scope_removes_file_and_search_syncs_lazily() {
     let ctx = ToolContext {
         cwd: temp.path(),
         env: &env,
+        trusted: true,
     };
     dispatch(
         &ctx,
@@ -306,6 +327,7 @@ fn dispatch_rejects_unknown_tools_and_invalid_arguments() {
     let ctx = ToolContext {
         cwd: temp.path(),
         env: &env,
+        trusted: true,
     };
 
     assert!(matches!(
@@ -339,8 +361,212 @@ fn dispatch_rejects_unknown_tools_and_invalid_arguments() {
     }
 }
 
+#[test]
+fn untrusted_workspace_isolates_read_only_tools_to_user_scope() {
+    let (temp, store) = test_store();
+    let env = test_env(&temp);
+    let untrusted = ToolContext {
+        cwd: temp.path(),
+        env: &env,
+        trusted: false,
+    };
+    seed_untrusted_fixture(&store);
+
+    let listed = parse_result_json(&dispatch(&untrusted, "memory_list", json!({})).unwrap());
+    let listed_slugs: Vec<&str> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["slug"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed_slugs, vec!["shared-slug", "user-note"]);
+    let list_project = dispatch(&untrusted, "memory_list", json!({ "scope": "project" })).unwrap();
+    assert!(list_project.is_error);
+    assert!(list_project.content.contains("untrusted"));
+
+    let read_shared = parse_result_json(
+        &dispatch(&untrusted, "memory_read", json!({ "slug": "shared-slug" })).unwrap(),
+    );
+    assert_eq!(read_shared["scope"], "user");
+    let read_project_secret = dispatch(
+        &untrusted,
+        "memory_read",
+        json!({ "slug": "project-secret" }),
+    )
+    .unwrap();
+    assert!(read_project_secret.is_error);
+    assert!(read_project_secret.content.contains("user scope"));
+    let read_explicit_project = dispatch(
+        &untrusted,
+        "memory_read",
+        json!({ "slug": "project-secret", "scope": "project" }),
+    )
+    .unwrap();
+    assert!(read_explicit_project.is_error);
+    assert!(read_explicit_project.content.contains("untrusted"));
+
+    let search_hits = parse_result_json(
+        &dispatch(&untrusted, "memory_search", json!({ "query": "token" })).unwrap(),
+    );
+    let hit_slugs: Vec<&str> = search_hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hit| hit["slug"].as_str().unwrap())
+        .collect();
+    assert_eq!(hit_slugs, vec!["user-note"]);
+    assert!(!store.paths().cache_db.exists());
+    assert!(store.paths().user_cache_db().exists());
+    let search_project = dispatch(
+        &untrusted,
+        "memory_search",
+        json!({ "query": "token", "scope": "project" }),
+    )
+    .unwrap();
+    assert!(search_project.is_error);
+    assert!(search_project.content.contains("untrusted"));
+}
+
+#[test]
+fn untrusted_workspace_isolates_mutating_tools_to_user_scope() {
+    let (temp, store) = test_store();
+    let env = test_env(&temp);
+    let untrusted = ToolContext {
+        cwd: temp.path(),
+        env: &env,
+        trusted: false,
+    };
+    seed_untrusted_fixture(&store);
+
+    let write_user = parse_result_json(
+        &dispatch(
+            &untrusted,
+            "memory_write",
+            json!({
+                "slug": "untrusted-user-write",
+                "name": "Untrusted User Write",
+                "description": "Allowed in user scope",
+                "scope": "user",
+                "body": "Written in user scope.\n"
+            }),
+        )
+        .unwrap(),
+    );
+    assert_eq!(write_user["scope"], "user");
+    let write_default = dispatch(
+        &untrusted,
+        "memory_write",
+        json!({
+            "name": "Blocked Default",
+            "description": "Defaults to project scope"
+        }),
+    )
+    .unwrap();
+    assert!(write_default.is_error);
+    assert!(write_default.content.contains("untrusted"));
+    let write_project = dispatch(
+        &untrusted,
+        "memory_write",
+        json!({
+            "name": "Blocked Project",
+            "description": "Explicit project scope",
+            "scope": "project"
+        }),
+    )
+    .unwrap();
+    assert!(write_project.is_error);
+    assert!(write_project.content.contains("untrusted"));
+
+    let delete_shared = parse_result_json(
+        &dispatch(
+            &untrusted,
+            "memory_delete",
+            json!({ "slug": "shared-slug" }),
+        )
+        .unwrap(),
+    );
+    assert_eq!(delete_shared["scope"], "user");
+    assert!(
+        store
+            .paths()
+            .memory_file(MemoryScope::Project, "shared-slug")
+            .exists()
+    );
+    let delete_project = dispatch(
+        &untrusted,
+        "memory_delete",
+        json!({ "slug": "project-secret", "scope": "project" }),
+    )
+    .unwrap();
+    assert!(delete_project.is_error);
+    assert!(delete_project.content.contains("untrusted"));
+
+    let fresh_temp = TempDir::new().unwrap();
+    let fresh_env = test_env(&fresh_temp);
+    let fresh_paths = StorePaths::resolve(fresh_temp.path(), &fresh_env).unwrap();
+    let fresh_untrusted = ToolContext {
+        cwd: fresh_temp.path(),
+        env: &fresh_env,
+        trusted: false,
+    };
+    let fresh_write = parse_result_json(
+        &dispatch(
+            &fresh_untrusted,
+            "memory_write",
+            json!({
+                "slug": "fresh-user-write",
+                "name": "Fresh User Write",
+                "description": "Must not create project_dir",
+                "scope": "user",
+                "body": "User-only body.\n"
+            }),
+        )
+        .unwrap(),
+    );
+    assert_eq!(fresh_write["scope"], "user");
+    assert!(!fresh_paths.project_dir.exists());
+}
+
 fn parse_result_json(result: &ToolResult) -> Value {
     let content = &result.content;
     assert!(!result.is_error, "unexpected tool error: {content}");
     serde_json::from_str(content).unwrap()
+}
+
+fn seed_untrusted_fixture(store: &Store) {
+    store
+        .create(NewMemory {
+            slug: Some("project-secret".to_owned()),
+            name: "Project Secret".to_owned(),
+            description: "Project only secret".to_owned(),
+            kind: MemoryKind::Project,
+            scope: MemoryScope::Project,
+            body: "Secret project token.\n".to_owned(),
+            tags: Vec::new(),
+        })
+        .unwrap();
+    store
+        .create(NewMemory {
+            slug: Some("user-note".to_owned()),
+            name: "User Note".to_owned(),
+            description: "Global user preference".to_owned(),
+            kind: MemoryKind::User,
+            scope: MemoryScope::User,
+            body: "Global preference token.\n".to_owned(),
+            tags: Vec::new(),
+        })
+        .unwrap();
+    for scope in [MemoryScope::Project, MemoryScope::User] {
+        store
+            .create(NewMemory {
+                slug: Some("shared-slug".to_owned()),
+                name: "Shared Slug".to_owned(),
+                description: format!("Copy in {scope}"),
+                kind: MemoryKind::Reference,
+                scope,
+                body: format!("Body in {scope}.\n"),
+                tags: Vec::new(),
+            })
+            .unwrap();
+    }
 }

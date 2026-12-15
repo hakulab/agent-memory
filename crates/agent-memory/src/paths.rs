@@ -202,6 +202,16 @@ impl StorePaths {
     pub fn project_config_file(&self) -> PathBuf {
         self.project_dir.join("config.toml")
     }
+
+    /// Returns the global user-only SQLite cache path (`<cache-root>/global/index.sqlite`).
+    pub fn user_cache_db(&self) -> PathBuf {
+        let cache_root = self
+            .cache_db
+            .parent()
+            .and_then(Path::parent)
+            .unwrap_or(Path::new(""));
+        cache_root.join("global").join("index.sqlite")
+    }
 }
 
 /// Normalizes SSH, HTTPS, HTTP, and SCP Git remote URLs to lowercase `host/org/repo` form.

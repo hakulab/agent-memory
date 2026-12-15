@@ -55,6 +55,27 @@ fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits()
         ]
     );
     assert!(manifest["tools"][0].get("input_schema").is_some());
+    let read_only_fields: Vec<(&str, Option<bool>)> = manifest["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| {
+            (
+                tool["name"].as_str().unwrap(),
+                tool.get("read_only").and_then(Value::as_bool),
+            )
+        })
+        .collect();
+    assert_eq!(
+        read_only_fields,
+        vec![
+            ("memory_list", Some(true)),
+            ("memory_read", Some(true)),
+            ("memory_write", None),
+            ("memory_delete", None),
+            ("memory_search", Some(true)),
+        ]
+    );
     let command_names: Vec<&str> = manifest["commands"]
         .as_array()
         .unwrap()
@@ -503,6 +524,100 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
     - **Last consolidated**: never (total runs: 0)
     "
     );
+}
+
+#[test]
+fn untrusted_tool_call_and_command_invoke_isolate_project_scope() {
+    let temp = TempDir::new().unwrap();
+    let store = seed_memory(
+        &temp,
+        MemoryScope::Project,
+        "Project Secret",
+        "Shared query keyword in project",
+    );
+    seed_memory(
+        &temp,
+        MemoryScope::User,
+        "User Note",
+        "Shared query keyword in user",
+    );
+    fs::write(
+        store.paths().project_config_file(),
+        indoc! {"
+            [advisories]
+            index_max_lines = 1
+            index_max_bytes = 10
+            topic_max_bytes = 10
+        "},
+    )
+    .unwrap();
+    store
+        .save_dream_state(&DreamState {
+            sessions_since_last: 9,
+            ..DreamState::default()
+        })
+        .unwrap();
+
+    let input = indoc! {r#"
+        {"jsonrpc":"2.0","id":1,"method":"tool/call","params":{"name":"memory_list","trusted":false}}
+        {"jsonrpc":"2.0","id":2,"method":"tool/call","params":{"name":"memory_write","trusted":false,"arguments":{"name":"Blocked","description":"Defaults to project"}}}
+        {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"memory","args":"status","trusted":false}}
+        {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"list","trusted":false}}
+        {"jsonrpc":"2.0","id":5,"method":"command/invoke","params":{"name":"memory","args":"search keyword","trusted":false}}
+        {"jsonrpc":"2.0","id":6,"method":"command/invoke","params":{"name":"dream","args":"status","trusted":false}}
+        {"jsonrpc":"2.0","id":7,"method":"command/invoke","params":{"name":"dream","args":"run","trusted":false}}
+    "#};
+
+    let responses = run_oneway(&temp, input);
+
+    let list_payload: Value = serde_json::from_str(
+        responses[0].result.as_ref().unwrap()["content"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let listed_slugs: Vec<&str> = list_payload
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["slug"].as_str().unwrap())
+        .collect();
+    assert_eq!(listed_slugs, vec!["user-note"]);
+    assert_eq!(responses[1].result.as_ref().unwrap()["is_error"], true);
+
+    assert_eq!(responses[2].result.as_ref().unwrap()["mode"], "markdown");
+    let status_content = responses[2].result.as_ref().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(status_content.contains("- **User**: 1 total"));
+    assert!(!status_content.contains("**Project**"));
+    assert!(!status_content.contains("**Dream**"));
+    assert!(!status_content.contains("[advisory]"));
+    assert!(!status_content.contains("Oversized"));
+
+    let list_content = responses[3].result.as_ref().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(list_content.contains("user-note"));
+    assert!(!list_content.contains("project-secret"));
+
+    let search_content = responses[4].result.as_ref().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(search_content.contains("user-note"));
+    assert!(!search_content.contains("project-secret"));
+    assert!(!store.paths().cache_db.exists());
+    assert!(store.paths().user_cache_db().exists());
+
+    for response in &responses[5..=6] {
+        let result = response.result.as_ref().unwrap();
+        assert_eq!(result["mode"], "system");
+        assert_eq!(
+            result["content"],
+            "Dream commands are unavailable in untrusted workspaces."
+        );
+    }
+    assert!(!store.paths().backups_dir().exists());
 }
 
 #[test]

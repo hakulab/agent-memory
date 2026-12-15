@@ -8,7 +8,7 @@ use rmcp::handler::server::common::reject_cursor;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorData,
     Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig,
-    Tool,
+    Tool, ToolAnnotations,
 };
 use rmcp::service::{QuitReason, RequestContext, RoleServer, ServerInitializeError};
 use rmcp::{ServerHandler, ServiceExt as _};
@@ -87,6 +87,7 @@ impl ServerHandler for MemoryMcpServer {
         let ctx = ToolContext {
             cwd: &self.cwd,
             env: &self.env,
+            trusted: true,
         };
         let arguments = Value::Object(request.arguments.unwrap_or_default());
 
@@ -110,7 +111,11 @@ fn into_mcp_tool(spec: ToolSpec) -> Tool {
     let Value::Object(map) = spec.input_schema else {
         unreachable!("tool input schema must be a JSON object");
     };
-    Tool::new(spec.name, spec.description, Arc::new(map))
+    let mut tool = Tool::new(spec.name, spec.description, Arc::new(map));
+    if spec.read_only {
+        tool = tool.with_annotations(ToolAnnotations::new().read_only(true));
+    }
+    tool
 }
 
 #[cfg(test)]
@@ -165,6 +170,29 @@ mod tests {
                 ]
             );
             assert!(listed.iter().all(|tool| tool.get("inputSchema").is_some()));
+            let read_only_hints: Vec<(&str, Option<bool>)> = listed
+                .iter()
+                .map(|tool| {
+                    (
+                        tool["name"].as_str().unwrap(),
+                        tool.get("annotations")
+                            .and_then(|annotations| annotations.get("readOnlyHint"))
+                            .and_then(Value::as_bool),
+                    )
+                })
+                .collect();
+            assert_eq!(
+                read_only_hints,
+                vec![
+                    ("memory_list", Some(true)),
+                    ("memory_read", Some(true)),
+                    ("memory_write", None),
+                    ("memory_delete", None),
+                    ("memory_search", Some(true)),
+                ]
+            );
+            assert!(listed[2].get("annotations").is_none());
+            assert!(listed[3].get("annotations").is_none());
 
             let write = session
                 .request(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"memory_write","arguments":{"name":"MCP Note","description":"Created via MCP","body":"MCP body.\n"}}}"#)

@@ -36,10 +36,17 @@ pub(super) fn handle_list(ctx: &ToolContext<'_>, args: &ListToolArgs) -> Result<
     let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
     let store = Store::from_paths(paths);
 
-    let memories = match args.scope {
-        ScopeFilter::Project => store.list(MemoryScope::Project)?,
-        ScopeFilter::User => store.list(MemoryScope::User)?,
-        ScopeFilter::All => store.list_all()?,
+    let memories = if ctx.trusted {
+        match args.scope {
+            ScopeFilter::Project => store.list(MemoryScope::Project)?,
+            ScopeFilter::User => store.list(MemoryScope::User)?,
+            ScopeFilter::All => store.list_all()?,
+        }
+    } else {
+        match args.scope {
+            ScopeFilter::Project => return Err(untrusted_project_error()),
+            ScopeFilter::User | ScopeFilter::All => store.list(MemoryScope::User)?,
+        }
     };
 
     let mut items: Vec<MemorySummary> = memories
@@ -73,10 +80,7 @@ pub(super) fn handle_list(ctx: &ToolContext<'_>, args: &ListToolArgs) -> Result<
 pub(super) fn handle_read(ctx: &ToolContext<'_>, args: &ReadToolArgs) -> Result<ToolResult> {
     let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
     let store = Store::from_paths(paths);
-    let scope = match args.scope {
-        Some(scope) => scope,
-        None => store.resolve_slug_scope(&args.slug)?,
-    };
+    let scope = resolve_target_scope(&store, ctx.trusted, args.scope, &args.slug)?;
     let memory = store.get(scope, &args.slug)?;
     let slug = &memory.slug;
     ToolResult::json(&memory, format!("{scope}/{slug}"))
@@ -97,6 +101,9 @@ pub(super) fn handle_write(
     };
 
     let scope = args.scope.unwrap_or(MemoryScope::Project);
+    if !ctx.trusted && scope == MemoryScope::Project {
+        return Ok(ToolResult::runtime_error(&untrusted_project_error()));
+    }
     let paths = match StorePaths::resolve(ctx.cwd, ctx.env) {
         Ok(paths) => paths,
         Err(err) => return Ok(ToolResult::runtime_error(&err)),
@@ -141,10 +148,7 @@ pub(super) fn handle_write(
 pub(super) fn handle_delete(ctx: &ToolContext<'_>, args: &DeleteToolArgs) -> Result<ToolResult> {
     let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
     let store = Store::from_paths(paths);
-    let scope = match args.scope {
-        Some(scope) => scope,
-        None => store.resolve_slug_scope(&args.slug)?,
-    };
+    let scope = resolve_target_scope(&store, ctx.trusted, args.scope, &args.slug)?;
 
     store.delete(scope, &args.slug)?;
 
@@ -161,13 +165,24 @@ pub(super) fn handle_delete(ctx: &ToolContext<'_>, args: &DeleteToolArgs) -> Res
 
 pub(super) fn handle_search(ctx: &ToolContext<'_>, args: SearchToolArgs) -> Result<ToolResult> {
     let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
-    let mut index = MemoryIndex::open(&paths.cache_db)?;
-    index.sync(&paths)?;
-
-    let scopes = match args.scope {
-        ScopeFilter::Project => vec![MemoryScope::Project],
-        ScopeFilter::User => vec![MemoryScope::User],
-        ScopeFilter::All => Vec::new(),
+    let (index, scopes) = if ctx.trusted {
+        let mut index = MemoryIndex::open(&paths.cache_db)?;
+        index.sync(&paths)?;
+        let scopes = match args.scope {
+            ScopeFilter::Project => vec![MemoryScope::Project],
+            ScopeFilter::User => vec![MemoryScope::User],
+            ScopeFilter::All => Vec::new(),
+        };
+        (index, scopes)
+    } else {
+        match args.scope {
+            ScopeFilter::Project => return Err(untrusted_project_error()),
+            ScopeFilter::User | ScopeFilter::All => {
+                let mut index = MemoryIndex::open(&paths.user_cache_db())?;
+                index.sync_scopes(&paths, &[MemoryScope::User])?;
+                (index, vec![MemoryScope::User])
+            }
+        }
     };
     let query = SearchQuery {
         text: args.query,
@@ -181,13 +196,36 @@ pub(super) fn handle_search(ctx: &ToolContext<'_>, args: SearchToolArgs) -> Resu
     ToolResult::json(&hits, format!("{count} hits"))
 }
 
+fn untrusted_project_error() -> Error {
+    Error::InvalidArgument("project scope is unavailable in untrusted workspaces".to_owned())
+}
+
+fn resolve_target_scope(
+    store: &Store,
+    trusted: bool,
+    requested: Option<MemoryScope>,
+    slug: &str,
+) -> Result<MemoryScope> {
+    if trusted {
+        match requested {
+            Some(scope) => Ok(scope),
+            None => store.resolve_slug_scope(slug),
+        }
+    } else {
+        match requested {
+            Some(MemoryScope::Project) => Err(untrusted_project_error()),
+            None | Some(MemoryScope::User) => Ok(MemoryScope::User),
+        }
+    }
+}
+
 fn write_update(
     paths: StorePaths,
     scope: MemoryScope,
     slug: &str,
     args: WriteToolArgs,
 ) -> Result<ToolResult> {
-    let store = Store::open(paths)?;
+    let store = Store::from_paths(paths);
     let patch = MemoryPatch {
         name: args.name,
         description: args.description,
@@ -201,7 +239,7 @@ fn write_update(
 }
 
 fn write_create(paths: StorePaths, input: NewMemory) -> Result<ToolResult> {
-    let store = Store::open(paths)?;
+    let store = Store::from_paths(paths);
     let memory = store.create(input)?;
     let scope = memory.scope;
     let slug = &memory.slug;
