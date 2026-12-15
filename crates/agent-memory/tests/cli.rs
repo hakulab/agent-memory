@@ -230,7 +230,6 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
             "memory_write",
             "memory_delete",
             "memory_search",
-            "memory_index",
         ]
     );
 
@@ -319,7 +318,6 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
             "memory_write",
             "memory_delete",
             "memory_search",
-            "memory_index",
         ]
     );
     assert!(replies[1]["result"].get("is_error").is_none());

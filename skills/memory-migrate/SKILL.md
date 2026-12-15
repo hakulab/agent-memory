@@ -9,7 +9,7 @@ user-invocable: true
 
 # Migrate Memories into `agent-memory`
 
-Inspect existing coding-agent harness memory stores and incrementally migrate durable memories into `agent-memory` using the `agent-memory` CLI or the equivalent MCP tools (`memory_list`, `memory_read`, `memory_write`, `memory_delete`, `memory_search`, and `memory_index`). Pass `--cwd <PATH>` on CLI invocations when migrating a workspace other than the current directory.
+Inspect existing coding-agent harness memory stores and incrementally migrate durable memories into `agent-memory` using the `agent-memory` CLI or the equivalent MCP tools (`memory_list`, `memory_read`, `memory_write`, `memory_delete`, and `memory_search`). Pass `--cwd <PATH>` on CLI invocations when migrating a workspace other than the current directory.
 
 ## Supported Harnesses
 
@@ -112,7 +112,7 @@ Map each durable memory to the `agent-memory` schema:
 
 7. **Check and report.**
 
-   Rebuild the SQLite FTS5 index and `MEMORY.md`, then inspect final store status (or call `memory_index` via MCP):
+   Rebuild the SQLite FTS5 index and `MEMORY.md`, then inspect final store status:
 
    ```bash
    agent-memory index --rebuild --memory-md

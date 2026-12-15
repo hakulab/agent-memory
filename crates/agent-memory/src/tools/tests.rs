@@ -7,7 +7,7 @@ use crate::model::{MemoryKind, MemoryScope, NewMemory};
 use crate::test_support::{test_env, test_store};
 
 #[test]
-fn tool_specs_registers_all_six_tools_in_order() {
+fn tool_specs_registers_all_five_tools_in_order() {
     let specs = tool_specs();
     let names: Vec<&str> = specs.iter().map(|spec| spec.name).collect();
 
@@ -19,7 +19,6 @@ fn tool_specs_registers_all_six_tools_in_order() {
             "memory_write",
             "memory_delete",
             "memory_search",
-            "memory_index",
         ]
     );
     for spec in &specs {
@@ -137,8 +136,8 @@ fn memory_read_resolves_scope_and_reports_runtime_errors() {
 }
 
 #[test]
-fn memory_write_creates_updates_with_overwrite_and_syncs_index() {
-    let (temp, _store) = test_store();
+fn memory_write_creates_updates_with_overwrite_and_search_syncs_lazily() {
+    let (temp, store) = test_store();
     let env = test_env(&temp);
     let ctx = ToolContext {
         cwd: temp.path(),
@@ -198,16 +197,18 @@ fn memory_write_creates_updates_with_overwrite_and_syncs_index() {
         updated["frontmatter"]["description"],
         "Updated hook summary"
     );
+    assert!(!store.paths().cache_db.exists());
 
     let hits = parse_result_json(
         &dispatch(&ctx, "memory_search", json!({ "query": "Updated hook" })).unwrap(),
     );
+    assert!(store.paths().cache_db.exists());
     assert_eq!(hits.as_array().unwrap().len(), 1);
     assert_eq!(hits[0]["slug"], "build-hooks");
 }
 
 #[test]
-fn memory_delete_resolves_scope_removes_file_and_syncs_index() {
+fn memory_delete_resolves_scope_removes_file_and_search_syncs_lazily() {
     let (temp, _store) = test_store();
     let env = test_env(&temp);
     let ctx = ToolContext {
@@ -227,6 +228,9 @@ fn memory_delete_resolves_scope_removes_file_and_syncs_index() {
     )
     .unwrap();
 
+    let before_delete = parse_result_json(
+        &dispatch(&ctx, "memory_search", json!({ "query": "workflow" })).unwrap(),
+    );
     let deleted = parse_result_json(
         &dispatch(&ctx, "memory_delete", json!({ "slug": "old-policy" })).unwrap(),
     );
@@ -235,6 +239,7 @@ fn memory_delete_resolves_scope_removes_file_and_syncs_index() {
     );
     let missing = dispatch(&ctx, "memory_delete", json!({ "slug": "old-policy" })).unwrap();
 
+    assert_eq!(before_delete.as_array().unwrap().len(), 1);
     assert_eq!(deleted["deleted"], true);
     assert_eq!(deleted["scope"], "user");
     assert_eq!(deleted["slug"], "old-policy");
@@ -292,56 +297,6 @@ fn memory_delete_resolves_scope_removes_file_and_syncs_index() {
             .content
             .contains("memory not found in user scope: shared-note")
     );
-}
-
-#[test]
-fn memory_index_supports_read_sync_and_rebuild() {
-    let (temp, _store) = test_store();
-    let env = test_env(&temp);
-    let ctx = ToolContext {
-        cwd: temp.path(),
-        env: &env,
-    };
-    dispatch(
-        &ctx,
-        "memory_write",
-        json!({
-            "name": "Index Note",
-            "description": "Appears in MEMORY.md"
-        }),
-    )
-    .unwrap();
-
-    let read = parse_result_json(&dispatch(&ctx, "memory_index", Value::Null).unwrap());
-    let synced = parse_result_json(
-        &dispatch(
-            &ctx,
-            "memory_index",
-            json!({ "action": "sync", "scope": "all" }),
-        )
-        .unwrap(),
-    );
-    let rebuilt = parse_result_json(
-        &dispatch(
-            &ctx,
-            "memory_index",
-            json!({ "action": "rebuild", "scope": "project" }),
-        )
-        .unwrap(),
-    );
-
-    assert_eq!(read["action"], "read");
-    assert_eq!(read["scopes"][0]["exists"], true);
-    assert!(
-        read["scopes"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("index-note.md")
-    );
-    assert_eq!(synced["action"], "sync");
-    assert_eq!(synced["memory_md_paths"].as_array().unwrap().len(), 2);
-    assert_eq!(rebuilt["action"], "rebuild");
-    assert_eq!(rebuilt["sync"]["added"], 1);
 }
 
 #[test]
