@@ -463,6 +463,131 @@ fn search_short_token_fallback_escapes_like_wildcards() {
 }
 
 #[test]
+fn search_short_token_weights_fields_combines_and_tokens_and_breaks_ties() {
+    let (_temp, store) = test_store();
+    for (slug, name, description, tag, body) in [
+        ("in-body-z", "Plain Zeta", "Plain", "misc", "Contains zz.\n"),
+        ("in-body-b", "Plain Alpha", "Plain", "misc", "Has zz qq.\n"),
+        ("in-body-a", "Plain Beta", "Plain", "misc", "Contains zz.\n"),
+        ("in-tags", "Plain Gamma", "Plain", "zz", "Plain body.\n"),
+        ("in-desc", "Plain Delta", "Has zz", "misc", "Mentions qq.\n"),
+        ("in-name", "Title zz", "Plain", "misc", "Plain body.\n"),
+    ] {
+        store
+            .create(NewMemory {
+                slug: Some(slug.to_owned()),
+                name: name.to_owned(),
+                description: description.to_owned(),
+                kind: MemoryKind::Project,
+                scope: MemoryScope::Project,
+                body: body.to_owned(),
+                tags: vec![tag.to_owned()],
+            })
+            .unwrap();
+    }
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+    index
+        .conn
+        .execute("UPDATE memories SET updated_at_ms = 1000", [])
+        .unwrap();
+    index
+        .conn
+        .execute(
+            "UPDATE memories SET updated_at_ms = 2000 WHERE slug = 'in-body-z'",
+            [],
+        )
+        .unwrap();
+
+    let hits = index
+        .search(&SearchQuery {
+            text: "zz".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    let slugs: Vec<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
+    let scores: Vec<f64> = hits.iter().map(|h| h.score).collect();
+    assert_eq!(
+        slugs,
+        vec![
+            "in-name",
+            "in-desc",
+            "in-tags",
+            "in-body-z",
+            "in-body-a",
+            "in-body-b",
+        ]
+    );
+    assert_eq!(scores, vec![10.0, 8.0, 5.0, 1.0, 1.0, 1.0]);
+
+    let limited = index
+        .search(&SearchQuery {
+            text: "zz".to_owned(),
+            limit: Some(2),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    let limited_slugs: Vec<&str> = limited.iter().map(|h| h.slug.as_str()).collect();
+    assert_eq!(limited_slugs, vec!["in-name", "in-desc"]);
+
+    let multi = index
+        .search(&SearchQuery {
+            text: "zz qq".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    let multi_slugs: Vec<&str> = multi.iter().map(|h| h.slug.as_str()).collect();
+    assert_eq!(multi_slugs, vec!["in-desc", "in-body-b"]);
+    assert_eq!(multi[0].score, 9.0);
+    assert_eq!(multi[1].score, 2.0);
+}
+
+#[test]
+fn search_short_token_matches_unicode_case_insensitively() {
+    let (_temp, store) = test_store();
+    seed_memory(
+        &store,
+        "greek-upper",
+        "Greek Ω",
+        "Uppercase Greek",
+        "Symbol Ω in text.\n",
+    );
+    seed_memory(
+        &store,
+        "german-lower",
+        "German ü",
+        "Lowercase umlaut",
+        "Contains ü in text.\n",
+    );
+    seed_memory(
+        &store,
+        "cyrillic-upper",
+        "Cyrillic Д",
+        "Uppercase Cyrillic",
+        "Contains Д in text.\n",
+    );
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+
+    for (query_text, expected_slug) in [
+        ("ω", "greek-upper"),
+        ("Ü", "german-lower"),
+        ("д", "cyrillic-upper"),
+    ] {
+        let hits = index
+            .search(&SearchQuery {
+                text: query_text.to_owned(),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        assert_eq!(hits.len(), 1, "expected one hit for `{query_text}`");
+        assert_eq!(hits[0].slug, expected_slug);
+    }
+}
+
+#[test]
 fn search_filters_by_scope_kind_tags_and_limit() {
     let (_temp, store) = test_store();
     for (slug, scope, kind, tags) in [
@@ -539,6 +664,105 @@ fn search_filters_by_scope_kind_tags_and_limit() {
     assert_eq!(limited.len(), 1);
     assert!(filtered_slugs.contains(limited[0].slug.as_str()));
     assert_eq!(zero_limit, Vec::new());
+}
+
+#[test]
+fn search_filters_multi_value_scopes_and_kinds_across_all_paths() {
+    let (_temp, store) = test_store();
+    for (slug, scope, kind, tags) in [
+        (
+            "proj-feedback",
+            MemoryScope::Project,
+            MemoryKind::Feedback,
+            vec!["filter", "keep"],
+        ),
+        (
+            "proj-feedback-other",
+            MemoryScope::Project,
+            MemoryKind::Feedback,
+            vec!["other"],
+        ),
+        (
+            "user-ref",
+            MemoryScope::User,
+            MemoryKind::Reference,
+            vec!["filter", "keep"],
+        ),
+        (
+            "proj-project",
+            MemoryScope::Project,
+            MemoryKind::Project,
+            vec!["filter", "keep"],
+        ),
+        (
+            "user-user",
+            MemoryScope::User,
+            MemoryKind::User,
+            vec!["filter", "keep"],
+        ),
+    ] {
+        store
+            .create(NewMemory {
+                slug: Some(slug.to_owned()),
+                name: format!("Note {slug}"),
+                description: "Multi-filter test".to_owned(),
+                kind,
+                scope,
+                body: "Shared quartz token and qx marker.\n".to_owned(),
+                tags: tags.into_iter().map(str::to_owned).collect(),
+            })
+            .unwrap();
+    }
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+
+    let expected_untagged = HashSet::from(["proj-feedback", "proj-feedback-other", "user-ref"]);
+    for query_text in ["", "quartz", "qx"] {
+        let hits = index
+            .search(&SearchQuery {
+                text: query_text.to_owned(),
+                scopes: vec![MemoryScope::Project, MemoryScope::User],
+                kinds: vec![MemoryKind::Feedback, MemoryKind::Reference],
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        let slugs: HashSet<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
+        assert_eq!(
+            slugs, expected_untagged,
+            "unexpected hits for `{query_text}`"
+        );
+    }
+
+    let expected_tagged = HashSet::from(["proj-feedback", "user-ref"]);
+    for query_text in ["quartz", "qx"] {
+        let hits = index
+            .search(&SearchQuery {
+                text: query_text.to_owned(),
+                scopes: vec![MemoryScope::Project, MemoryScope::User],
+                kinds: vec![MemoryKind::Feedback, MemoryKind::Reference],
+                tags: vec!["keep".to_owned()],
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        let slugs: HashSet<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
+        assert_eq!(
+            slugs, expected_tagged,
+            "unexpected tag-filtered hits for `{query_text}`"
+        );
+    }
+
+    let limited_fts = index
+        .search(&SearchQuery {
+            text: "quartz".to_owned(),
+            scopes: vec![MemoryScope::Project, MemoryScope::User],
+            kinds: vec![MemoryKind::Feedback, MemoryKind::Reference],
+            tags: vec!["keep".to_owned()],
+            limit: Some(1),
+        })
+        .unwrap();
+    assert_eq!(limited_fts.len(), 1);
+    assert!(expected_tagged.contains(limited_fts[0].slug.as_str()));
 }
 
 fn seed_memory(store: &Store, slug: &str, name: &str, description: &str, body: &str) {
