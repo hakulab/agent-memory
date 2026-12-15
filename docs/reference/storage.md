@@ -64,7 +64,7 @@ Run `nix develop -c run-hooks` before pushing.
 | `tags`        | `list<string>` | None      | Topic and metadata tags (`role:*`, `host:*`, `migrated-from-*`), omitted when empty |
 | `updated_at`  | `timestamp`    | Required  | RFC 3339 last update time                                                           |
 
-## Body Conventions
+### Body Conventions
 
 Keep the five-field YAML frontmatter minimal and put supporting context in the Markdown body:
 
