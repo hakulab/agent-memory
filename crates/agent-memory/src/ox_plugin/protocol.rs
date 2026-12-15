@@ -131,6 +131,7 @@ pub(super) struct PluginHookSubscription {
 pub(super) struct HookInvokeParams {
     pub(super) event: String,
     pub(super) cwd: Option<PathBuf>,
+    pub(super) trusted: Option<bool>,
 }
 
 #[derive(Debug, Default, Serialize)]

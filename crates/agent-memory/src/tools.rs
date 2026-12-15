@@ -26,7 +26,7 @@ pub struct ToolSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_arg: Option<&'static str>,
     pub input_schema: Value,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
 }
 

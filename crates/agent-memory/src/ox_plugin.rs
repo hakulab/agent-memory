@@ -242,6 +242,10 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
             Err(err) => return Ok(Response::err(id, err)),
         };
 
+        if hook.trusted == Some(false) {
+            return Ok(encode_ok(id, &PluginHookResult::default()));
+        }
+
         let cwd = hook.cwd.as_deref().unwrap_or(self.default_cwd);
         let now = Timestamp::now();
 

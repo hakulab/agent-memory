@@ -720,6 +720,50 @@ fn session_start_returns_empty_result_without_hint_on_clean_store() {
 }
 
 #[test]
+fn untrusted_hook_invoke_short_circuits_without_hints_or_project_mutations() {
+    let fresh_temp = TempDir::new().unwrap();
+    let fresh_env = test_env(&fresh_temp);
+    let fresh_paths = StorePaths::resolve(fresh_temp.path(), &fresh_env).unwrap();
+    let fresh_input = indoc! {r#"
+        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":1}}}
+        {"jsonrpc":"2.0","id":2,"method":"hook/invoke","params":{"event":"SessionStart","trusted":false}}
+        {"jsonrpc":"2.0","id":3,"method":"hook/invoke","params":{"event":"SessionEnd","trusted":false}}
+    "#};
+
+    let fresh_responses = run_oneway(&fresh_temp, fresh_input);
+
+    assert_eq!(fresh_responses.len(), 3);
+    assert_eq!(fresh_responses[1].result, Some(json!({})));
+    assert_eq!(fresh_responses[2].result, Some(json!({})));
+    assert!(!fresh_paths.project_dir.exists());
+
+    let seeded_temp = TempDir::new().unwrap();
+    let store = seed_memory(
+        &seeded_temp,
+        MemoryScope::Project,
+        "Project Note",
+        "Due dream state must stay untouched",
+    );
+    let initial_state = DreamState {
+        sessions_since_last: 1,
+        ..DreamState::default()
+    };
+    store.save_dream_state(&initial_state).unwrap();
+    let seeded_input = indoc! {r#"
+        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1,"config":{"auto_dream_sessions":1}}}
+        {"jsonrpc":"2.0","id":2,"method":"hook/invoke","params":{"event":"SessionStart","trusted":false}}
+        {"jsonrpc":"2.0","id":3,"method":"hook/invoke","params":{"event":"SessionEnd","trusted":false}}
+    "#};
+
+    let seeded_responses = run_oneway(&seeded_temp, seeded_input);
+
+    assert_eq!(seeded_responses.len(), 3);
+    assert_eq!(seeded_responses[1].result, Some(json!({})));
+    assert_eq!(seeded_responses[2].result, Some(json!({})));
+    assert_eq!(store.load_dream_state().unwrap(), initial_state);
+}
+
+#[test]
 fn format_due_reason_formats_ready_gates_and_omits_when_not_due() {
     let cases = [
         (
