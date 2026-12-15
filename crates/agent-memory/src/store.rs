@@ -59,7 +59,10 @@ impl Store {
     pub fn create(&self, input: NewMemory) -> Result<Memory> {
         let scope = input.scope;
         let _lock = self.lock_scope(scope)?;
-        let memory = self.create_unlocked(input)?;
+        let memory = build_new_memory(input, Timestamp::now())?;
+        let path = self.paths.memory_file(scope, &memory.slug);
+        let rendered = render_memory(&memory)?;
+        atomic_create_new(&path, rendered.as_bytes(), &memory.slug)?;
         self.rebuild_memory_md_unlocked(scope)?;
         Ok(memory)
     }
@@ -113,7 +116,18 @@ impl Store {
     /// Deletes a memory file and refreshes `MEMORY.md`.
     pub fn delete(&self, scope: MemoryScope, slug: &str) -> Result<()> {
         let _lock = self.lock_scope(scope)?;
-        self.delete_unlocked(scope, slug)?;
+        validate_slug(slug)?;
+        let path = self.paths.memory_file(scope, slug);
+        match fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(Error::NotFound {
+                    slug: slug.to_owned(),
+                    scope: Some(scope),
+                });
+            }
+            Err(err) => return Err(err.into()),
+        }
         self.rebuild_memory_md_unlocked(scope)?;
         Ok(())
     }
@@ -156,37 +170,12 @@ impl Store {
         FileLock::acquire_blocking(&self.paths.store_lock_file(scope))
     }
 
-    fn create_unlocked(&self, input: NewMemory) -> Result<Memory> {
-        let memory = build_new_memory(input, Timestamp::now())?;
-        self.create_memory(&memory)?;
-        Ok(memory)
-    }
-
-    fn delete_unlocked(&self, scope: MemoryScope, slug: &str) -> Result<()> {
-        validate_slug(slug)?;
-        let path = self.paths.memory_file(scope, slug);
-        match fs::remove_file(&path) {
-            Ok(()) => Ok(()),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Err(Error::NotFound {
-                slug: slug.to_owned(),
-                scope: Some(scope),
-            }),
-            Err(err) => Err(err.into()),
-        }
-    }
-
     fn rebuild_memory_md_unlocked(&self, scope: MemoryScope) -> Result<PathBuf> {
         let memories = self.scan_memories(scope, true)?;
         let rendered = render_memory_md(&memories);
         let path = self.paths.memory_md(scope);
         atomic_write(&path, rendered.as_bytes())?;
         Ok(path)
-    }
-
-    fn create_memory(&self, memory: &Memory) -> Result<()> {
-        let path = self.paths.memory_file(memory.scope, &memory.slug);
-        let rendered = render_memory(memory)?;
-        atomic_create_new(&path, rendered.as_bytes(), &memory.slug)
     }
 
     fn write_memory(&self, memory: &Memory) -> Result<()> {
