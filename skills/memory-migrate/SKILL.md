@@ -40,7 +40,7 @@ Map each durable memory to the `agent-memory` schema:
 
 - **Provenance**: attach `--tag migrated-from-<harness>` on every migrated entry, preserving any useful topic or metadata tags (`role:*`, `host:*`).
 
-- **Codebase references**: include concrete repository file paths, symbols, or commands in the memory body so future sessions can check claims directly against the codebase with normal file and search tools.
+- **Body structure**: keep only the five standard YAML frontmatter fields and organize each Markdown body with the core fact or rule first, rationale and scope (using absolute ISO dates for time-sensitive notes) next, and optional soft file / symbol / command / grep-keyword hints so future sessions can verify claims semantically against the codebase with normal file and search tools.
 
 ## Safety and Re-Run Contract
 

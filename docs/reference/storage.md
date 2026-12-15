@@ -64,6 +64,14 @@ Run `nix develop -c run-hooks` before pushing.
 | `tags`        | `list<string>` | None      | Topic and metadata tags (`role:*`, `host:*`, `migrated-from-*`), omitted when empty |
 | `updated_at`  | `timestamp`    | Required  | RFC 3339 last update time                                                           |
 
+### Body Conventions
+
+Keep the five-field YAML frontmatter minimal and put supporting context in the Markdown body:
+
+- **Core fact or rule**: lead with the durable decision, constraint, or preference in one or two direct sentences.
+- **Rationale and scope**: explain why the rule holds and when it applies, using absolute ISO dates (`YYYY-MM-DD`) for time-sensitive notes so later sessions can evaluate freshness directly.
+- **Codebase hints (optional)**: include soft file / symbol / command / grep-keyword hints in the body so agents can verify claims semantically against the repository with normal file and search tools.
+
 ## Size Advisories
 
 `MEMORY.md` renders all memories in the scope intact, ordered by `updated_at DESC` (breaking ties by `slug ASC`). Regenerate both scope indexes with:

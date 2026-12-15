@@ -9,9 +9,8 @@ Configuration layers load in ascending precedence order (later layers override e
 1. Built-in defaults in [`config.rs`][config-rs]
 2. User global config: `$XDG_CONFIG_HOME/agent-memory/config.toml`
 3. Project store config: `<project-store>/config.toml`
-4. Repository config: `<repo-root>/.agent-memory.toml`
 
-Missing files are ignored. Partial overlays merge `[advisories]` and `[dream]` keys individually, while any layer that defines `[[graduation.targets]]` replaces the entire target list from lower layers.
+Missing files are ignored. Partial overlays merge `[advisories]` and `[dream]` keys individually. Entries in `[[graduation.targets]]` merge across layers by case-insensitive `name`: a matching `name` overrides the earlier target in place, and new target names append in layer order. Duplicate target names within a single config file are rejected during validation.
 
 ## `[advisories]`
 
@@ -45,7 +44,7 @@ Defines ordered destinations consulted when promoting mature memories out of the
 | `delivery`    | `string`  | `proposal` | Delivery mode (`proposal`, `pr`, or `direct`) recorded in `dream --preflight` telemetry |
 | `auto_merge`  | `boolean` | `false`    | Automatic merge after review and CI pass, valid only when `delivery = "pr"`             |
 
-Validation rejects empty `name`, `when`, or `destination` values, case-insensitive duplicate target names, and `auto_merge = true` when `delivery` is not `"pr"`.
+Validation rejects empty `name`, `when`, or `destination` values, case-insensitive duplicate target names within a single config file, and `auto_merge = true` when `delivery` is not `"pr"`.
 
 ### Delivery Policies
 
@@ -56,7 +55,7 @@ Each target's `delivery` and `auto_merge` fields control how `memory-dream` prom
 - `pr` with `auto_merge = true`: open a pull request targeting the destination file and merge it automatically once review and CI pass.
 - `direct`: edit the destination file directly.
 
-Built-in defaults in [`config.rs`][config-rs] define `repo` and `global` targets using `delivery = "proposal"`, so repository files remain untouched unless a user or repository explicitly configures `pr` or `direct`.
+Built-in defaults in [`config.rs`][config-rs] define `repo` and `global` targets using `delivery = "proposal"`, so repository files stay untouched unless a user explicitly configures `pr` or `direct`.
 
 ### Example Override
 

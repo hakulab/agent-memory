@@ -95,7 +95,8 @@ Treat all transcript locations and natively managed stores (`~/.codex/memories/`
    - **Update or delete contradictions and outdated entries**: check claims against the current repository with your file and search tools, update entries in place with `agent-memory write` (or `memory_write`) when the topic still applies, and remove obsolete or contradicted entries with `agent-memory delete <slug>` (or `memory_delete`).
    - **Prune one-off noise**: delete transient scratch notes and obsolete reminders with `agent-memory delete <slug>` (or `memory_delete`).
    - **Prune or split oversized topic files**: when preflight flags an oversized topic file in either project or user scope, trim outdated detail or split distinct topics into focused entries so individual memories stay concise.
-   - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope` and `--kind`, and citing concrete file paths or symbols in the body when relevant.
+   - **Normalize topic file bodies**: keep the five-field YAML frontmatter unchanged and structure each Markdown body consistently. Lead with the core fact or rule, follow with rationale and scope (using absolute ISO dates for time-sensitive notes), and include optional soft file / symbol / command / grep-keyword hints in the body so future sessions can verify freshness semantically.
+   - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope` and `--kind` and following the same structured body format.
 
 3. **Keep `MEMORY.md` concise and rebuild indexes.**
 

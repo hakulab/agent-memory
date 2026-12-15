@@ -9,7 +9,6 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-use crate::fs_util::resolve_repo_root;
 use crate::paths::{PathEnv, StorePaths};
 
 /// Default minimum hours elapsed between automatic dream nudges.
@@ -223,12 +222,11 @@ struct PartialAdvisoryConfig {
     topic_max_bytes: Option<usize>,
 }
 
-/// Loads layered config from defaults, user, project store, and repository `.agent-memory.toml`.
-pub fn load_config(cwd: &Path, paths: &StorePaths, env: &PathEnv) -> Result<Config> {
+/// Loads layered config from defaults, user config, and project store config.
+pub fn load_config(paths: &StorePaths, env: &PathEnv) -> Result<Config> {
     let global = env.config_file();
     let project = paths.project_config_file();
-    let repo = resolve_repo_root(cwd).join(".agent-memory.toml");
-    load_config_from_paths(global.as_deref(), &[&project, &repo])
+    load_config_from_paths(global.as_deref(), &[project.as_path()])
 }
 
 /// Loads configuration by overlaying `global` and each path in `overrides` onto defaults.
@@ -254,11 +252,11 @@ fn apply_overlay_file(config: &mut Config, path: &Path) -> Result<()> {
     };
 
     let overlay: PartialConfig = toml::from_str(&raw)?;
-    merge_overlay(config, overlay);
+    merge_overlay(config, overlay)?;
     Ok(())
 }
 
-fn merge_overlay(config: &mut Config, overlay: PartialConfig) {
+fn merge_overlay(config: &mut Config, overlay: PartialConfig) -> Result<()> {
     if let Some(dream) = overlay.dream {
         if let Some(min_interval_hours) = dream.min_interval_hours {
             config.dream.min_interval_hours = min_interval_hours;
@@ -274,7 +272,7 @@ fn merge_overlay(config: &mut Config, overlay: PartialConfig) {
     if let Some(graduation) = overlay.graduation
         && let Some(targets) = graduation.targets
     {
-        config.graduation.targets = targets;
+        merge_graduation_targets(&mut config.graduation.targets, targets)?;
     }
 
     if let Some(advisories) = overlay.advisories {
@@ -288,6 +286,36 @@ fn merge_overlay(config: &mut Config, overlay: PartialConfig) {
             config.advisories.topic_max_bytes = topic_max_bytes;
         }
     }
+
+    Ok(())
+}
+
+fn merge_graduation_targets(
+    existing: &mut Vec<GraduationTarget>,
+    incoming: Vec<GraduationTarget>,
+) -> Result<()> {
+    let mut seen = HashSet::new();
+    for target in incoming {
+        let name = target.name.trim();
+        let key = name.to_ascii_lowercase();
+        if !key.is_empty() && !seen.insert(key.clone()) {
+            return Err(Error::InvalidConfig(format!(
+                "duplicate graduation target name `{name}`"
+            )));
+        }
+
+        if !key.is_empty()
+            && let Some(slot) = existing
+                .iter_mut()
+                .find(|current| current.name.trim().to_ascii_lowercase() == key)
+        {
+            *slot = target;
+        } else {
+            existing.push(target);
+        }
+    }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -521,18 +549,9 @@ mod tests {
         fs::create_dir_all(project_path.parent().unwrap()).unwrap();
         fs::write(
             &project_path,
-            indoc! {"
-                [dream]
-                min_sessions = 7
-            "},
-        )
-        .unwrap();
-
-        let repo_path = work.join(".agent-memory.toml");
-        fs::write(
-            &repo_path,
             indoc! {r#"
                 [dream]
+                min_sessions = 7
                 backup_keep = 10
 
                 [[graduation.targets]]
@@ -550,18 +569,137 @@ mod tests {
         )
         .unwrap();
 
-        let config = load_config(&work, &paths, &env).unwrap();
+        let config = load_config(&paths, &env).unwrap();
 
         assert_eq!(config.dream.min_interval_hours, 12);
         assert_eq!(config.dream.min_sessions, 7);
         assert_eq!(config.dream.backup_keep, 10);
-        assert_eq!(config.graduation.targets.len(), 2);
-        assert_eq!(config.graduation.targets[0].name, "docs");
-        assert_eq!(config.graduation.targets[0].delivery, DeliveryPolicy::Pr);
-        assert_eq!(config.graduation.targets[1].name, "team");
+        let target_names: Vec<&str> = config
+            .graduation
+            .targets
+            .iter()
+            .map(|target| target.name.as_str())
+            .collect();
+        assert_eq!(target_names, vec!["repo", "global", "docs", "team"]);
+        assert_eq!(config.graduation.targets[2].delivery, DeliveryPolicy::Pr);
         assert_eq!(
-            config.graduation.targets[1].delivery,
+            config.graduation.targets[3].delivery,
             DeliveryPolicy::Direct
+        );
+    }
+
+    #[test]
+    fn load_config_merges_graduation_targets_by_name_and_preserves_order() {
+        let temp = TempDir::new().unwrap();
+        let env = test_env(&temp);
+        let work = temp.path().join("workspace");
+        fs::create_dir_all(&work).unwrap();
+        let paths = StorePaths::resolve(&work, &env).unwrap();
+
+        let global_path = env.config_file().unwrap();
+        fs::create_dir_all(global_path.parent().unwrap()).unwrap();
+        fs::write(
+            &global_path,
+            indoc! {r#"
+                [[graduation.targets]]
+                name = " Global "
+                when = "User-wide rules from global config."
+                destination = "~/.config/agents/AGENTS.md"
+                delivery = "pr"
+                auto_merge = true
+
+                [[graduation.targets]]
+                name = "docs"
+                when = "Default docs rule from global config."
+                destination = "docs/README.md"
+                delivery = "proposal"
+            "#},
+        )
+        .unwrap();
+
+        let project_path = paths.project_config_file();
+        fs::create_dir_all(project_path.parent().unwrap()).unwrap();
+        fs::write(
+            &project_path,
+            indoc! {r#"
+                [[graduation.targets]]
+                name = "REPO"
+                when = "Project-specific rules from project config."
+                destination = "AGENTS.md"
+                delivery = "pr"
+
+                [[graduation.targets]]
+                name = "docs"
+                when = "Project override for docs."
+                destination = "docs/architecture.md"
+                delivery = "direct"
+
+                [[graduation.targets]]
+                name = "team"
+                when = "Shared engineering conventions."
+                destination = "handbook/rules.md"
+                delivery = "proposal"
+            "#},
+        )
+        .unwrap();
+
+        let config = load_config(&paths, &env).unwrap();
+
+        let target_names: Vec<&str> = config
+            .graduation
+            .targets
+            .iter()
+            .map(|target| target.name.as_str())
+            .collect();
+        assert_eq!(target_names, vec!["REPO", " Global ", "docs", "team"]);
+        assert_eq!(config.graduation.targets[0].destination, "AGENTS.md");
+        assert_eq!(config.graduation.targets[0].delivery, DeliveryPolicy::Pr);
+        assert_eq!(
+            config.graduation.targets[1].destination,
+            "~/.config/agents/AGENTS.md"
+        );
+        assert!(config.graduation.targets[1].auto_merge);
+        assert_eq!(
+            config.graduation.targets[2].destination,
+            "docs/architecture.md"
+        );
+        assert_eq!(
+            config.graduation.targets[2].delivery,
+            DeliveryPolicy::Direct
+        );
+        assert_eq!(
+            config.graduation.targets[3].destination,
+            "handbook/rules.md"
+        );
+    }
+
+    #[test]
+    fn load_config_rejects_duplicate_graduation_target_names_in_single_overlay() {
+        let temp = TempDir::new().unwrap();
+        let overlay_path = temp.path().join("duplicate.toml");
+        fs::write(
+            &overlay_path,
+            indoc! {r#"
+                [[graduation.targets]]
+                name = "Repo"
+                when = "First rule."
+                destination = "AGENTS.md"
+                delivery = "proposal"
+
+                [[graduation.targets]]
+                name = " repo "
+                when = "Second rule."
+                destination = "docs/rules.md"
+                delivery = "pr"
+            "#},
+        )
+        .unwrap();
+
+        let err = load_config_from_paths(Some(&overlay_path), &[]);
+
+        assert!(
+            matches!(err, Err(Error::InvalidConfig(ref msg)) if msg.contains("duplicate graduation target name")),
+            "expected duplicate graduation target name error, got {err:?}"
         );
     }
 
@@ -616,21 +754,12 @@ mod tests {
             indoc! {"
                 [advisories]
                 index_max_bytes = 0
-            "},
-        )
-        .unwrap();
-
-        let repo_path = work.join(".agent-memory.toml");
-        fs::write(
-            &repo_path,
-            indoc! {"
-                [advisories]
                 topic_max_bytes = 4096
             "},
         )
         .unwrap();
 
-        let config = load_config(&work, &paths, &env).unwrap();
+        let config = load_config(&paths, &env).unwrap();
 
         assert_eq!(config.advisories.index_max_lines, 200);
         assert_eq!(config.advisories.index_max_bytes, 0);
