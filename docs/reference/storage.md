@@ -35,11 +35,16 @@ Scope is derived from the directory (`projects/<project-key>/` for `project` sco
   - `memories/<slug>.md`: individual user memory documents
   - `.store.lock`: advisory file lock for user-scope mutations
 
-- **SQLite FTS5 cache**: `$XDG_CACHE_HOME/agent-memory/<project-key>/index.sqlite` (or `$AGENT_MEMORY_CACHE_DIR/<project-key>/index.sqlite` when set)
+- **SQLite FTS5 cache**: `$XDG_CACHE_HOME/agent-memory/` (or `$AGENT_MEMORY_CACHE_DIR` when set)
+
+  - `<project-key>/index.sqlite`: combined project and user search cache for trusted workspaces
+  - `global/index.sqlite`: user-only search cache used in untrusted workspaces
 
 ## Document Schema
 
 Each memory file is `<slug>.md` where `<slug>` is non-empty lowercase ASCII `[a-z0-9-]` with no leading or trailing hyphen. YAML frontmatter precedes the Markdown body:
+
+<!-- prettier-ignore -->
 
 ```markdown
 ---
@@ -48,7 +53,7 @@ description: Run repository hooks before pushing
 kind: project
 tags:
   - ci
-updated_at: '2026-04-01T12:00:00Z'
+updated_at: "2026-04-01T12:00:00Z"
 ---
 
 Run `nix develop -c run-hooks` before pushing.
@@ -84,7 +89,9 @@ agent-memory index --memory-md
 
 ## Search Index
 
-The search cache at `index.sqlite` indexes all memories with SQLite FTS5 and BM25 ranking. Both CLI and tool searches synchronize `index.sqlite` incrementally before querying. Because all canonical state lives in Markdown files, `index.sqlite` can also be synced manually with `agent-memory index`, deleted, or rebuilt from scratch at any time:
+The search cache at `index.sqlite` indexes memories into a pre-tokenized SQLite FTS5 `unicode61` table. Pre-tokenization splits identifiers on connectors and case boundaries and emits CJK unigrams and overlapping bigrams. Queries rank results with AND-first weighted BM25 (`name`, `description`, `tags`, `body`) plus coverage-weighted OR backfill when AND hits fall short of the limit, apply a gentle 90-day recency decay, and extract snippets directly from the raw Markdown text.
+
+Both CLI and tool searches synchronize `index.sqlite` incrementally before querying. Because all canonical state lives in Markdown files, `index.sqlite` can also be synced manually with `agent-memory index`, deleted, or rebuilt from scratch at any time:
 
 ```bash
 agent-memory index --rebuild

@@ -167,25 +167,8 @@ fn escape_markdown_link_text(text: &str) -> String {
     out
 }
 
-fn sanitize_inline(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut pending_space = false;
-
-    for ch in text.chars() {
-        if ch.is_whitespace() {
-            if !out.is_empty() {
-                pending_space = true;
-            }
-        } else {
-            if pending_space {
-                out.push(' ');
-                pending_space = false;
-            }
-            out.push(ch);
-        }
-    }
-
-    out
+pub(crate) fn sanitize_inline(input: &str) -> String {
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 #[cfg(test)]

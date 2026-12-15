@@ -47,8 +47,8 @@ impl Store {
     /// Resolves which scope holds `slug`, rejecting slugs present in both scopes.
     pub fn resolve_slug_scope(&self, slug: &str) -> Result<MemoryScope> {
         validate_slug(slug)?;
-        let in_project = self.paths.memory_file(MemoryScope::Project, slug).exists();
-        let in_user = self.paths.memory_file(MemoryScope::User, slug).exists();
+        let in_project = self.paths.memory_file(MemoryScope::Project, slug).is_file();
+        let in_user = self.paths.memory_file(MemoryScope::User, slug).is_file();
         match (in_project, in_user) {
             (true, true) => Err(Error::InvalidArgument(format!(
                 "memory `{slug}` exists in both project and user scopes: specify the scope explicitly"
@@ -108,6 +108,16 @@ impl Store {
     /// Saves the project's [`DreamState`] atomically.
     pub fn save_dream_state(&self, state: &DreamState) -> Result<()> {
         state.save(&self.paths.dream_state_file())
+    }
+
+    /// Increments `sessions_since_last` in the project's [`DreamState`] under the project store
+    /// lock and returns the updated state.
+    pub fn record_session_end(&self) -> Result<DreamState> {
+        let _lock = self.scope(MemoryScope::Project).lock()?;
+        let mut state = self.load_dream_state()?;
+        state.sessions_since_last = state.sessions_since_last.saturating_add(1);
+        self.save_dream_state(&state)?;
+        Ok(state)
     }
 
     /// Acquires the project's non-blocking consolidation lock.
@@ -209,9 +219,15 @@ impl<'a> ScopeStore<'a> {
 
     /// Deletes a memory file in this scope and refreshes `MEMORY.md`.
     pub fn delete(&self, slug: &str) -> Result<()> {
-        let _lock = self.lock()?;
         validate_slug(slug)?;
         let path = self.store.paths.memory_file(self.scope, slug);
+        if !path.is_file() {
+            return Err(Error::NotFound {
+                slug: slug.to_owned(),
+                scope: Some(self.scope),
+            });
+        }
+        let _lock = self.lock()?;
         match fs::remove_file(&path) {
             Ok(()) => {}
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -232,7 +248,7 @@ impl<'a> ScopeStore<'a> {
         self.rebuild_memory_md_unlocked()
     }
 
-    fn lock(&self) -> Result<FileLock> {
+    pub(crate) fn lock(&self) -> Result<FileLock> {
         FileLock::acquire_blocking(&self.store.paths.store_lock_file(self.scope))
     }
 

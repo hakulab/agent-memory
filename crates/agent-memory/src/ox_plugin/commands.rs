@@ -54,7 +54,11 @@ pub(super) fn handle_memory_command(
     trusted: bool,
 ) -> Result<PluginCommandOutput> {
     let (subcommand, rest) = split_first_word(raw_args);
-    let paths = StorePaths::resolve(cwd, env)?;
+    let paths = if trusted {
+        StorePaths::resolve(cwd, env)?
+    } else {
+        StorePaths::resolve_user_only(env)?
+    };
     let store = Store::from_paths(paths);
 
     match subcommand {
@@ -161,19 +165,16 @@ fn handle_memory_search(store: &Store, rest: &str, trusted: bool) -> Result<Plug
         });
     }
 
-    let (index, scopes) = if trusted {
-        let mut index = MemoryIndex::open(&store.paths().cache_db)?;
-        index.sync(store.paths())?;
-        (index, Vec::new())
+    let index = MemoryIndex::open_and_sync(store.paths(), trusted)?;
+    let scopes = if trusted {
+        Vec::new()
     } else {
-        let mut index = MemoryIndex::open(&store.paths().user_cache_db())?;
-        index.sync_scopes(store.paths(), &[MemoryScope::User])?;
-        (index, vec![MemoryScope::User])
+        vec![MemoryScope::User]
     };
     let hits = index.search(&SearchQuery {
         text: query_text.to_owned(),
         scopes,
-        limit: Some(20),
+        limit: None,
         ..SearchQuery::default()
     })?;
     let summary = format_count(hits.len(), "search hit", "search hits");
@@ -204,9 +205,7 @@ fn build_dream_status(
     let sessions_since_last = dream.sessions_since_last;
     let min_sessions = config.min_sessions;
     let consolidated_count = dream.consolidated_count;
-    let last_consolidated = dream
-        .last_consolidated_at
-        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+    let last_consolidated = dream.last_consolidated_display();
 
     let content = formatdoc! {"
         ## Dream Status
@@ -265,9 +264,7 @@ fn render_memory_status(
     let user_md = format_memory_md_summary(&health.user.memory_md);
     let sessions_since_last = dream.sessions_since_last;
     let consolidated_count = dream.consolidated_count;
-    let last_consolidated = dream
-        .last_consolidated_at
-        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+    let last_consolidated = dream.last_consolidated_display();
 
     let mut out = formatdoc! {"
         ## Memory Status

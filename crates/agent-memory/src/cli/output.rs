@@ -5,12 +5,12 @@ use std::fmt::Write as _;
 use indoc::{formatdoc, writedoc};
 use serde::Serialize;
 
-use crate::cli::commands::{DeleteOutput, IndexOutput, ScopeStatus, StatusOutput};
+use crate::cli::commands::{IndexOutput, ScopeStatus, StatusOutput};
 use crate::dream::{DreamPreflightReport, format_oversized_label};
 use crate::error::Result;
 use crate::hooks::{HookOutcome, format_hook_output};
 use crate::index::SearchHit;
-use crate::model::Memory;
+use crate::model::{DeleteOutput, Memory};
 use crate::paths::StorePaths;
 use crate::state::DreamState;
 
@@ -181,9 +181,7 @@ pub(super) fn format_dream_preflight(report: &DreamPreflightReport) -> String {
 pub(super) fn format_dream_complete(state: &DreamState) -> String {
     let consolidated_count = state.consolidated_count;
     let sessions_since_last = state.sessions_since_last;
-    let last = state
-        .last_consolidated_at
-        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+    let last = state.last_consolidated_display();
     format!(
         "dream-complete: consolidated_count={consolidated_count} sessions_since_last={sessions_since_last} last_consolidated_at={last}\n"
     )
@@ -196,10 +194,7 @@ pub(super) fn format_status(status: &StatusOutput) -> String {
     let cache_size = status.cache_db.size_bytes;
     let sessions_since_last = status.dream_state.sessions_since_last;
     let consolidated_count = status.dream_state.consolidated_count;
-    let last = status
-        .dream_state
-        .last_consolidated_at
-        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+    let last = status.dream_state.last_consolidated_display();
 
     let mut out = String::new();
     _ = writeln!(out, "project_key: {project_key}");

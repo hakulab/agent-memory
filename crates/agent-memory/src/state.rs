@@ -62,6 +62,12 @@ impl DreamState {
         json.push(b'\n');
         atomic_write(path, &json)
     }
+
+    /// Formats `last_consolidated_at` as an ISO-8601 timestamp or `"never"`.
+    pub fn last_consolidated_display(&self) -> String {
+        self.last_consolidated_at
+            .map_or_else(|| "never".to_owned(), |ts| ts.to_string())
+    }
 }
 
 /// Exclusive advisory lock guarding concurrent consolidation runs.

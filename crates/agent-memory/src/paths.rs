@@ -155,6 +155,26 @@ impl StorePaths {
         })
     }
 
+    /// Resolves user-only store and cache paths purely from `env`, without reading `cwd` or
+    /// invoking `git`.
+    pub fn resolve_user_only(env: &PathEnv) -> Result<Self> {
+        let data_root = resolve_data_root(env)?;
+        let cache_root = resolve_cache_root(env)?;
+        let global_dir = data_root.join("global");
+        let project_dir = data_root.join("untrusted");
+        let cache_db = cache_root.join("global").join("index.sqlite");
+
+        Ok(Self {
+            project_key: ProjectKey {
+                raw: "global".to_owned(),
+                source: ProjectKeySource::Directory,
+            },
+            global_dir,
+            project_dir,
+            cache_db,
+        })
+    }
+
     /// Returns the root directory for `scope`.
     pub fn scope_dir(&self, scope: MemoryScope) -> &Path {
         match scope {

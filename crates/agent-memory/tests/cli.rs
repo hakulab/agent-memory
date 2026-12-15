@@ -246,6 +246,21 @@ fn invalid_write_create_does_not_create_store_directories() {
 }
 
 #[test]
+fn delete_nonexistent_does_not_create_store_directories() {
+    let env = TestEnv::new();
+
+    let output = env.cmd(&["delete", "nonexistent"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&output.stderr)
+            .contains("memory not found in project scope: nonexistent")
+    );
+    assert!(!env.project_store().exists());
+    assert!(!env.temp.path().join("data").exists());
+}
+
+#[test]
 fn serve_mcp_handles_stdio_session_end_to_end() {
     let env = TestEnv::new();
     let mut child = env.spawn_piped(&["serve", "--mcp"]);
@@ -403,6 +418,58 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
     assert_eq!(replies[3]["result"]["mode"], "markdown");
     assert_eq!(replies[4]["result"], serde_json::json!({}));
     assert_eq!(replies[5]["result"], serde_json::json!({}));
+}
+
+#[test]
+fn serve_ox_plugin_starts_with_nonexistent_cwd_and_serves_untrusted_requests() {
+    let env = TestEnv::new();
+    let session = indoc! {r#"
+        {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocol_version":1}}
+        {"jsonrpc":"2.0","id":2,"method":"prompt/sections","params":{"trusted":false}}
+        {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"memory","args":"status","trusted":false}}
+        {"jsonrpc":"2.0","id":4,"method":"shutdown"}
+    "#};
+
+    let mut command = Command::new(BIN);
+    command
+        .arg("--cwd")
+        .arg("/nonexistent/untrusted/workspace")
+        .args(["serve", "--ox-plugin"])
+        .env("HOME", env.temp.path().join("home"))
+        .env("XDG_DATA_HOME", env.temp.path().join("data"))
+        .env("XDG_CACHE_HOME", env.temp.path().join("xdg-cache"))
+        .env("XDG_CONFIG_HOME", env.temp.path().join("config"))
+        .env_remove("AGENT_MEMORY_DIR")
+        .env_remove("AGENT_MEMORY_CACHE_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    let mut child = command.spawn().expect("binary should spawn");
+    child
+        .stdin
+        .as_mut()
+        .expect("stdin should be piped")
+        .write_all(session.as_bytes())
+        .expect("stdin write should succeed");
+    let output = child
+        .wait_with_output()
+        .expect("binary should finish running");
+
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        output.status.success(),
+        "serve --ox-plugin failed with nonexistent cwd: {stderr}"
+    );
+    let replies: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 4);
+    assert_eq!(replies[1]["result"], serde_json::json!({ "sections": [] }));
+    assert_eq!(replies[2]["result"]["mode"], "markdown");
+    assert_eq!(replies[3]["result"], serde_json::json!({}));
 }
 
 #[test]

@@ -19,20 +19,13 @@ use crate::dream::{
 use crate::error::{Error, Result};
 use crate::hooks::{HookEvent, handle_hook, parse_event_from_stdin};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
-use crate::markdown::{parse_memory, slugify, validate_slug};
+use crate::markdown::{slugify, validate_slug};
 use crate::mcp;
-use crate::model::{Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory};
+use crate::model::{DeleteOutput, Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory};
 use crate::ox_plugin;
-use crate::paths::StorePaths;
+use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
 use crate::store::Store;
-
-#[derive(Debug, Serialize)]
-pub(super) struct DeleteOutput {
-    pub(super) deleted: bool,
-    pub(super) scope: MemoryScope,
-    pub(super) slug: String,
-}
 
 #[derive(Debug, Serialize)]
 pub(super) struct IndexOutput {
@@ -104,29 +97,29 @@ pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     }
     validate_slug(&args.slug)?;
 
+    let store = Store::from_paths(ctx.paths.clone());
     let scope = match args.scope {
         Some(scope) => scope.into(),
-        None => Store::from_paths(ctx.paths.clone()).resolve_slug_scope(&args.slug)?,
-    };
-
-    let path = ctx.paths.memory_file(scope, &args.slug);
-    let raw = match fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(err) if err.kind() == io::ErrorKind::NotFound => {
-            return Err(Error::NotFound {
-                slug: args.slug,
-                scope: Some(scope),
-            });
-        }
-        Err(err) => return Err(err.into()),
+        None => store.resolve_slug_scope(&args.slug)?,
     };
 
     if args.raw {
+        let path = ctx.paths.memory_file(scope, &args.slug);
+        let raw = match fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return Err(Error::NotFound {
+                    slug: args.slug,
+                    scope: Some(scope),
+                });
+            }
+            Err(err) => return Err(err.into()),
+        };
         print!("{raw}");
         return Ok(());
     }
 
-    let memory = parse_memory(scope, &args.slug, &raw)?;
+    let memory = store.get(scope, &args.slug)?;
     output::print_or_json(&memory, ctx.json, output::format_read)
 }
 
@@ -167,7 +160,7 @@ pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
 
 pub(super) fn delete(ctx: &CliContext, args: DeleteArgs) -> Result<()> {
     let scope = MemoryScope::from(args.scope);
-    let store = Store::open(ctx.paths.clone())?;
+    let store = Store::from_paths(ctx.paths.clone());
     store.delete(scope, &args.slug)?;
 
     output::print_or_json(
@@ -182,8 +175,7 @@ pub(super) fn delete(ctx: &CliContext, args: DeleteArgs) -> Result<()> {
 }
 
 pub(super) fn search(ctx: &CliContext, args: SearchArgs) -> Result<()> {
-    let mut index = MemoryIndex::open(&ctx.paths.cache_db)?;
-    index.sync(&ctx.paths)?;
+    let index = MemoryIndex::open_and_sync(&ctx.paths, true)?;
 
     let query = SearchQuery {
         text: args.query,
@@ -297,16 +289,16 @@ pub(super) fn status(ctx: &CliContext) -> Result<()> {
     output::print_or_json(&status_out, ctx.json, output::format_status)
 }
 
-pub(super) fn serve(ctx: &CliContext, args: &ServeArgs) -> Result<()> {
+pub(super) fn serve(cwd: &Path, env: &PathEnv, args: &ServeArgs) -> Result<()> {
     match (args.mcp, args.ox_plugin) {
         (true, false) => {
-            mcp::serve(&ctx.cwd, &ctx.env)?;
+            mcp::serve(cwd, env)?;
             Ok(())
         }
         (false, true) => {
             let stdin = io::stdin();
             let stdout = io::stdout();
-            ox_plugin::serve(stdin.lock(), stdout.lock(), &ctx.cwd, &ctx.env)?;
+            ox_plugin::serve(stdin.lock(), stdout.lock(), cwd, env)?;
             Ok(())
         }
         (true, true) | (false, false) => Err(Error::InvalidArgument(
@@ -404,13 +396,6 @@ mod tests {
     fn serve_rejects_missing_or_dual_transport_flags() {
         let temp = TempDir::new().unwrap();
         let env = test_env(&temp);
-        let paths = StorePaths::resolve(temp.path(), &env).unwrap();
-        let ctx = CliContext {
-            cwd: temp.path().to_path_buf(),
-            env,
-            paths,
-            json: false,
-        };
 
         for args in [
             ServeArgs {
@@ -422,7 +407,7 @@ mod tests {
                 ox_plugin: true,
             },
         ] {
-            let err = serve(&ctx, &args);
+            let err = serve(temp.path(), &env, &args);
             assert!(
                 matches!(err, Err(Error::InvalidArgument(_))),
                 "expected InvalidArgument for {args:?}, got {err:?}"
