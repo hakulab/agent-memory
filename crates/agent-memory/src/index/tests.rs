@@ -469,19 +469,21 @@ fn search_or_backfill_credits_connector_subslice_coverage() {
             "Routine operational note.\n",
         );
     }
+    let padding = "context ".repeat(150);
+    let padded_body = format!("{padding}See crates/agent-memory/src/index/search.rs and alpha.\n");
     seed_memory(
         &store,
         "path-and-alpha",
         "Plain Title",
         "Plain summary",
-        "See crates/agent-memory/src/index/search.rs and alpha.\n",
+        &padded_body,
     );
     seed_memory(
         &store,
         "alpha-only",
         "Plain Title",
         "Plain summary",
-        "Only mentions alpha here.\n",
+        "Only mentions alpha and alpha here.\n",
     );
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
