@@ -158,12 +158,11 @@ pub fn handle_hook(
     event: HookEvent,
     now: Timestamp,
 ) -> Result<HookOutcome> {
-    let mut dream_state = store.load_dream_state()?;
-
-    if event == HookEvent::SessionEnd {
-        dream_state.sessions_since_last = dream_state.sessions_since_last.saturating_add(1);
-        store.save_dream_state(&dream_state)?;
-    }
+    let dream_state = if event == HookEvent::SessionEnd {
+        store.record_session_end()?
+    } else {
+        store.load_dream_state()?
+    };
 
     let gates = evaluate_gates(store, &dream_state, &config.dream, now);
     let nudge = gates.should_dream.then(|| build_nudge(&gates));

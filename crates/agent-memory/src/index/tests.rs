@@ -200,6 +200,65 @@ fn sync_removes_previously_indexed_row_when_file_becomes_corrupt() {
 }
 
 #[test]
+fn sync_scopes_preserves_rows_in_unselected_scopes() {
+    let (_temp, store) = test_store();
+    store
+        .create(NewMemory {
+            slug: Some("project-note".to_owned()),
+            name: "Project Note".to_owned(),
+            description: "Lives in project scope".to_owned(),
+            kind: MemoryKind::Project,
+            scope: MemoryScope::Project,
+            body: "Shared sync_scope_token in project.\n".to_owned(),
+            tags: Vec::new(),
+        })
+        .unwrap();
+    store
+        .create(NewMemory {
+            slug: Some("user-note".to_owned()),
+            name: "User Note".to_owned(),
+            description: "Lives in user scope".to_owned(),
+            kind: MemoryKind::User,
+            scope: MemoryScope::User,
+            body: "Shared sync_scope_token in user.\n".to_owned(),
+            tags: Vec::new(),
+        })
+        .unwrap();
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    let initial = index.sync(store.paths()).unwrap();
+    assert_eq!(initial.added, 2);
+
+    store.delete(MemoryScope::User, "user-note").unwrap();
+    store
+        .create(NewMemory {
+            slug: Some("user-new".to_owned()),
+            name: "User New".to_owned(),
+            description: "Replacement user note".to_owned(),
+            kind: MemoryKind::User,
+            scope: MemoryScope::User,
+            body: "Shared sync_scope_token in new user note.\n".to_owned(),
+            tags: Vec::new(),
+        })
+        .unwrap();
+
+    let user_sync = index
+        .sync_scopes(store.paths(), &[MemoryScope::User])
+        .unwrap();
+    assert_eq!(user_sync.added, 1);
+    assert_eq!(user_sync.removed, 1);
+
+    let hits = index
+        .search(&SearchQuery {
+            text: "sync_scope_token".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    let slugs: HashSet<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
+    assert_eq!(slugs, HashSet::from(["project-note", "user-new"]));
+}
+
+#[test]
 fn rebuild_atomically_replaces_rows_on_wal_database() {
     let (_temp, store) = test_store();
     seed_memory(
@@ -669,66 +728,59 @@ fn search_matches_unicode_case_insensitively() {
 }
 
 #[test]
-fn search_filters_by_scope_kind_tags_and_limit() {
+fn search_filters_by_scope_kind_tags_and_limit_across_browse_and_fts() {
     let (_temp, store) = test_store();
-    for (slug, scope, kind, tags) in [
-        (
-            "proj-workflow",
-            MemoryScope::Project,
-            MemoryKind::Feedback,
-            vec!["workflow", "git"],
-        ),
-        (
-            "proj-workflow-extra",
-            MemoryScope::Project,
-            MemoryKind::Feedback,
-            vec!["workflow", "git", "review"],
-        ),
-        (
-            "proj-only-git",
-            MemoryScope::Project,
-            MemoryKind::Feedback,
-            vec!["git"],
-        ),
-        (
-            "user-ref",
-            MemoryScope::User,
-            MemoryKind::Reference,
-            vec!["workflow", "git"],
-        ),
-    ] {
-        store
-            .create(NewMemory {
-                slug: Some(slug.to_owned()),
-                name: format!("Note {slug}"),
-                description: "Filter test".to_owned(),
-                kind,
-                scope,
-                body: "Body.\n".to_owned(),
-                tags: tags.into_iter().map(str::to_owned).collect(),
-            })
-            .unwrap();
-    }
+    seed_filter_fixtures(&store);
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
     index.sync(store.paths()).unwrap();
 
-    let filtered = index
-        .search(&SearchQuery {
-            scopes: vec![MemoryScope::Project],
-            kinds: vec![MemoryKind::Feedback],
-            tags: vec!["workflow".to_owned(), "git".to_owned()],
+    let untagged = HashSet::from([
+        "proj-feedback",
+        "proj-feedback-extra",
+        "proj-only-git",
+        "user-ref",
+    ]);
+    let tagged = HashSet::from(["proj-feedback", "proj-feedback-extra", "user-ref"]);
+    for query_text in ["", "quartz", "qx"] {
+        let base_query = SearchQuery {
+            text: query_text.to_owned(),
+            scopes: vec![MemoryScope::Project, MemoryScope::User],
+            kinds: vec![MemoryKind::Feedback, MemoryKind::Reference],
             ..SearchQuery::default()
-        })
-        .unwrap();
-    let filtered_slugs: HashSet<&str> = filtered.iter().map(|h| h.slug.as_str()).collect();
+        };
+        let hits = index.search(&base_query).unwrap();
+        let slugs: HashSet<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
+        assert_eq!(
+            slugs, untagged,
+            "unexpected untagged hits for `{query_text}`"
+        );
+
+        let tag_hits = index
+            .search(&SearchQuery {
+                tags: vec!["workflow".to_owned(), "git".to_owned()],
+                ..base_query
+            })
+            .unwrap();
+        let tag_slugs: HashSet<&str> = tag_hits.iter().map(|h| h.slug.as_str()).collect();
+        assert_eq!(
+            tag_slugs, tagged,
+            "unexpected tag-filtered hits for `{query_text}`"
+        );
+    }
+
+    let single_scope_query = SearchQuery {
+        scopes: vec![MemoryScope::Project],
+        kinds: vec![MemoryKind::Feedback],
+        tags: vec!["workflow".to_owned(), "git".to_owned()],
+        ..SearchQuery::default()
+    };
+    let project_hits = index.search(&single_scope_query).unwrap();
+    let project_slugs: HashSet<&str> = project_hits.iter().map(|h| h.slug.as_str()).collect();
     let limited = index
         .search(&SearchQuery {
-            scopes: vec![MemoryScope::Project],
-            kinds: vec![MemoryKind::Feedback],
-            tags: vec!["workflow".to_owned(), "git".to_owned()],
             limit: Some(1),
-            ..SearchQuery::default()
+            ..single_scope_query
         })
         .unwrap();
     let zero_limit = index
@@ -739,89 +791,12 @@ fn search_filters_by_scope_kind_tags_and_limit() {
         .unwrap();
 
     assert_eq!(
-        filtered_slugs,
-        HashSet::from(["proj-workflow", "proj-workflow-extra"])
+        project_slugs,
+        HashSet::from(["proj-feedback", "proj-feedback-extra"])
     );
     assert_eq!(limited.len(), 1);
-    assert!(filtered_slugs.contains(limited[0].slug.as_str()));
+    assert!(project_slugs.contains(limited[0].slug.as_str()));
     assert_eq!(zero_limit, Vec::new());
-}
-
-#[test]
-fn search_filters_multi_value_scopes_and_kinds_across_browse_and_fts() {
-    let (_temp, store) = test_store();
-    for (slug, scope, kind, tag) in [
-        (
-            "proj-feedback",
-            MemoryScope::Project,
-            MemoryKind::Feedback,
-            "keep",
-        ),
-        (
-            "proj-feedback-other",
-            MemoryScope::Project,
-            MemoryKind::Feedback,
-            "other",
-        ),
-        ("user-ref", MemoryScope::User, MemoryKind::Reference, "keep"),
-        (
-            "proj-project",
-            MemoryScope::Project,
-            MemoryKind::Project,
-            "keep",
-        ),
-        ("user-user", MemoryScope::User, MemoryKind::User, "keep"),
-    ] {
-        store
-            .create(NewMemory {
-                slug: Some(slug.to_owned()),
-                name: format!("Note {slug}"),
-                description: "Multi-filter test".to_owned(),
-                kind,
-                scope,
-                body: "Shared quartz token and qx marker.\n".to_owned(),
-                tags: vec![tag.to_owned()],
-            })
-            .unwrap();
-    }
-
-    let mut index = MemoryIndex::open_in_memory().unwrap();
-    index.sync(store.paths()).unwrap();
-
-    let expected_untagged = HashSet::from(["proj-feedback", "proj-feedback-other", "user-ref"]);
-    for query_text in ["", "quartz", "qx"] {
-        let hits = index
-            .search(&SearchQuery {
-                text: query_text.to_owned(),
-                scopes: vec![MemoryScope::Project, MemoryScope::User],
-                kinds: vec![MemoryKind::Feedback, MemoryKind::Reference],
-                ..SearchQuery::default()
-            })
-            .unwrap();
-        let slugs: HashSet<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
-        assert_eq!(
-            slugs, expected_untagged,
-            "unexpected hits for `{query_text}`"
-        );
-    }
-
-    let expected_tagged = HashSet::from(["proj-feedback", "user-ref"]);
-    for query_text in ["quartz", "qx"] {
-        let hits = index
-            .search(&SearchQuery {
-                text: query_text.to_owned(),
-                scopes: vec![MemoryScope::Project, MemoryScope::User],
-                kinds: vec![MemoryKind::Feedback, MemoryKind::Reference],
-                tags: vec!["keep".to_owned()],
-                ..SearchQuery::default()
-            })
-            .unwrap();
-        let slugs: HashSet<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
-        assert_eq!(
-            slugs, expected_tagged,
-            "unexpected tag-filtered hits for `{query_text}`"
-        );
-    }
 }
 
 fn seed_memory(store: &Store, slug: &str, name: &str, description: &str, body: &str) {
@@ -836,4 +811,58 @@ fn seed_memory(store: &Store, slug: &str, name: &str, description: &str, body: &
             tags: vec!["rust".to_owned()],
         })
         .unwrap();
+}
+
+fn seed_filter_fixtures(store: &Store) {
+    let fixtures = [
+        (
+            "proj-feedback",
+            MemoryScope::Project,
+            MemoryKind::Feedback,
+            &["workflow", "git"][..],
+        ),
+        (
+            "proj-feedback-extra",
+            MemoryScope::Project,
+            MemoryKind::Feedback,
+            &["workflow", "git", "review"],
+        ),
+        (
+            "proj-only-git",
+            MemoryScope::Project,
+            MemoryKind::Feedback,
+            &["git"],
+        ),
+        (
+            "user-ref",
+            MemoryScope::User,
+            MemoryKind::Reference,
+            &["workflow", "git"],
+        ),
+        (
+            "proj-project",
+            MemoryScope::Project,
+            MemoryKind::Project,
+            &["workflow", "git"],
+        ),
+        (
+            "user-user",
+            MemoryScope::User,
+            MemoryKind::User,
+            &["workflow", "git"],
+        ),
+    ];
+    for (slug, scope, kind, tags) in fixtures {
+        store
+            .create(NewMemory {
+                slug: Some(slug.to_owned()),
+                name: format!("Note {slug}"),
+                description: "Filter test".to_owned(),
+                kind,
+                scope,
+                body: "Shared quartz token and qx marker.\n".to_owned(),
+                tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            })
+            .unwrap();
+    }
 }

@@ -10,7 +10,7 @@ use super::{
 use crate::error::{Error, Result};
 use crate::index::{MemoryIndex, SearchQuery};
 use crate::markdown::{slugify, validate_slug};
-use crate::model::{MemoryKind, MemoryPatch, MemoryScope, NewMemory};
+use crate::model::{DeleteOutput, MemoryKind, MemoryPatch, MemoryScope, NewMemory};
 use crate::paths::StorePaths;
 use crate::store::Store;
 
@@ -25,15 +25,8 @@ struct MemorySummary {
     updated_at: Timestamp,
 }
 
-#[derive(Debug, Serialize)]
-struct DeleteToolOutput {
-    deleted: bool,
-    scope: MemoryScope,
-    slug: String,
-}
-
 pub(super) fn handle_list(ctx: &ToolContext<'_>, args: &ListToolArgs) -> Result<ToolResult> {
-    let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
+    let paths = resolve_tool_paths(ctx)?;
     let store = Store::from_paths(paths);
 
     let memories = if ctx.trusted {
@@ -78,7 +71,7 @@ pub(super) fn handle_list(ctx: &ToolContext<'_>, args: &ListToolArgs) -> Result<
 }
 
 pub(super) fn handle_read(ctx: &ToolContext<'_>, args: &ReadToolArgs) -> Result<ToolResult> {
-    let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
+    let paths = resolve_tool_paths(ctx)?;
     let store = Store::from_paths(paths);
     let scope = resolve_target_scope(&store, ctx.trusted, args.scope, &args.slug)?;
     let memory = store.get(scope, &args.slug)?;
@@ -104,7 +97,7 @@ pub(super) fn handle_write(
     if !ctx.trusted && scope == MemoryScope::Project {
         return Ok(ToolResult::runtime_error(&untrusted_project_error()));
     }
-    let paths = match StorePaths::resolve(ctx.cwd, ctx.env) {
+    let paths = match resolve_tool_paths(ctx) {
         Ok(paths) => paths,
         Err(err) => return Ok(ToolResult::runtime_error(&err)),
     };
@@ -146,7 +139,7 @@ pub(super) fn handle_write(
 }
 
 pub(super) fn handle_delete(ctx: &ToolContext<'_>, args: &DeleteToolArgs) -> Result<ToolResult> {
-    let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
+    let paths = resolve_tool_paths(ctx)?;
     let store = Store::from_paths(paths);
     let scope = resolve_target_scope(&store, ctx.trusted, args.scope, &args.slug)?;
 
@@ -154,7 +147,7 @@ pub(super) fn handle_delete(ctx: &ToolContext<'_>, args: &DeleteToolArgs) -> Res
 
     let slug = &args.slug;
     ToolResult::json(
-        &DeleteToolOutput {
+        &DeleteOutput {
             deleted: true,
             scope,
             slug: slug.clone(),
@@ -164,26 +157,20 @@ pub(super) fn handle_delete(ctx: &ToolContext<'_>, args: &DeleteToolArgs) -> Res
 }
 
 pub(super) fn handle_search(ctx: &ToolContext<'_>, args: SearchToolArgs) -> Result<ToolResult> {
-    let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
-    let (index, scopes) = if ctx.trusted {
-        let mut index = MemoryIndex::open(&paths.cache_db)?;
-        index.sync(&paths)?;
-        let scopes = match args.scope {
+    let scopes = if ctx.trusted {
+        match args.scope {
             ScopeFilter::Project => vec![MemoryScope::Project],
             ScopeFilter::User => vec![MemoryScope::User],
             ScopeFilter::All => Vec::new(),
-        };
-        (index, scopes)
+        }
     } else {
         match args.scope {
             ScopeFilter::Project => return Err(untrusted_project_error()),
-            ScopeFilter::User | ScopeFilter::All => {
-                let mut index = MemoryIndex::open(&paths.user_cache_db())?;
-                index.sync_scopes(&paths, &[MemoryScope::User])?;
-                (index, vec![MemoryScope::User])
-            }
+            ScopeFilter::User | ScopeFilter::All => vec![MemoryScope::User],
         }
     };
+    let paths = resolve_tool_paths(ctx)?;
+    let index = MemoryIndex::open_and_sync(&paths, ctx.trusted)?;
     let query = SearchQuery {
         text: args.query,
         scopes,
@@ -194,6 +181,14 @@ pub(super) fn handle_search(ctx: &ToolContext<'_>, args: SearchToolArgs) -> Resu
     let hits = index.search(&query)?;
     let count = hits.len();
     ToolResult::json(&hits, format!("{count} hits"))
+}
+
+fn resolve_tool_paths(ctx: &ToolContext<'_>) -> Result<StorePaths> {
+    if ctx.trusted {
+        StorePaths::resolve(ctx.cwd, ctx.env)
+    } else {
+        StorePaths::resolve_user_only(ctx.env)
+    }
 }
 
 fn untrusted_project_error() -> Error {

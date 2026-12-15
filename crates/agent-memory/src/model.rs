@@ -143,6 +143,14 @@ pub struct MemoryPatch {
     pub tags: Option<Vec<String>>,
 }
 
+/// Result payload returned after deleting a memory entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeleteOutput {
+    pub deleted: bool,
+    pub scope: MemoryScope,
+    pub slug: String,
+}
+
 /// Per-kind memory entry counts within a scope.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KindCounts {

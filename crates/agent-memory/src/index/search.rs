@@ -9,6 +9,7 @@ use rusqlite::{Connection, Row, params};
 use super::tokenize::{self, ParsedQuery, QueryTermGroup};
 use super::{SearchHit, SearchQuery};
 use crate::error::{Error, Result};
+use crate::markdown::sanitize_inline;
 use crate::model::{MemoryKind, MemoryScope};
 
 const DEFAULT_SEARCH_LIMIT: usize = 20;
@@ -321,7 +322,7 @@ fn extract_snippet(
 }
 
 fn extract_field_snippet(raw: &str, parsed: &ParsedQuery) -> Option<String> {
-    let collapsed = collapse_whitespace(raw);
+    let collapsed = sanitize_inline(raw);
     if collapsed.is_empty() {
         return None;
     }
@@ -341,10 +342,6 @@ fn extract_field_snippet(raw: &str, parsed: &ParsedQuery) -> Option<String> {
     let after = &collapsed[match_end..window_end];
 
     Some(format!("{prefix}{before}[{matched}]{after}{suffix}"))
-}
-
-fn collapse_whitespace(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn find_match_span(collapsed: &str, parsed: &ParsedQuery) -> Option<(usize, usize)> {

@@ -158,13 +158,18 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
             Err(err) => return Response::err(id, err),
         };
 
-        let cwd = parsed.cwd.as_deref().unwrap_or(self.default_cwd);
-        let paths = match StorePaths::resolve(cwd, self.env) {
+        let trusted = parsed.trusted != Some(false);
+        let paths = if trusted {
+            let cwd = parsed.cwd.as_deref().unwrap_or(self.default_cwd);
+            StorePaths::resolve(cwd, self.env)
+        } else {
+            StorePaths::resolve_user_only(self.env)
+        };
+        let paths = match paths {
             Ok(paths) => paths,
             Err(err) => return Response::err(id, RpcError::internal_error(err.to_string())),
         };
         let store = Store::from_paths(paths);
-        let trusted = parsed.trusted != Some(false);
 
         let result = match build_prompt_sections(&store, trusted) {
             Ok(result) => result,

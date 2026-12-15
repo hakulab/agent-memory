@@ -27,7 +27,7 @@ pub(super) fn sync_in_tx(
     paths: &StorePaths,
     scopes: &[MemoryScope],
 ) -> Result<SyncReport> {
-    let existing = load_existing_rows(tx)?;
+    let existing = load_existing_rows(tx, scopes)?;
     let mut seen: HashSet<(String, String)> = HashSet::new();
     let mut report = SyncReport::default();
 
@@ -42,7 +42,10 @@ pub(super) fn sync_in_tx(
     Ok(report)
 }
 
-fn load_existing_rows(conn: &Connection) -> Result<HashMap<(String, String), ExistingRow>> {
+fn load_existing_rows(
+    conn: &Connection,
+    scopes: &[MemoryScope],
+) -> Result<HashMap<(String, String), ExistingRow>> {
     let mut stmt = conn.prepare(
         "SELECT id, scope, slug, file_mtime_ns, file_size, content_sha256 FROM memories",
     )?;
@@ -62,7 +65,9 @@ fn load_existing_rows(conn: &Connection) -> Result<HashMap<(String, String), Exi
     let mut map = HashMap::new();
     for row in rows {
         let (scope, slug, info) = row?;
-        map.insert((scope, slug), info);
+        if scopes.iter().any(|target| target.as_str() == scope) {
+            map.insert((scope, slug), info);
+        }
     }
     Ok(map)
 }

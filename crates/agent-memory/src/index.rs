@@ -85,6 +85,19 @@ impl MemoryIndex {
         Ok(Self { conn })
     }
 
+    /// Opens the appropriate SQLite cache for `trusted` and incrementally synchronizes it.
+    pub fn open_and_sync(paths: &StorePaths, trusted: bool) -> Result<Self> {
+        if trusted {
+            let mut index = Self::open(&paths.cache_db)?;
+            index.sync(paths)?;
+            Ok(index)
+        } else {
+            let mut index = Self::open(&paths.user_cache_db())?;
+            index.sync_scopes(paths, &[MemoryScope::User])?;
+            Ok(index)
+        }
+    }
+
     /// Incrementally synchronizes the index with Markdown files under `paths`.
     ///
     /// Uses `(mtime_ns, file_size)` as a fast path and verifies changed files with SHA-256.

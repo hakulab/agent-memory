@@ -34,7 +34,9 @@ pub use hooks::{
 };
 pub use index::{MemoryIndex, SearchHit, SearchQuery, SyncReport};
 pub use markdown::{parse_memory, render_memory, render_memory_md, slugify, validate_slug};
-pub use model::{Frontmatter, KindCounts, Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory};
+pub use model::{
+    DeleteOutput, Frontmatter, KindCounts, Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory,
+};
 pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git_remote};
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
 pub use store::{ScopeStore, Store};

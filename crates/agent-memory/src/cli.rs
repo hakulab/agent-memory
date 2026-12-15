@@ -33,16 +33,27 @@ pub struct Cli {
 impl Cli {
     /// Parses CLI arguments and enforces cross-level flag conflicts.
     pub fn parse_validated() -> Self {
-        let cli = Self::parse();
-        if cli.json && matches!(cli.command, Command::Read(ReadArgs { raw: true, .. })) {
-            Self::command()
-                .error(
-                    clap::error::ErrorKind::ArgumentConflict,
-                    "the argument '--raw' cannot be used with '--json'",
-                )
-                .exit();
+        match Self::try_parse_validated_from(env::args_os()) {
+            Ok(cli) => cli,
+            Err(err) => err.exit(),
         }
-        cli
+    }
+
+    fn try_parse_validated_from<I, T>(itr: I) -> std::result::Result<Self, clap::Error>
+    where
+        I: IntoIterator<Item = T>,
+        T: Into<std::ffi::OsString> + Clone,
+    {
+        let cli = Self::try_parse_from(itr)?;
+        // Clap's `conflicts_with = "json"` on `ReadArgs::raw` does not fire when global `--json`
+        // precedes the subcommand (`--json read <slug> --raw`).
+        if cli.json && matches!(cli.command, Command::Read(ReadArgs { raw: true, .. })) {
+            return Err(Self::command().error(
+                clap::error::ErrorKind::ArgumentConflict,
+                "the argument '--raw' cannot be used with '--json'",
+            ));
+        }
+        Ok(cli)
     }
 }
 
@@ -327,7 +338,6 @@ pub struct ServeArgs {
 }
 
 struct CliContext {
-    cwd: PathBuf,
     env: PathEnv,
     paths: StorePaths,
     json: bool,
@@ -340,9 +350,13 @@ pub fn run(cli: Cli) -> Result<()> {
         None => env::current_dir()?,
     };
     let env = PathEnv::from_process();
+
+    if let Command::Serve(args) = cli.command {
+        return commands::serve(&cwd, &env, &args);
+    }
+
     let paths = StorePaths::resolve(&cwd, &env)?;
     let ctx = CliContext {
-        cwd,
         env,
         paths,
         json: cli.json,
@@ -359,6 +373,28 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Dream(args) => commands::dream(&ctx, &args),
         Command::Hook(args) => commands::hook(&ctx, &args),
         Command::Status => commands::status(&ctx),
-        Command::Serve(args) => commands::serve(&ctx, &args),
+        Command::Serve(_) => unreachable!("Command::Serve is dispatched above"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use clap::error::ErrorKind;
+
+    use super::*;
+
+    #[test]
+    fn read_raw_conflicts_with_global_json_in_either_flag_order() {
+        for argv in [
+            ["agent-memory", "--json", "read", "note", "--raw"],
+            ["agent-memory", "read", "note", "--raw", "--json"],
+        ] {
+            let err = Cli::try_parse_validated_from(argv).unwrap_err();
+            assert_eq!(
+                err.kind(),
+                ErrorKind::ArgumentConflict,
+                "expected ArgumentConflict for {argv:?}, got {err}"
+            );
+        }
     }
 }

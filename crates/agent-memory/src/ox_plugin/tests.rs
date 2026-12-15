@@ -2,7 +2,7 @@
 
 use std::fs;
 use std::io::{self, BufReader, Cursor, Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
@@ -298,32 +298,6 @@ fn memory_command_dispatches_status_list_and_search() {
 }
 
 #[test]
-fn memory_list_and_search_use_singular_descriptions_for_single_match() {
-    let temp = TempDir::new().unwrap();
-    seed_memory(
-        &temp,
-        MemoryScope::Project,
-        "Solo Guide",
-        "Describes a single entry",
-    );
-    let input = indoc! {r#"
-        {"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"memory","args":"list"}}
-        {"jsonrpc":"2.0","id":2,"method":"command/invoke","params":{"name":"memory","args":"search Solo"}}
-    "#};
-
-    let responses = run_oneway(&temp, input);
-
-    assert_eq!(
-        responses[0].result.as_ref().unwrap()["description"],
-        "1 memory"
-    );
-    assert_eq!(
-        responses[1].result.as_ref().unwrap()["description"],
-        "1 search hit"
-    );
-}
-
-#[test]
 fn memory_status_surfaces_oversized_files_as_advisory() {
     let temp = TempDir::new().unwrap();
     let env = test_env(&temp);
@@ -595,12 +569,20 @@ fn untrusted_tool_call_and_command_invoke_isolate_project_scope() {
     assert!(!status_content.contains("[advisory]"));
     assert!(!status_content.contains("Oversized"));
 
+    assert_eq!(
+        responses[3].result.as_ref().unwrap()["description"],
+        "1 memory"
+    );
     let list_content = responses[3].result.as_ref().unwrap()["content"]
         .as_str()
         .unwrap();
     assert!(list_content.contains("user-note"));
     assert!(!list_content.contains("project-secret"));
 
+    assert_eq!(
+        responses[4].result.as_ref().unwrap()["description"],
+        "1 search hit"
+    );
     let search_content = responses[4].result.as_ref().unwrap()["content"]
         .as_str()
         .unwrap();
@@ -618,6 +600,96 @@ fn untrusted_tool_call_and_command_invoke_isolate_project_scope() {
         );
     }
     assert!(!store.paths().backups_dir().exists());
+}
+
+#[test]
+fn untrusted_requests_succeed_without_touching_nonexistent_cwd() {
+    let temp = TempDir::new().unwrap();
+    let env = PathEnv {
+        home: Some(temp.path().join("home")),
+        xdg_data_home: Some(temp.path().join("data")),
+        xdg_cache_home: Some(temp.path().join("cache")),
+        xdg_config_home: Some(temp.path().join("config")),
+        agent_memory_dir: None,
+        agent_memory_cache_dir: None,
+    };
+    let user_paths = StorePaths::resolve_user_only(&env).unwrap();
+    let user_store = Store::from_paths(user_paths);
+    user_store
+        .create(NewMemory {
+            slug: Some("global-pref".to_owned()),
+            name: "Global Preference".to_owned(),
+            description: "Shared untrusted keyword".to_owned(),
+            kind: MemoryKind::User,
+            scope: MemoryScope::User,
+            body: "User-scoped guidance.\n".to_owned(),
+            tags: vec!["style".to_owned()],
+        })
+        .unwrap();
+
+    let missing_cwd = Path::new("/nonexistent/untrusted/workspace");
+    let input = indoc! {r#"
+        {"jsonrpc":"2.0","id":1,"method":"prompt/sections","params":{"cwd":"/nonexistent/untrusted/workspace","trusted":false}}
+        {"jsonrpc":"2.0","id":2,"method":"tool/call","params":{"name":"memory_list","cwd":"/nonexistent/untrusted/workspace","trusted":false}}
+        {"jsonrpc":"2.0","id":3,"method":"tool/call","params":{"name":"memory_read","cwd":"/nonexistent/untrusted/workspace","trusted":false,"arguments":{"slug":"global-pref"}}}
+        {"jsonrpc":"2.0","id":4,"method":"tool/call","params":{"name":"memory_search","cwd":"/nonexistent/untrusted/workspace","trusted":false,"arguments":{"query":"untrusted"}}}
+        {"jsonrpc":"2.0","id":5,"method":"tool/call","params":{"name":"memory_write","cwd":"/nonexistent/untrusted/workspace","trusted":false,"arguments":{"scope":"user","name":"Temp User","description":"Created while untrusted","body":"Safe user write.\n"}}}
+        {"jsonrpc":"2.0","id":6,"method":"tool/call","params":{"name":"memory_delete","cwd":"/nonexistent/untrusted/workspace","trusted":false,"arguments":{"slug":"temp-user"}}}
+        {"jsonrpc":"2.0","id":7,"method":"command/invoke","params":{"name":"memory","args":"status","context":{"cwd":"/nonexistent/untrusted/workspace"},"trusted":false}}
+        {"jsonrpc":"2.0","id":8,"method":"command/invoke","params":{"name":"memory","args":"list","context":{"cwd":"/nonexistent/untrusted/workspace"},"trusted":false}}
+        {"jsonrpc":"2.0","id":9,"method":"command/invoke","params":{"name":"memory","args":"search untrusted","context":{"cwd":"/nonexistent/untrusted/workspace"},"trusted":false}}
+    "#};
+
+    let mut out = Vec::new();
+    serve(Cursor::new(input.as_bytes()), &mut out, missing_cwd, &env).unwrap();
+
+    let responses: Vec<Response> = String::from_utf8(out)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(responses.len(), 9);
+    for (idx, response) in responses.iter().enumerate() {
+        let request_id = idx + 1;
+        let error = &response.error;
+        assert!(
+            error.is_none(),
+            "request {request_id} failed with RPC error: {error:?}"
+        );
+    }
+
+    assert!(
+        responses[0].result.as_ref().unwrap()["sections"][0]["content"]
+            .as_str()
+            .unwrap()
+            .contains("Global Preference")
+    );
+    for (idx, response) in responses[1..=5].iter().enumerate() {
+        let request_id = idx + 2;
+        let result = &response.result;
+        assert!(
+            result.as_ref().unwrap().get("is_error").is_none(),
+            "tool request {request_id} returned runtime error: {result:?}"
+        );
+    }
+    assert!(
+        responses[6].result.as_ref().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("- **User**: 1 total")
+    );
+    assert!(
+        responses[7].result.as_ref().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("global-pref")
+    );
+    assert!(
+        responses[8].result.as_ref().unwrap()["content"]
+            .as_str()
+            .unwrap()
+            .contains("global-pref")
+    );
 }
 
 #[test]

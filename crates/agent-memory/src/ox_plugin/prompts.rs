@@ -68,14 +68,6 @@ pub(super) fn build_prompt_sections(store: &Store, trusted: bool) -> Result<Prom
     })
 }
 
-fn render_scope_index(store: &Store, scope: MemoryScope) -> Result<Option<String>> {
-    let memories = store.scope(scope).list()?;
-    if memories.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(render_memory_md(&memories)))
-}
-
 pub(super) fn handle_session_start(
     cwd: &Path,
     env: &PathEnv,
@@ -116,11 +108,8 @@ pub(super) fn handle_session_end(
 ) -> Result<(PluginHookResult, Option<PluginHint>)> {
     let paths = StorePaths::resolve(cwd, env)?;
     let store = Store::from_paths(paths);
-    let mut dream_state = store.load_dream_state()?;
     let dream_cfg = resolve_dream_config(store.paths(), env, config)?;
-
-    dream_state.sessions_since_last = dream_state.sessions_since_last.saturating_add(1);
-    store.save_dream_state(&dream_state)?;
+    let dream_state = store.record_session_end()?;
 
     let gates = evaluate_gates(&store, &dream_state, &dream_cfg, now);
     let hint = format_due_reason(&gates).map(|reason| PluginHint {
@@ -162,4 +151,12 @@ pub(super) fn format_due_reason(gates: &GateStatus) -> Option<String> {
             "{sessions} sessions since last consolidation (threshold: {min_sessions})"
         )),
     }
+}
+
+fn render_scope_index(store: &Store, scope: MemoryScope) -> Result<Option<String>> {
+    let memories = store.scope(scope).list()?;
+    if memories.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(render_memory_md(&memories)))
 }

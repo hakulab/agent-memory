@@ -209,7 +209,8 @@ pub fn run_preflight(
 /// Records a completed consolidation run under the consolidation lock, resetting
 /// `sessions_since_last`, updating `last_consolidated_at`, and incrementing `consolidated_count`.
 pub fn complete_dream(store: &Store, now: Timestamp) -> Result<DreamState> {
-    let _lock = store.try_lock_consolidate()?;
+    let _consolidate_lock = store.try_lock_consolidate()?;
+    let _store_lock = store.scope(MemoryScope::Project).lock()?;
     let mut state = store.load_dream_state()?;
     state.last_consolidated_at = Some(now);
     state.sessions_since_last = 0;
@@ -287,9 +288,7 @@ pub fn render_consolidation_prompt(
     let project_md = format_memory_md_summary(&health.project.memory_md);
     let user_md = format_memory_md_summary(&health.user.memory_md);
     let sessions_since_last = dream_state.sessions_since_last;
-    let last_consolidated = dream_state
-        .last_consolidated_at
-        .map_or_else(|| "never".to_owned(), |ts| ts.to_string());
+    let last_consolidated = dream_state.last_consolidated_display();
 
     let mut out = formatdoc! {"
         # Memory Consolidation (Dream)
