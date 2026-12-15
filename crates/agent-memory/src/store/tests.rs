@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::markdown::OVERSIZED_MEMORY_BYTES;
-use crate::model::{MemoryKind, VerifySpec};
+use crate::model::MemoryKind;
 use crate::test_support::test_store;
 
 #[test]
@@ -173,34 +173,6 @@ fn resolve_slug_scope_handles_project_user_missing_and_ambiguous() {
 }
 
 #[test]
-fn record_verification_preserves_updated_at_and_updates_commit() {
-    let (_temp, store) = test_store();
-    let created = store
-        .create(new_memory("Verified Rule", MemoryScope::Project))
-        .unwrap();
-    let verified_at: Timestamp = "2026-05-01T12:00:00Z".parse().unwrap();
-
-    let updated = store
-        .record_verification(
-            MemoryScope::Project,
-            &created.slug,
-            verified_at,
-            Some("deadbeef".to_owned()),
-        )
-        .unwrap();
-
-    assert_eq!(
-        updated.frontmatter.updated_at,
-        created.frontmatter.updated_at
-    );
-    assert_eq!(updated.frontmatter.verify.verified_at, Some(verified_at));
-    assert_eq!(
-        updated.frontmatter.verify.commit.as_deref(),
-        Some("deadbeef")
-    );
-}
-
-#[test]
 fn moving_file_between_scopes_derives_new_scope_without_frontmatter_drift() {
     let (_temp, store) = test_store();
     let created = store
@@ -276,6 +248,5 @@ fn new_memory(name: &str, scope: MemoryScope) -> NewMemory {
         body: format!("Body for {name}\n"),
         ttl: None,
         tags: vec!["core".to_owned()],
-        verify: VerifySpec::default(),
     }
 }

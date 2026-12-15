@@ -21,11 +21,11 @@ Check both user-global and project-local paths (in the target workspace, or the 
 
 ## Kind and Scope Mapping
 
-| Source Artifact                                           | `agent-memory` `kind`   | Default `scope` | Notes                                                 |
-| --------------------------------------------------------- | ----------------------- | --------------- | ----------------------------------------------------- |
-| User-global memory files or personal instruction notes    | `user` or `feedback`    | `user`          | Split independent preferences into separate memories. |
-| Project-local notes under `.dsh/` or `.deepseek-harness/` | `project` or `feedback` | `project`       | Attach `--verify-path` when referencing repo files.   |
-| External service, relay, or doc pointers (non-secret)     | `reference`             | `project`       | Never copy API keys, tokens, or signing secrets.      |
+| Source Artifact                                           | `agent-memory` `kind`   | Default `scope` | Notes                                                     |
+| --------------------------------------------------------- | ----------------------- | --------------- | --------------------------------------------------------- |
+| User-global memory files or personal instruction notes    | `user` or `feedback`    | `user`          | Split independent preferences into separate memories.     |
+| Project-local notes under `.dsh/` or `.deepseek-harness/` | `project` or `feedback` | `project`       | Cite concrete repository paths in the body when relevant. |
+| External service, relay, or doc pointers (non-secret)     | `reference`             | `project`       | Never copy API keys, tokens, or signing secrets.          |
 
 ## What to Migrate and What to Leave in Place
 

@@ -10,7 +10,7 @@ use serde::Serialize;
 use crate::cli::output;
 use crate::cli::{
     CliContext, DeleteArgs, DreamArgs, GcArgs, HookArgs, IndexArgs, ListArgs, ReadArgs, SearchArgs,
-    ServeArgs, SupersedeArgs, VerifyArgs, WriteArgs,
+    ServeArgs, SupersedeArgs, WriteArgs,
 };
 use crate::config::load_config;
 use crate::dream::{
@@ -18,21 +18,18 @@ use crate::dream::{
     inspect_memory_md as inspect_memory_md_health, run_preflight,
 };
 use crate::error::{Error, Result};
-use crate::fs_util::resolve_repo_root;
 use crate::gc::{GcOptions, run_gc};
 use crate::hooks::{HookEvent, handle_hook, parse_event_from_stdin};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{parse_memory, slugify, validate_slug};
 use crate::mcp;
 use crate::model::{
-    Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, StatusCounts,
-    VerifySpec, parse_ttl,
+    Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, StatusCounts, parse_ttl,
 };
 use crate::ox_plugin;
 use crate::paths::StorePaths;
 use crate::state::DreamState;
 use crate::store::Store;
-use crate::verify::{VerifyOptions, verify_store};
 
 #[derive(Debug, Serialize)]
 pub(super) struct SupersedeOutput {
@@ -224,12 +221,6 @@ pub(super) fn supersede(ctx: &CliContext, args: SupersedeArgs) -> Result<()> {
         body,
         ttl: args.ttl,
         tags: args.tags,
-        verify: VerifySpec {
-            paths: args.verify_paths,
-            symbols: args.verify_symbols,
-            commit: args.verified_commit,
-            verified_at: None,
-        },
     };
 
     let (superseded, replacement) = store.supersede(scope, &args.old_slug, replacement)?;
@@ -277,24 +268,6 @@ pub(super) fn search(ctx: &CliContext, args: SearchArgs) -> Result<()> {
     let hits = index.search(&query)?;
 
     output::print_or_json(hits.as_slice(), ctx.json, output::format_search)
-}
-
-pub(super) fn verify(ctx: &CliContext, args: VerifyArgs) -> Result<()> {
-    let store = open_store(&ctx.paths, args.dry_run)?;
-    let repo_root = resolve_repo_root(&ctx.cwd);
-    let report = verify_store(
-        &store,
-        &VerifyOptions {
-            repo_root,
-            scope: args.scope.map(MemoryScope::from),
-            slug: args.slug,
-            apply: !args.dry_run,
-            refresh_commit: args.refresh_commit,
-            now: Timestamp::now(),
-        },
-    )?;
-
-    output::print_or_json(&report, ctx.json, output::format_verify)
 }
 
 pub(super) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
@@ -359,7 +332,6 @@ pub(super) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
         &store,
         &config,
         &DreamPreflightOptions {
-            cwd: ctx.cwd.clone(),
             scope: args.scope.map(MemoryScope::from),
             dry_run: args.dry_run,
             now: Timestamp::now(),
@@ -462,9 +434,6 @@ fn write_update(
         body,
         ttl,
         tags: (!args.tags.is_empty()).then_some(args.tags),
-        verify_paths: (!args.verify_paths.is_empty()).then_some(args.verify_paths),
-        verify_symbols: (!args.verify_symbols.is_empty()).then_some(args.verify_symbols),
-        verified_commit: args.verified_commit.map(Some),
         ..MemoryPatch::default()
     };
     store.update(scope, slug, patch)
@@ -488,12 +457,6 @@ fn write_create(
         body: body.unwrap_or_default(),
         ttl: args.ttl,
         tags: args.tags,
-        verify: VerifySpec {
-            paths: args.verify_paths,
-            symbols: args.verify_symbols,
-            commit: args.verified_commit,
-            verified_at: None,
-        },
     };
     store.create(input)
 }

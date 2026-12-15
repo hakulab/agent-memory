@@ -3,7 +3,7 @@
 use indoc::indoc;
 
 use super::*;
-use crate::model::{MemoryKind, VerifySpec};
+use crate::model::MemoryKind;
 
 #[test]
 fn slugify_normalizes_punctuation_and_case() {
@@ -70,13 +70,6 @@ fn round_trip_preserves_frontmatter_and_body_horizontal_rules() {
     - rust
     - sqlite
     updated_at: "2026-02-01T10:30:00Z"
-    verify:
-      paths:
-      - crates/agent-memory/src/index.rs
-      symbols:
-      - MemoryIndex
-      commit: abc1234
-      verified_at: "2026-02-01T10:30:00Z"
     ---
 
     # Notes
@@ -108,7 +101,6 @@ fn minimal_frontmatter_omits_empty_optional_fields_and_round_trips() {
             updated_at: ts,
             expires_at: None,
             superseded_by: None,
-            verify: VerifySpec::default(),
         },
         body: "Concise body.\n".to_owned(),
     };
@@ -282,12 +274,6 @@ fn sample_memory(slug: &str, name: &str, description: &str, updated_at: Timestam
             updated_at,
             expires_at: None,
             superseded_by: None,
-            verify: VerifySpec {
-                paths: vec!["crates/agent-memory/src/index.rs".to_owned()],
-                symbols: vec!["MemoryIndex".to_owned()],
-                commit: Some("abc1234".to_owned()),
-                verified_at: Some(updated_at),
-            },
         },
         body: indoc! {"
             # Notes

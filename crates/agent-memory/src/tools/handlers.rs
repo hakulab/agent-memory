@@ -9,19 +9,14 @@ use serde::Serialize;
 
 use super::{
     IndexAction, IndexToolArgs, ListToolArgs, ReadToolArgs, ScopeFilter, SearchToolArgs,
-    SupersedeToolArgs, ToolContext, ToolDispatchError, ToolResult, VerifyToolArgs, WriteToolArgs,
-    wrap_runtime,
+    SupersedeToolArgs, ToolContext, ToolDispatchError, ToolResult, WriteToolArgs, wrap_runtime,
 };
 use crate::error::{Error, Result};
-use crate::fs_util::resolve_repo_root;
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{slugify, validate_slug};
-use crate::model::{
-    Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory, VerifySpec,
-};
+use crate::model::{Memory, MemoryKind, MemoryPatch, MemoryScope, MemoryStatus, NewMemory};
 use crate::paths::StorePaths;
 use crate::store::Store;
-use crate::verify::{VerifyOptions, verify_store};
 
 #[derive(Debug, Serialize)]
 struct MemorySummary {
@@ -188,12 +183,6 @@ pub(super) fn handle_write(
         body: args.body.unwrap_or_default(),
         ttl: args.ttl,
         tags: args.tags.unwrap_or_default(),
-        verify: VerifySpec {
-            paths: args.verify_paths.unwrap_or_default(),
-            symbols: args.verify_symbols.unwrap_or_default(),
-            commit: args.verified_commit,
-            verified_at: None,
-        },
     };
 
     Ok(wrap_runtime(write_create(&paths, input)))
@@ -216,12 +205,6 @@ pub(super) fn handle_supersede(
         body: args.body.unwrap_or_default(),
         ttl: args.ttl,
         tags: args.tags,
-        verify: VerifySpec {
-            paths: args.verify_paths,
-            symbols: args.verify_symbols,
-            commit: args.verified_commit,
-            verified_at: None,
-        },
     };
 
     let (superseded, replacement) = store.supersede(scope, &args.old_slug, replacement)?;
@@ -265,33 +248,6 @@ pub(super) fn handle_search(ctx: &ToolContext<'_>, args: SearchToolArgs) -> Resu
     ToolResult::json(&hits, format!("{count} hits"))
 }
 
-pub(super) fn handle_verify(ctx: &ToolContext<'_>, args: VerifyToolArgs) -> Result<ToolResult> {
-    let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
-    let store = if args.mark_stale {
-        Store::open(paths)?
-    } else {
-        Store::from_paths(paths)
-    };
-    let repo_root = resolve_repo_root(ctx.cwd);
-    let report = verify_store(
-        &store,
-        &VerifyOptions {
-            repo_root,
-            scope: args.scope,
-            slug: args.slug,
-            apply: args.mark_stale,
-            refresh_commit: args.refresh_commit,
-            now: Timestamp::now(),
-        },
-    )?;
-
-    let checked = report.checked;
-    let clean = report.clean;
-    let drifted = report.drifted;
-    let display = format!("checked={checked} clean={clean} drifted={drifted}");
-    ToolResult::json(&report, display)
-}
-
 pub(super) fn handle_index(ctx: &ToolContext<'_>, args: &IndexToolArgs) -> Result<ToolResult> {
     let paths = StorePaths::resolve(ctx.cwd, ctx.env)?;
     let scopes = args.scope.scopes();
@@ -321,9 +277,6 @@ fn write_update(
         body: args.body,
         ttl,
         tags: args.tags,
-        verify_paths: args.verify_paths,
-        verify_symbols: args.verify_symbols,
-        verified_commit: args.verified_commit.map(Some),
         ..MemoryPatch::default()
     };
     let memory = store.update(scope, slug, patch)?;

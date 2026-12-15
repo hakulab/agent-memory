@@ -16,23 +16,21 @@ use crate::dream::{
     DreamPreflightOptions, OversizedMemory, find_all_oversized_memories, run_preflight,
 };
 use crate::error::{Error, Result};
-use crate::fs_util::resolve_repo_root;
 use crate::hooks::evaluate_gates;
 use crate::index::{MemoryIndex, SearchHit, SearchQuery};
 use crate::model::{Memory, MemoryScope, MemoryStatus, StatusCounts};
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
 use crate::store::Store;
-use crate::verify::{VerifyOptions, VerifyOutcome, VerifyReport, verify_store};
 
 pub(super) fn plugin_commands() -> Vec<PluginCommand> {
     vec![
         PluginCommand {
             name: "memory",
-            description: "Inspect, list, search, or verify project and user memories.",
+            description: "Inspect, list, or search project and user memories.",
             arguments: vec![PluginCommandArg {
                 name: "subcommand",
-                description: Some("status | list | search <query> | verify"),
+                description: Some("status | list | search <query>"),
                 required: false,
             }],
         },
@@ -62,10 +60,9 @@ pub(super) fn handle_memory_command(
         "" | "status" => handle_memory_status(&store, now),
         "list" => handle_memory_list(&store, now),
         "search" => handle_memory_search(&store, rest),
-        "verify" => handle_memory_verify(cwd, &store, now),
         other => Ok(PluginCommandOutput {
             content: format!(
-                "Unknown `/memory` subcommand `{other}`. Supported: `status`, `list`, `search <query>`, `verify`."
+                "Unknown `/memory` subcommand `{other}`. Supported: `status`, `list`, `search <query>`."
             ),
             description: Some("Unknown memory subcommand".to_owned()),
             mode: PluginCommandOutputMode::System,
@@ -160,38 +157,6 @@ fn handle_memory_search(store: &Store, rest: &str) -> Result<PluginCommandOutput
     })
 }
 
-fn handle_memory_verify(cwd: &Path, store: &Store, now: Timestamp) -> Result<PluginCommandOutput> {
-    let report = verify_store(
-        store,
-        &VerifyOptions {
-            repo_root: resolve_repo_root(cwd),
-            scope: None,
-            slug: None,
-            apply: true,
-            refresh_commit: false,
-            now,
-        },
-    )?;
-
-    let description = if report.drifted > 0 {
-        let checked = format_count(report.checked, "memory", "memories");
-        let clean = report.clean;
-        let drifted = report.drifted;
-        format!("Verified {checked}: {clean} clean, {drifted} drifted")
-    } else if report.checked == 0 {
-        "No verifiable memories".to_owned()
-    } else {
-        let checked = format_count(report.checked, "memory", "memories");
-        format!("Verified {checked}: all clean")
-    };
-
-    Ok(PluginCommandOutput {
-        content: render_verify_report(&report),
-        description: Some(description),
-        mode: PluginCommandOutputMode::Markdown,
-    })
-}
-
 fn build_dream_status(
     store: &Store,
     config: &DreamConfig,
@@ -246,7 +211,6 @@ fn run_dream(
         store,
         &config,
         &DreamPreflightOptions {
-            cwd: cwd.to_path_buf(),
             scope: None,
             dry_run: false,
             now,
@@ -355,60 +319,6 @@ fn render_search_hits(query: &str, hits: &[SearchHit]) -> String {
         let description = &hit.description;
         _ = writeln!(out, "- `{slug}` ({scope}, `{kind}`): {description}");
     }
-    out
-}
-
-pub(super) fn render_verify_report(report: &VerifyReport) -> String {
-    let mut out = String::from("## Memory Verification\n\n");
-    let checked = report.checked;
-    let clean = report.clean;
-    let drifted = report.drifted;
-    let skipped = report.skipped;
-
-    if checked == 0 {
-        _ = writeln!(
-            out,
-            "No memories with verification targets ({skipped} skipped)."
-        );
-        return out;
-    }
-
-    if drifted == 0 {
-        if checked == 1 {
-            _ = writeln!(out, "1 verified memory is clean ({skipped} skipped).");
-        } else {
-            _ = writeln!(
-                out,
-                "All {checked} verified memories are clean ({skipped} skipped)."
-            );
-        }
-        return out;
-    }
-
-    let checked_label = format_count(checked, "memory", "memories");
-    _ = writeln!(
-        out,
-        "Verified {checked_label} ({clean} clean, {drifted} drifted, {skipped} skipped)."
-    );
-
-    let drifted_entries: Vec<_> = report
-        .entries
-        .iter()
-        .filter(|entry| entry.outcome == VerifyOutcome::Drifted)
-        .collect();
-    if !drifted_entries.is_empty() {
-        out.push_str("\nMarked stale due to drift:\n\n");
-        for entry in drifted_entries {
-            let slug = &entry.slug;
-            let scope = entry.scope;
-            let findings = format_count(entry.reasons.len(), "drift finding", "drift findings");
-            _ = writeln!(out, "- `{slug}` ({scope}): {findings}");
-            for reason in &entry.reasons {
-                _ = writeln!(out, "  - {reason}");
-            }
-        }
-    }
-
     out
 }
 

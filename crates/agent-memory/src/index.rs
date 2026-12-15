@@ -115,8 +115,8 @@ impl MemoryIndex {
         Ok(report)
     }
 
-    /// Searches the index with weighted relevance (`name` > `description` > `tags` >
-    /// `verify_symbols` > `body`) and read-time expiration filtering.
+    /// Searches the index with weighted relevance (`name` > `description` > `tags` > `body`) and
+    /// read-time expiration filtering.
     pub fn search(&self, query: &SearchQuery) -> Result<Vec<SearchHit>> {
         search::search(&self.conn, query)
     }

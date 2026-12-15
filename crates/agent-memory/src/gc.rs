@@ -160,7 +160,7 @@ fn is_prune_candidate(memory: &Memory, include_stale: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{MemoryKind, NewMemory, VerifySpec};
+    use crate::model::{MemoryKind, NewMemory};
     use crate::test_support::test_store;
 
     #[test]
@@ -347,7 +347,6 @@ mod tests {
                 body: "Body.\n".to_owned(),
                 ttl: ttl.map(str::to_owned),
                 tags: Vec::new(),
-                verify: VerifySpec::default(),
             })
             .unwrap();
     }

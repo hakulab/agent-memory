@@ -142,7 +142,6 @@ fn upsert_row(
     let fm = &memory.frontmatter;
     let tags_text = fm.tags.join(" ");
     let tags_json = serde_json::to_string(&fm.tags)?;
-    let verify_symbols = fm.verify.symbols.join(" ");
     let updated_at = fm.updated_at.to_string();
     let updated_at_ms = fm.updated_at.as_millisecond();
     let expires_at = fm.expires_at.map(|ts| ts.to_string());
@@ -159,7 +158,6 @@ fn upsert_row(
             fm.status.as_str(),
             tags_text,
             tags_json,
-            verify_symbols,
             memory.body,
             updated_at,
             updated_at_ms,

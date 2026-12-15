@@ -62,7 +62,7 @@ pub(super) fn build_prompt_sections(
         "};
     }
     content.push_str(
-        "Use `memory_search` and `memory_read` before repeating discoveries, `memory_write` or `memory_supersede` to record durable facts, and `memory_verify` when file paths or symbols may have drifted.\n",
+        "Use `memory_search` and `memory_read` before repeating discoveries, and `memory_write` or `memory_supersede` to record durable facts.\n",
     );
 
     Ok(PromptSectionsResult {
@@ -134,9 +134,7 @@ pub(super) fn handle_session_start(
     if let Some(reason) = due_reason {
         context_sentences.push(format!("Auto-dream is due ({reason})."));
     }
-    context_sentences.push(
-        "Run `/dream run` to consolidate or `memory_verify` to recheck drifted entries.".to_owned(),
-    );
+    context_sentences.push("Run `/dream run` to consolidate.".to_owned());
     let context = context_sentences.join(" ");
 
     let result = PluginHookResult {

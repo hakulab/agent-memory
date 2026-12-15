@@ -15,8 +15,7 @@ use serde_json::{Value, json};
 use thiserror::Error;
 
 use self::handlers::{
-    handle_index, handle_list, handle_read, handle_search, handle_supersede, handle_verify,
-    handle_write,
+    handle_index, handle_list, handle_read, handle_search, handle_supersede, handle_write,
 };
 use crate::error::{Error, Result};
 use crate::model::{MemoryKind, MemoryScope, MemoryStatus};
@@ -167,12 +166,6 @@ struct WriteToolArgs {
     clear_ttl: bool,
     /// Tags attached to the memory.
     tags: Option<Vec<String>>,
-    /// Repository-relative paths checked by `memory_verify`.
-    verify_paths: Option<Vec<String>>,
-    /// Fixed symbol strings checked by `memory_verify`.
-    verify_symbols: Option<Vec<String>>,
-    /// Git commit SHA at which the memory was verified.
-    verified_commit: Option<String>,
     /// Update an existing memory with the same slug instead of failing.
     #[serde(default)]
     overwrite: bool,
@@ -199,14 +192,6 @@ struct SupersedeToolArgs {
     /// Tags attached to the replacement memory.
     #[serde(default)]
     tags: Vec<String>,
-    /// Repository-relative paths checked by `memory_verify`.
-    #[serde(default)]
-    verify_paths: Vec<String>,
-    /// Fixed symbol strings checked by `memory_verify`.
-    #[serde(default)]
-    verify_symbols: Vec<String>,
-    /// Git commit SHA at which the replacement was verified.
-    verified_commit: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -235,20 +220,6 @@ struct SearchToolArgs {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
-struct VerifyToolArgs {
-    /// Verify a single memory by slug.
-    slug: Option<String>,
-    /// Restrict verification to a single scope.
-    scope: Option<MemoryScope>,
-    /// Persist stale status on drifted entries and update `verify.verified_at` on clean entries.
-    #[serde(default)]
-    mark_stale: bool,
-    /// Update `verify.commit` to HEAD on clean entries when `mark_stale` is true.
-    #[serde(default)]
-    refresh_commit: bool,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
 struct IndexToolArgs {
     /// Action to perform: read, sync, or rebuild.
     #[serde(default)]
@@ -258,7 +229,7 @@ struct IndexToolArgs {
     scope: ScopeFilter,
 }
 
-/// Returns the ordered specifications for all 7 shared memory tools.
+/// Returns the ordered specifications for all 6 shared memory tools.
 pub fn tool_specs() -> Vec<ToolSpec> {
     vec![
         ToolSpec {
@@ -292,12 +263,6 @@ pub fn tool_specs() -> Vec<ToolSpec> {
             input_schema: input_schema::<SearchToolArgs>(),
         },
         ToolSpec {
-            name: "memory_verify",
-            description: "Verify memory paths, commits, and symbols against the repository.",
-            display_arg: Some("slug"),
-            input_schema: input_schema::<VerifyToolArgs>(),
-        },
-        ToolSpec {
             name: "memory_index",
             description: "Read MEMORY.md or sync or rebuild MEMORY.md and the SQLite FTS5 search cache.",
             display_arg: Some("action"),
@@ -308,8 +273,8 @@ pub fn tool_specs() -> Vec<ToolSpec> {
 
 /// Dispatches a memory tool invocation by `name` with JSON `args`.
 ///
-/// Unknown tools and malformed argument payloads return [`ToolDispatchError`]. Runtime store,
-/// index, and verification failures are returned as `Ok(ToolResult { is_error: true, .. })`.
+/// Unknown tools and malformed argument payloads return [`ToolDispatchError`]. Runtime store and
+/// index failures are returned as `Ok(ToolResult { is_error: true, .. })`.
 pub fn dispatch(
     ctx: &ToolContext<'_>,
     name: &str,
@@ -335,10 +300,6 @@ pub fn dispatch(
         "memory_search" => {
             let parsed: SearchToolArgs = parse_args(args)?;
             Ok(wrap_runtime(handle_search(ctx, parsed)))
-        }
-        "memory_verify" => {
-            let parsed: VerifyToolArgs = parse_args(args)?;
-            Ok(wrap_runtime(handle_verify(ctx, parsed)))
         }
         "memory_index" => {
             let parsed: IndexToolArgs = parse_args(args)?;

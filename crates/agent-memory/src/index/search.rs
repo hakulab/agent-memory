@@ -12,18 +12,17 @@ use crate::model::{MemoryKind, MemoryScope, MemoryStatus};
 const DEFAULT_SEARCH_LIMIT: usize = 20;
 const MIN_TRIGRAM_CHARS: usize = 3;
 
-const INDEXED_COLUMNS: [(&str, f64); 5] = [
+const INDEXED_COLUMNS: [(&str, f64); 4] = [
     ("m.name", 10.0),
     ("m.description", 8.0),
     ("m.tags", 5.0),
-    ("m.verify_symbols", 4.0),
     ("m.body", 1.0),
 ];
 
 const SEARCH_FTS_SELECT_SQL: &str = indoc! {"
     SELECT m.slug, m.scope, m.kind, m.status, m.name, m.description,
            m.tags_json, m.updated_at, m.expires_at,
-           -bm25(memories_fts, 10.0, 8.0, 5.0, 4.0, 1.0) AS score,
+           -bm25(memories_fts, 10.0, 8.0, 5.0, 1.0) AS score,
            snippet(memories_fts, -1, '[', ']', '...', 16) AS snippet
     FROM memories_fts
     JOIN memories m ON m.id = memories_fts.rowid

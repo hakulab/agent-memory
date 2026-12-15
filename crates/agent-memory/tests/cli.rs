@@ -2,7 +2,6 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::path::Path;
 use std::process::{Child, Command, Output, Stdio};
 
 use indoc::indoc;
@@ -17,14 +16,12 @@ fn resolve_and_status_are_readonly_and_do_not_create_dirs_or_cache() {
 
     let resolved = parse_json(&env.cmd(&["--json", "resolve"]));
     let status = parse_json(&env.cmd(&["--json", "status"]));
-    let verify_dry = parse_json(&env.cmd(&["--json", "verify", "--dry-run"]));
     let gc_dry = parse_json(&env.cmd(&["--json", "gc", "--dry-run"]));
 
     assert!(resolved["project_key"]["raw"].is_string());
     assert_eq!(status["project"]["total"], 0);
     assert_eq!(status["user"]["total"], 0);
     assert_eq!(status["cache_db"]["exists"], false);
-    assert_eq!(verify_dry["checked"], 0);
     assert_eq!(gc_dry["marked_expired"], 0);
     assert!(!env.project_store().exists());
     assert!(!env.cache_dir().exists());
@@ -125,17 +122,8 @@ fn write_read_list_supersede_and_delete_lifecycle() {
 }
 
 #[test]
-fn search_index_verify_and_gc_end_to_end() {
+fn search_index_and_gc_end_to_end() {
     let env = TestEnv::new();
-    let repo = env.work_dir();
-
-    run_git(&repo, &["init", "-b", "main"]);
-    run_git(&repo, &["config", "user.name", "Test User"]);
-    run_git(&repo, &["config", "user.email", "test@example.com"]);
-    fs::create_dir_all(repo.join("src")).unwrap();
-    fs::write(repo.join("src/app.rs"), "pub fn entry_point() {}\n").unwrap();
-    run_git(&repo, &["add", "."]);
-    run_git(&repo, &["commit", "-m", "initial"]);
 
     parse_json(&env.cmd(&[
         "--json",
@@ -144,12 +132,8 @@ fn search_index_verify_and_gc_end_to_end() {
         "Entry Point",
         "--description",
         "Main entry point symbol",
-        "--verify-path",
-        "src/app.rs",
-        "--verify-symbol",
-        "entry_point",
         "--body",
-        "Located in src/app.rs.\n",
+        "Located in src/app.rs as entry_point.\n",
     ]));
 
     let indexed = parse_json(&env.cmd(&["--json", "index", "--rebuild", "--memory-md"]));
@@ -160,15 +144,19 @@ fn search_index_verify_and_gc_end_to_end() {
     assert_eq!(hits.as_array().unwrap().len(), 1);
     assert_eq!(hits[0]["slug"], "entry-point");
 
-    let clean_verify = parse_json(&env.cmd(&["--json", "verify", "--refresh-commit"]));
-    assert_eq!(clean_verify["clean"], 1);
-    assert_eq!(clean_verify["drifted"], 0);
+    parse_json(&env.cmd(&[
+        "--json",
+        "supersede",
+        "entry-point",
+        "--name",
+        "Entry Point V2",
+        "--description",
+        "Updated entry point",
+        "--body",
+        "Located in src/main.rs.\n",
+    ]));
 
-    fs::write(repo.join("src/app.rs"), "pub fn renamed_entry() {}\n").unwrap();
-    let drifted = parse_json(&env.cmd(&["--json", "verify"]));
-    assert_eq!(drifted["drifted"], 1);
-
-    let gc_prune = parse_json(&env.cmd(&["--json", "gc", "--prune", "--include-stale"]));
+    let gc_prune = parse_json(&env.cmd(&["--json", "gc", "--prune"]));
     assert_eq!(gc_prune["deleted"], 1);
 }
 
@@ -298,7 +286,6 @@ fn serve_mcp_handles_stdio_session_end_to_end() {
             "memory_write",
             "memory_supersede",
             "memory_search",
-            "memory_verify",
             "memory_index",
         ]
     );
@@ -388,7 +375,6 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
             "memory_write",
             "memory_supersede",
             "memory_search",
-            "memory_verify",
             "memory_index",
         ]
     );
@@ -405,7 +391,7 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
 }
 
 #[test]
-fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
+fn dream_preflight_runs_backup_and_renders_graduation_targets() {
     let env = TestEnv::new();
     let repo = env.work_dir();
 
@@ -429,20 +415,17 @@ fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
         "--json",
         "write",
         "--name",
-        "Missing Path Note",
+        "Build Convention",
         "--description",
-        "Points at a missing file",
-        "--verify-path",
-        "src/absent.rs",
+        "Run hooks before pushing",
         "--body",
-        "Check src/absent.rs.\n",
+        "Run `nix develop -c run-hooks` before pushing.\n",
     ]));
 
     let dry = parse_json(&env.cmd(&["--json", "dream", "--preflight", "--dry-run"]));
     assert_eq!(dry["dry_run"], true);
     assert_eq!(dry["lock_acquired"], false);
     assert!(dry.get("backup").is_none());
-    assert_eq!(dry["verify"]["drifted"], 1);
     assert_eq!(dry["graduation_targets"][0]["name"], "docs");
 
     let applied = parse_json(&env.cmd(&["--json", "dream", "--preflight"]));
@@ -459,17 +442,12 @@ fn dream_preflight_runs_backup_verify_and_renders_graduation_targets() {
 
     ## Store Health
 
-    - Project memories: 1 total (0 active, 1 stale, 0 expired, 0 superseded)
+    - Project memories: 1 total (1 active, 0 stale, 0 expired, 0 superseded)
     - User memories: 0 total
-    - Project `MEMORY.md`: 3/150 lines, 36/8192 bytes
-    - Preflight checks: 1 verified (1 drifted), 0 newly marked expired
+    - Project `MEMORY.md`: 3/150 lines, 109/8192 bytes
+    - Preflight checks: 0 newly marked expired
     - Dream state: 0 sessions since last consolidation (last: never)
     - Backup: `<BACKUP_DIR>` (2 files)
-
-    ## Drifted Memories
-
-    - `missing-path-note` (project)
-      - missing path `src/absent.rs`
 
     ## Graduation Targets
 
@@ -666,20 +644,6 @@ fn parse_json(output: &Output) -> Value {
         "command failed (code {code:?}): {stderr}"
     );
     serde_json::from_slice(&output.stdout).expect("stdout should be valid JSON")
-}
-
-fn run_git(dir: &Path, args: &[&str]) -> String {
-    let output = Command::new("git")
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .arg("-C")
-        .arg(dir)
-        .args(args)
-        .output()
-        .expect("git should spawn");
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(output.status.success(), "git {args:?} failed: {stderr}");
-    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
 fn mcp_request(stdin: &mut impl Write, stdout: &mut impl BufRead, line: &str) -> Value {

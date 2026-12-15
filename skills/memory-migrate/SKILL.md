@@ -9,7 +9,7 @@ user-invocable: true
 
 # Migrate Memories into `agent-memory`
 
-Inspect existing coding-agent harness memory stores and incrementally migrate durable memories into `agent-memory` using the `agent-memory` CLI or the equivalent MCP tools (`memory_list`, `memory_read`, `memory_write`, `memory_supersede`, `memory_search`, `memory_verify`, and `memory_index`). Pass `--cwd <PATH>` on CLI invocations when migrating a workspace other than the current directory.
+Inspect existing coding-agent harness memory stores and incrementally migrate durable memories into `agent-memory` using the `agent-memory` CLI or the equivalent MCP tools (`memory_list`, `memory_read`, `memory_write`, `memory_supersede`, `memory_search`, and `memory_index`). Pass `--cwd <PATH>` on CLI invocations when migrating a workspace other than the current directory.
 
 ## Supported Harnesses
 
@@ -42,14 +42,14 @@ Map each durable memory to the `agent-memory` schema:
 
 - **Provenance**: attach `--tag migrated-from-<harness>` on every migrated entry, preserving any useful topic or metadata tags (such as `role:*` or `host:*`).
 
-- **Verification**: when an entry references specific repository files or symbols, attach `--verify-path <repo-relative-path>` and `--verify-symbol <symbol>`, plus `--verified-commit <sha>` when the entry is verified against the current working tree.
+- **Codebase references**: include concrete repository file paths, symbols, or commands in the memory body so future sessions can check claims directly against the codebase with normal file and search tools.
 
 ## Safety and Re-Run Contract
 
 - **Read-only scan first**: inspect the target `agent-memory` store and all source paths without mutating files until the user confirms the plan.
 - **Secret safety**: never copy, store, or print plaintext API keys, bearer tokens, passwords, private keys, or credential blobs. Skip secret-bearing notes or strip secret values while keeping only non-sensitive references (such as environment variable names or secret file paths).
 - **Semantic deduplication**: compare every candidate against existing `agent-memory` entries (by slug, title, description, and body) so re-runs skip already-migrated or duplicate memories and propose updates or supersessions only when content materially changed.
-- **Non-destructive source handling**: never delete, truncate, or modify source harness files automatically. Leave cleanup to the user after verification.
+- **Non-destructive source handling**: never delete, truncate, or modify source harness files automatically. Leave cleanup to the user after review.
 
 ## Workflow
 
@@ -107,8 +107,6 @@ Map each durable memory to the `agent-memory` schema:
      --scope <scope> \
      --kind <kind> \
      --tag migrated-from-<harness> \
-     --verify-path "<repo-relative-path>" \
-     --verify-symbol "<symbol>" \
      --body-file - <<'EOF'
    <Markdown body>
    EOF
@@ -116,14 +114,13 @@ Map each durable memory to the `agent-memory` schema:
 
    Use `agent-memory supersede <old-slug>` when replacing an existing memory whose history should stay linked.
 
-7. **Verify and report.**
+7. **Check and report.**
 
-   Run verification, rebuild the SQLite FTS5 index and `MEMORY.md`, and inspect final store status (or call `memory_verify` and `memory_index` via MCP):
+   Rebuild the SQLite FTS5 index and `MEMORY.md`, then inspect final store status (or call `memory_index` via MCP):
 
    ```bash
-   agent-memory verify
    agent-memory index --rebuild --memory-md
    agent-memory status --json
    ```
 
-   Report the counts of created, updated or superseded, and skipped entries, flag any drift reported by `verify`, and remind the user that all source harness files were left untouched.
+   Spot-check migrated repository claims against the current codebase with your file and search tools. Report the counts of created, updated or superseded, and skipped entries, flag any outdated or broken references discovered during the check, and remind the user that all source harness files were left untouched.
