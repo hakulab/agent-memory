@@ -1,6 +1,7 @@
 //! Harness hook handlers and three-gate auto-dream evaluation.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use jiff::Timestamp;
@@ -9,6 +10,8 @@ use serde_json::{Value, json};
 
 use crate::config::{Config, DreamConfig};
 use crate::error::{Error, Result};
+use crate::markdown::render_memory_prompt_section;
+use crate::model::MemoryScope;
 use crate::state::DreamState;
 use crate::store::Store;
 
@@ -20,6 +23,7 @@ pub enum HookHarness {
     Claude,
     Codex,
     Omp,
+    Agy,
     Generic,
 }
 
@@ -31,6 +35,7 @@ impl HookHarness {
             Self::Claude => "claude",
             Self::Codex => "codex",
             Self::Omp => "omp",
+            Self::Agy => "agy",
             Self::Generic => "generic",
         }
     }
@@ -112,6 +117,8 @@ pub struct HookOutcome {
     pub event: HookEvent,
     pub gates: GateStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_context: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub nudge: Option<String>,
 }
 
@@ -149,8 +156,9 @@ pub fn evaluate_gates(
     }
 }
 
-/// Processes a harness hook event, updating [`DreamState`] on [`HookEvent::SessionEnd`] and
-/// emitting a self-cleaning nudge when all three auto-dream gates pass.
+/// Processes a harness hook event, updating [`DreamState`] on [`HookEvent::SessionEnd`],
+/// rendering `MEMORY.md` context on [`HookEvent::SessionStart`], and emitting a self-cleaning
+/// nudge when all three auto-dream gates pass.
 pub fn handle_hook(
     store: &Store,
     config: &Config,
@@ -165,12 +173,20 @@ pub fn handle_hook(
     };
 
     let gates = evaluate_gates(store, &dream_state, &config.dream, now);
+    let memory_context = if event == HookEvent::SessionStart {
+        let project = store.scope(MemoryScope::Project).list()?;
+        let user = store.scope(MemoryScope::User).list()?;
+        render_memory_prompt_section(Some(&project), &user, true)
+    } else {
+        None
+    };
     let nudge = gates.should_dream.then(|| build_nudge(&gates));
 
     Ok(HookOutcome {
         harness,
         event,
         gates,
+        memory_context,
         nudge,
     })
 }
@@ -187,11 +203,12 @@ pub fn parse_event_from_stdin(input: &str) -> Result<HookEvent> {
     let value: Value = serde_json::from_str(trimmed)?;
     let raw_event = value
         .get("hook_event_name")
+        .or_else(|| value.get("hookEventName"))
         .or_else(|| value.get("event"))
         .and_then(Value::as_str)
         .ok_or_else(|| {
             Error::InvalidArgument(
-                "stdin JSON payload must contain a string `hook_event_name` or `event` field"
+                "stdin JSON payload must contain a string `hook_event_name`, `hookEventName`, or `event` field"
                     .to_owned(),
             )
         })?;
@@ -199,8 +216,44 @@ pub fn parse_event_from_stdin(input: &str) -> Result<HookEvent> {
     HookEvent::from_str(raw_event)
 }
 
+/// Extracts a workspace directory from a hook stdin JSON payload (`cwd`, falling back to
+/// `workspacePaths[0]`).
+pub fn parse_cwd_from_stdin(input: &str) -> Option<PathBuf> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let value: Value = serde_json::from_str(trimmed).ok()?;
+    value
+        .get("cwd")
+        .and_then(Value::as_str)
+        .filter(|dir| !dir.trim().is_empty())
+        .or_else(|| {
+            value
+                .get("workspacePaths")
+                .and_then(Value::as_array)
+                .and_then(|paths| paths.first())
+                .and_then(Value::as_str)
+                .filter(|dir| !dir.trim().is_empty())
+        })
+        .map(PathBuf::from)
+}
+
+#[derive(Serialize)]
+struct OmpSessionStartOutput<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<&'a str>,
+}
+
 /// Formats a [`HookOutcome`] for the invoking harness's stdout contract.
 pub fn format_hook_output(outcome: &HookOutcome) -> Result<String> {
+    if outcome.event == HookEvent::SessionStart {
+        return format_session_start_output(outcome);
+    }
+
     let Some(message) = &outcome.nudge else {
         return Ok(String::new());
     };
@@ -210,6 +263,70 @@ pub fn format_hook_output(outcome: &HookOutcome) -> Result<String> {
             "systemMessage": message,
         }))?),
         HookHarness::Codex | HookHarness::Omp | HookHarness::Generic => Ok(message.clone()),
+        // AGY has no SessionEnd event, and its Stop protojson only accepts decision / reason.
+        HookHarness::Agy => Ok(String::new()),
+    }
+}
+
+fn format_session_start_output(outcome: &HookOutcome) -> Result<String> {
+    match outcome.harness {
+        HookHarness::Omp => {
+            let context = outcome.memory_context.as_deref().map(str::trim_end);
+            let notice = outcome.nudge.as_deref();
+            if context.is_none() && notice.is_none() {
+                return Ok(String::new());
+            }
+            Ok(serde_json::to_string(&OmpSessionStartOutput {
+                context,
+                notice,
+            })?)
+        }
+        HookHarness::Claude | HookHarness::Codex => {
+            let Some(message) = combined_context(outcome) else {
+                return Ok(String::new());
+            };
+            Ok(serde_json::to_string(&json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": message,
+                },
+            }))?)
+        }
+        HookHarness::Agy => {
+            let Some(message) = combined_context(outcome) else {
+                return Ok(String::new());
+            };
+            Ok(serde_json::to_string(&json!({
+                "injectSteps": [
+                    {
+                        "systemMessage": {
+                            "systemMessage": message,
+                        },
+                    },
+                ],
+            }))?)
+        }
+        HookHarness::Ox => {
+            let Some(message) = combined_context(outcome) else {
+                return Ok(String::new());
+            };
+            Ok(serde_json::to_string(&json!({
+                "systemMessage": message,
+            }))?)
+        }
+        HookHarness::Generic => Ok(combined_context(outcome).unwrap_or_default()),
+    }
+}
+
+fn combined_context(outcome: &HookOutcome) -> Option<String> {
+    match (&outcome.memory_context, &outcome.nudge) {
+        (Some(context), Some(nudge)) => {
+            let trimmed = context.trim_end();
+            Some(format!("{trimmed}\n\n{nudge}"))
+        }
+        (Some(context), None) => Some(context.trim_end().to_owned()),
+        (None, Some(nudge)) => Some(nudge.clone()),
+        (None, None) => None,
     }
 }
 
@@ -232,6 +349,7 @@ mod tests {
     use jiff::SignedDuration;
 
     use super::*;
+    use crate::model::{MemoryKind, NewMemory};
     use crate::test_support::test_store;
 
     #[test]
@@ -363,6 +481,10 @@ mod tests {
                 r#"{"hook_event_name":"SessionStart"}"#,
                 HookEvent::SessionStart,
             ),
+            (
+                r#"{"hookEventName":"SessionStart"}"#,
+                HookEvent::SessionStart,
+            ),
             (r#"{"event":"session_end"}"#, HookEvent::SessionEnd),
             (r#"{"event":"session-end"}"#, HookEvent::SessionEnd),
             (r#"{"hook_event_name":"Stop"}"#, HookEvent::Stop),
@@ -372,6 +494,18 @@ mod tests {
             let parsed = parse_event_from_stdin(payload).unwrap();
             assert_eq!(parsed, expected, "unexpected result for {payload}");
         }
+
+        assert_eq!(
+            parse_cwd_from_stdin(r#"{"cwd":"/home/u/src/app","workspacePaths":["/home/u/other"]}"#),
+            Some(PathBuf::from("/home/u/src/app"))
+        );
+        assert_eq!(
+            parse_cwd_from_stdin(r#"{"workspacePaths":["/home/u/src/ws"]}"#),
+            Some(PathBuf::from("/home/u/src/ws"))
+        );
+        assert_eq!(parse_cwd_from_stdin(r#"{"cwd":"  "}"#), None);
+        assert_eq!(parse_cwd_from_stdin(""), None);
+        assert_eq!(parse_cwd_from_stdin("not json"), None);
 
         assert!(matches!(
             parse_event_from_stdin(""),
@@ -408,8 +542,10 @@ mod tests {
             (HookHarness::Claude, Some(nudge.clone()), json_expected),
             (HookHarness::Codex, Some(nudge.clone()), nudge.as_str()),
             (HookHarness::Omp, Some(nudge.clone()), nudge.as_str()),
+            (HookHarness::Agy, Some(nudge.clone()), ""),
             (HookHarness::Generic, Some(nudge.clone()), nudge.as_str()),
             (HookHarness::Ox, None, ""),
+            (HookHarness::Agy, None, ""),
             (HookHarness::Generic, None, ""),
         ];
 
@@ -418,6 +554,7 @@ mod tests {
                 harness,
                 event: HookEvent::SessionEnd,
                 gates: base_gates.clone(),
+                memory_context: None,
                 nudge: maybe_nudge.clone(),
             };
 
@@ -427,6 +564,211 @@ mod tests {
                 actual, expected,
                 "unexpected output for harness `{harness}` (nudge={maybe_nudge:?})"
             );
+        }
+    }
+
+    #[test]
+    fn session_start_injects_non_empty_scopes_and_session_end_never_emits_memory_md() {
+        let (_temp, store) = test_store();
+        let mut config = Config::default();
+        config.dream.min_sessions = 2;
+        let now: Timestamp = "2026-04-10T12:00:00Z".parse().unwrap();
+
+        let empty_start = handle_hook(
+            &store,
+            &config,
+            HookHarness::Claude,
+            HookEvent::SessionStart,
+            now,
+        )
+        .unwrap();
+        assert!(empty_start.memory_context.is_none());
+        assert!(empty_start.nudge.is_none());
+        assert_eq!(format_hook_output(&empty_start).unwrap(), "");
+
+        store
+            .create(NewMemory {
+                slug: Some("build-rule".to_owned()),
+                name: "Build Rule".to_owned(),
+                description: "Run checks first".to_owned(),
+                kind: MemoryKind::Project,
+                scope: MemoryScope::Project,
+                body: "Run checks.\n".to_owned(),
+                tags: Vec::new(),
+            })
+            .unwrap();
+
+        let project_only = handle_hook(
+            &store,
+            &config,
+            HookHarness::Claude,
+            HookEvent::SessionStart,
+            now,
+        )
+        .unwrap();
+        let project_ctx = project_only.memory_context.as_deref().unwrap();
+        assert!(project_ctx.contains("## Project Memory"));
+        assert!(project_ctx.contains("Build Rule"));
+        assert!(!project_ctx.contains("## User Memory"));
+
+        store
+            .create(NewMemory {
+                slug: Some("editor-pref".to_owned()),
+                name: "Editor Pref".to_owned(),
+                description: "Prefer concise diffs".to_owned(),
+                kind: MemoryKind::User,
+                scope: MemoryScope::User,
+                body: "Keep diffs small.\n".to_owned(),
+                tags: Vec::new(),
+            })
+            .unwrap();
+
+        let both_scopes = handle_hook(
+            &store,
+            &config,
+            HookHarness::Codex,
+            HookEvent::SessionStart,
+            now,
+        )
+        .unwrap();
+        let both_ctx = both_scopes.memory_context.as_deref().unwrap();
+        assert!(both_ctx.contains("## Project Memory"));
+        assert!(both_ctx.contains("Build Rule"));
+        assert!(both_ctx.contains("## User Memory"));
+        assert!(both_ctx.contains("Editor Pref"));
+        assert!(both_ctx.contains("memory_search"));
+
+        let codex_json: Value =
+            serde_json::from_str(&format_hook_output(&both_scopes).unwrap()).unwrap();
+        assert_eq!(
+            codex_json["hookSpecificOutput"]["hookEventName"],
+            "SessionStart"
+        );
+        let additional = codex_json["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert!(additional.contains("Build Rule"));
+        assert!(additional.contains("Editor Pref"));
+
+        let session_end = handle_hook(
+            &store,
+            &config,
+            HookHarness::Claude,
+            HookEvent::SessionEnd,
+            now,
+        )
+        .unwrap();
+        assert!(session_end.memory_context.is_none());
+        assert_eq!(format_hook_output(&session_end).unwrap(), "");
+    }
+
+    #[test]
+    fn format_session_start_output_covers_all_harnesses_and_nudge_combinations() {
+        let memory_ctx = "## Project Memory\n\n# Memory Index\n\n- **[Note](memories/note.md)** (`project`): Summary\n";
+        let nudge = "Memory consolidation is due.";
+        let trimmed_ctx = memory_ctx.trim_end();
+        let combined = format!("{trimmed_ctx}\n\n{nudge}");
+
+        let json_cases = [
+            (
+                HookHarness::Claude,
+                Some(memory_ctx),
+                Some(nudge),
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": combined,
+                    },
+                }),
+            ),
+            (
+                HookHarness::Codex,
+                Some(memory_ctx),
+                Some(nudge),
+                json!({
+                    "hookSpecificOutput": {
+                        "hookEventName": "SessionStart",
+                        "additionalContext": combined,
+                    },
+                }),
+            ),
+            (
+                HookHarness::Agy,
+                Some(memory_ctx),
+                Some(nudge),
+                json!({
+                    "injectSteps": [{ "systemMessage": { "systemMessage": combined } }],
+                }),
+            ),
+            (
+                HookHarness::Omp,
+                Some(memory_ctx),
+                Some(nudge),
+                json!({ "context": trimmed_ctx, "notice": nudge }),
+            ),
+            (
+                HookHarness::Omp,
+                Some(memory_ctx),
+                None,
+                json!({ "context": trimmed_ctx }),
+            ),
+            (
+                HookHarness::Omp,
+                None,
+                Some(nudge),
+                json!({ "notice": nudge }),
+            ),
+            (
+                HookHarness::Ox,
+                Some(memory_ctx),
+                Some(nudge),
+                json!({ "systemMessage": combined }),
+            ),
+        ];
+
+        for (harness, ctx, maybe_nudge, expected) in json_cases {
+            let outcome = sample_session_start_outcome(harness, ctx, maybe_nudge);
+            let actual: Value =
+                serde_json::from_str(&format_hook_output(&outcome).unwrap()).unwrap();
+            assert_eq!(actual, expected, "unexpected JSON for `{harness}`");
+        }
+
+        for harness in [
+            HookHarness::Ox,
+            HookHarness::Claude,
+            HookHarness::Codex,
+            HookHarness::Omp,
+            HookHarness::Agy,
+            HookHarness::Generic,
+        ] {
+            let empty =
+                format_hook_output(&sample_session_start_outcome(harness, None, None)).unwrap();
+            assert_eq!(empty, "", "expected empty stdout for `{harness}`");
+        }
+    }
+
+    fn sample_session_start_outcome(
+        harness: HookHarness,
+        memory_context: Option<&str>,
+        nudge: Option<&str>,
+    ) -> HookOutcome {
+        HookOutcome {
+            harness,
+            event: HookEvent::SessionStart,
+            gates: GateStatus {
+                checks: GateChecks {
+                    time_ready: true,
+                    sessions_ready: true,
+                    lock_free: true,
+                },
+                should_dream: nudge.is_some(),
+                hours_since_last: None,
+                sessions_since_last: 5,
+                min_interval_hours: 24,
+                min_sessions: 5,
+            },
+            memory_context: memory_context.map(str::to_owned),
+            nudge: nudge.map(str::to_owned),
         }
     }
 }

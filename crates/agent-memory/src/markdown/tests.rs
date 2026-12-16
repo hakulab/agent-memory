@@ -239,6 +239,52 @@ fn render_memory_md_preserves_large_multibyte_utf8_descriptions() {
     assert!(rendered.len() > 16_000);
 }
 
+#[test]
+fn render_memory_prompt_section_handles_trust_empty_and_scope_combinations() {
+    let ts: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
+    let project = vec![sample_memory(
+        "proj-note",
+        "Project Note",
+        "Project summary",
+        ts,
+    )];
+    let mut user_mem = sample_memory("user-note", "User Note", "User summary", ts);
+    user_mem.scope = MemoryScope::User;
+    user_mem.frontmatter.kind = MemoryKind::User;
+    let user = vec![user_mem];
+
+    assert_eq!(render_memory_prompt_section(None, &[], false), None);
+    assert_eq!(render_memory_prompt_section(Some(&[]), &[], true), None);
+
+    let untrusted = render_memory_prompt_section(None, &user, false).unwrap();
+    assert!(untrusted.contains("## User Memory"));
+    assert!(untrusted.contains("User Note"));
+    assert!(!untrusted.contains("## Project Memory"));
+    assert!(untrusted.contains("user-scoped notes"));
+
+    let empty_trusted = render_memory_prompt_section(Some(&[]), &[], false).unwrap();
+    assert!(!empty_trusted.contains("## Project Memory"));
+    assert!(!empty_trusted.contains("## User Memory"));
+    assert!(empty_trusted.contains("memory_write"));
+
+    let project_only = render_memory_prompt_section(Some(&project), &[], true).unwrap();
+    assert!(project_only.contains("## Project Memory"));
+    assert!(project_only.contains("Project Note"));
+    assert!(!project_only.contains("## User Memory"));
+
+    let user_only = render_memory_prompt_section(Some(&[]), &user, true).unwrap();
+    assert!(!user_only.contains("## Project Memory"));
+    assert!(user_only.contains("## User Memory"));
+    assert!(user_only.contains("User Note"));
+
+    let both = render_memory_prompt_section(Some(&project), &user, true).unwrap();
+    assert!(both.contains("## Project Memory"));
+    assert!(both.contains("Project Note"));
+    assert!(both.contains("## User Memory"));
+    assert!(both.contains("User Note"));
+    assert!(both.contains("memory_write"));
+}
+
 fn sample_memory(slug: &str, name: &str, description: &str, updated_at: Timestamp) -> Memory {
     Memory {
         slug: slug.to_owned(),

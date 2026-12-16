@@ -1,7 +1,7 @@
 //! Subcommand handlers for the `agent-memory` CLI.
 
 use std::fs;
-use std::io::{self, Read as _};
+use std::io::{self, IsTerminal as _, Read as _};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
@@ -17,7 +17,7 @@ use crate::dream::{
     DreamPreflightOptions, ScopeHealth, StoreHealthSnapshot, complete_dream, run_preflight,
 };
 use crate::error::{Error, Result};
-use crate::hooks::{HookEvent, handle_hook, parse_event_from_stdin};
+use crate::hooks::{HookEvent, handle_hook, parse_cwd_from_stdin, parse_event_from_stdin};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{slugify, validate_slug};
 use crate::mcp;
@@ -243,17 +243,35 @@ pub(super) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
     output::print_or_json(&report, ctx.json, output::format_dream_preflight)
 }
 
-pub(super) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
+pub(super) fn hook(
+    cwd: &Path,
+    cwd_explicit: bool,
+    env: &PathEnv,
+    json: bool,
+    args: &HookArgs,
+) -> Result<()> {
+    let stdin_input = if args.event.is_none() || (!cwd_explicit && !io::stdin().is_terminal()) {
+        let mut input = String::new();
+        io::stdin().read_to_string(&mut input)?;
+        Some(input)
+    } else {
+        None
+    };
+
     let event = if let Some(event) = args.event {
         HookEvent::from(event)
     } else {
-        let mut input = String::new();
-        io::stdin().read_to_string(&mut input)?;
-        parse_event_from_stdin(&input)?
+        parse_event_from_stdin(stdin_input.as_deref().unwrap_or_default())?
     };
 
-    let config = load_config(&ctx.paths, &ctx.env)?;
-    let store = Store::from_paths(ctx.paths.clone());
+    let effective_cwd = if cwd_explicit {
+        None
+    } else {
+        stdin_input.as_deref().and_then(parse_cwd_from_stdin)
+    };
+    let paths = StorePaths::resolve(effective_cwd.as_deref().unwrap_or(cwd), env)?;
+    let config = load_config(&paths, env)?;
+    let store = Store::from_paths(paths);
     let outcome = handle_hook(
         &store,
         &config,
@@ -262,7 +280,7 @@ pub(super) fn hook(ctx: &CliContext, args: &HookArgs) -> Result<()> {
         Timestamp::now(),
     )?;
 
-    output::print_hook(&outcome, ctx.json)
+    output::print_hook(&outcome, json)
 }
 
 pub(super) fn status(ctx: &CliContext) -> Result<()> {

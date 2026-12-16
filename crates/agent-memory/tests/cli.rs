@@ -603,6 +603,182 @@ fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
 }
 
 #[test]
+fn hook_session_start_injects_memory_index_and_session_end_omits_it() {
+    let env = TestEnv::new();
+    env.write_project_config(indoc! {"
+        [dream]
+        min_interval_hours = 0
+        min_sessions = 1
+    "});
+
+    let empty_claude = env.cmd(&["hook", "claude", "--event", "session-start"]);
+    assert!(empty_claude.status.success());
+    assert_eq!(String::from_utf8_lossy(&empty_claude.stdout), "");
+
+    parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--scope",
+        "project",
+        "--name",
+        "Build Rule",
+        "--description",
+        "Run hooks first",
+        "--body",
+        "Run hooks.\n",
+    ]));
+    parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--scope",
+        "user",
+        "--name",
+        "Style Pref",
+        "--description",
+        "Prefer small diffs",
+        "--body",
+        "Keep diffs concise.\n",
+    ]));
+
+    let claude_start = parse_json(&env.cmd(&["hook", "claude", "--event", "session-start"]));
+    assert_eq!(
+        claude_start["hookSpecificOutput"]["hookEventName"],
+        "SessionStart"
+    );
+    let claude_ctx = claude_start["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(claude_ctx.contains("## Project Memory"));
+    assert!(claude_ctx.contains("Build Rule"));
+    assert!(claude_ctx.contains("## User Memory"));
+    assert!(claude_ctx.contains("Style Pref"));
+    assert!(!claude_ctx.contains("agent-memory dream --preflight"));
+
+    let agy_start = parse_json(&env.cmd(&["hook", "agy", "--event", "session-start"]));
+    let agy_msg = agy_start["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(agy_msg.contains("Build Rule"));
+    assert!(agy_msg.contains("Style Pref"));
+
+    let omp_start = parse_json(&env.cmd(&["hook", "omp", "--event", "session-start"]));
+    assert!(
+        omp_start["context"]
+            .as_str()
+            .unwrap()
+            .contains("Build Rule")
+    );
+    assert!(omp_start.get("notice").is_none());
+
+    let session_end = parse_json(&env.cmd(&["hook", "claude", "--event", "session-end"]));
+    let end_msg = session_end["systemMessage"].as_str().unwrap();
+    assert!(end_msg.contains("agent-memory dream --preflight"));
+    assert!(!end_msg.contains("## Project Memory"));
+    assert!(!end_msg.contains("Build Rule"));
+
+    let codex_with_nudge = parse_json(&env.cmd(&["hook", "codex", "--event", "session-start"]));
+    let codex_ctx = codex_with_nudge["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(codex_ctx.contains("Build Rule"));
+    assert!(codex_ctx.contains("Style Pref"));
+    assert!(codex_ctx.contains("agent-memory dream --preflight"));
+
+    let omp_with_nudge = parse_json(&env.cmd(&["hook", "omp", "--event", "session-start"]));
+    assert!(
+        omp_with_nudge["context"]
+            .as_str()
+            .unwrap()
+            .contains("Build Rule")
+    );
+    assert!(
+        omp_with_nudge["notice"]
+            .as_str()
+            .unwrap()
+            .contains("agent-memory dream --preflight")
+    );
+}
+
+#[test]
+fn hook_resolves_workspace_cwd_and_camel_case_event_from_stdin() {
+    let temp = TempDir::new().expect("tempdir should be created");
+    let plugin_dir = temp.path().join("plugin-root");
+    let project_dir = temp.path().join("workspace-project");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    fs::create_dir_all(&project_dir).unwrap();
+
+    let run_in = |current_dir: &std::path::Path, args: &[&str], stdin_data: Option<&str>| {
+        let mut command = Command::new(BIN);
+        command
+            .current_dir(current_dir)
+            .args(args)
+            .env("HOME", temp.path().join("home"))
+            .env("XDG_DATA_HOME", temp.path().join("data"))
+            .env("XDG_CACHE_HOME", temp.path().join("xdg-cache"))
+            .env("XDG_CONFIG_HOME", temp.path().join("config"))
+            .env_remove("AGENT_MEMORY_DIR")
+            .env_remove("AGENT_MEMORY_CACHE_DIR")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if stdin_data.is_some() {
+            command.stdin(Stdio::piped());
+        }
+
+        let mut child = command.spawn().expect("binary should spawn");
+        if let Some(input) = stdin_data {
+            child
+                .stdin
+                .as_mut()
+                .expect("stdin should be piped")
+                .write_all(input.as_bytes())
+                .expect("stdin write should succeed");
+        }
+        child
+            .wait_with_output()
+            .expect("binary should finish running")
+    };
+
+    parse_json(&run_in(
+        &project_dir,
+        &[
+            "--json",
+            "write",
+            "--scope",
+            "project",
+            "--name",
+            "Workspace Rule",
+            "--description",
+            "Resolved via stdin cwd",
+            "--body",
+            "Loaded from target workspace.\n",
+        ],
+        None,
+    ));
+
+    let stdin_payload = serde_json::json!({
+        "hookEventName": "SessionStart",
+        "cwd": project_dir,
+    })
+    .to_string();
+
+    let with_flag = parse_json(&run_in(
+        &plugin_dir,
+        &["hook", "agy", "--event", "session-start"],
+        Some(&stdin_payload),
+    ));
+    let msg_with_flag = with_flag["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(msg_with_flag.contains("Workspace Rule"));
+
+    let without_flag = parse_json(&run_in(&plugin_dir, &["hook", "agy"], Some(&stdin_payload)));
+    let msg_without_flag = without_flag["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(msg_without_flag.contains("Workspace Rule"));
+}
+
+#[test]
 fn oversized_topic_file_writes_cleanly_and_surfaces_advisories() {
     let env = TestEnv::new();
     let large_body = "x".repeat(9_000);

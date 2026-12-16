@@ -1,6 +1,20 @@
 # Integrations Reference
 
-`agent-memory` connects to coding agents through a stdio MCP server, a native `oxide-code` (`ox-protocol` v1) plugin, CLI lifecycle hooks, and bundled skills.
+`agent-memory` connects to coding agents through native multi-harness plugins, a stdio MCP server, a native `oxide-code` (`ox-protocol` v1) plugin, CLI lifecycle hooks, and bundled skills.
+
+## Native Plugins
+
+The repository root ships thin plugin manifests that reuse the single `skills/` directory and MCP server configuration so each supported harness can install `agent-memory` in one step (ensure `agent-memory` is on `PATH`):
+
+| Harness             | Manifests at Repo Root                                                        | Install / Load                                                                                       |
+| ------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `oxide-code` (`ox`) | Auto-discovered `ox-plugin-memory` binary on `PATH`                           | Install `ox-plugin-memory` (see [`oxide-code` Plugin](#oxide-code-plugin))                           |
+| Claude Code         | `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/`      | `claude --plugin-dir /path/to/agent-memory`                                                          |
+| Codex               | `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/`      | Load the repository as a plugin directory (shares Claude Code manifests and 3s `SessionEnd` timeout) |
+| Oh-My-Pi (`omp`)    | `package.json`, `extensions/omp/agent-memory.ts`, `.mcp.json`, `skills/`      | Install the repository as an OMP package                                                             |
+| Antigravity (`agy`) | `.antigravity-plugin/plugin.json`, `hooks.json`, `mcp_config.json`, `skills/` | Register or copy the repository into a `plugins/` directory                                          |
+
+Antigravity's `hooks.json` schema currently defines `SessionStart` without a `SessionEnd` event, so the root `hooks.json` wires `SessionStart` only.
 
 ## Memory Tools
 
@@ -90,15 +104,18 @@ Harnesses that support shell hooks can invoke `hook` directly (implemented in [`
 agent-memory hook <harness> [--event <event>]
 ```
 
-- **Stdin contract**: when `--event` is omitted, `hook` reads a JSON object from stdin containing a string `hook_event_name` or `event` field (normalized case-insensitively with `-` converted to `_`, accepting `SessionStart`, `SessionEnd`, or `Stop`). Passing `--event` skips reading stdin.
-- **State and gates**: `session_end` increments `sessions_since_last` in `dream-state.json`. Every event evaluates the three auto-dream gates (`time_ready`, `sessions_ready`, and `lock_free`) against the configured `[dream]` thresholds in [Configuration].
-- **Stdout contract**: when any gate does not pass, stdout is empty (unless global `--json` is passed, which always emits the structured `HookOutcome`). When all three gates pass, stdout depends on `<harness>`:
+- **Stdin contract**: when `--event` is omitted, `hook` reads a JSON object from stdin containing a string `hook_event_name`, `hookEventName`, or `event` field (normalized case-insensitively with `-` converted to `_`, accepting `SessionStart`, `SessionEnd`, or `Stop`). When `--cwd` is omitted and stdin is piped, `hook` also reads `cwd` (falling back to `workspacePaths[0]`) from stdin JSON so plugin hooks invoked from a plugin directory resolve the active workspace.
+- **State and gates**: `session_end` increments `sessions_since_last` in `dream-state.json` and never emits `MEMORY.md` content. Every event evaluates the three auto-dream gates (`time_ready`, `sessions_ready`, and `lock_free`) against the configured `[dream]` thresholds in [Configuration].
+- **`SessionStart` index injection**: `session_start` renders non-empty project and user `MEMORY.md` indexes together with usage instructions (sharing the same renderer as the `ox-protocol` plugin) and combines them with the auto-dream nudge when all three gates pass. When both scopes are empty and auto-dream is not due, stdout is empty (unless global `--json` is passed, which always emits the structured `HookOutcome`).
+- **Stdout contract**: when non-empty, stdout depends on `<harness>` and `<event>`:
 
-| Harness        | Stdout on Trigger          | Notes                                                                                                    |
-| -------------- | -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `ox`, `claude` | `{"systemMessage": "..."}` | JSON envelope for native hook ingestion                                                                  |
-| `codex`, `omp` | Plain-text nudge           | Direct stdout message when all gates pass                                                                |
-| `generic`      | Plain-text nudge           | Fallback adapter for custom shell wrappers, scheduled jobs, or harnesses without a dedicated integration |
+| Harness           | `session-start` Stdout                                                              | `session-end` / `stop` Stdout (when due)                                             |
+| ----------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `claude`, `codex` | `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"..."}}` | `claude`: `{"systemMessage":"..."}`, `codex`: plain-text nudge                       |
+| `agy`             | `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`                       | Empty (AGY has no `SessionEnd` event, and `Stop` only accepts `decision` / `reason`) |
+| `omp`             | `{"context":"...","notice":"..."}` (each field omitted when absent)                 | Plain-text nudge                                                                     |
+| `ox`              | `{"systemMessage":"..."}`                                                           | `{"systemMessage":"..."}`                                                            |
+| `generic`         | Plain-text `MEMORY.md` index and due nudge                                          | Plain-text nudge                                                                     |
 
 ## Bundled Skills
 

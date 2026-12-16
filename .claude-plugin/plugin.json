@@ -1,0 +1,13 @@
+{
+  "name": "agent-memory",
+  "version": "0.1.0-alpha.2",
+  "description": "Local-first, harness-agnostic Markdown memory store, FTS5 search, and auto-dream consolidation for AI coding agents",
+  "author": {
+    "name": "Hakula",
+    "url": "https://github.com/hakulab"
+  },
+  "homepage": "https://github.com/hakulab/agent-memory",
+  "repository": "https://github.com/hakulab/agent-memory",
+  "license": "MIT",
+  "keywords": ["memory", "mcp", "auto-dream", "fts5"]
+}

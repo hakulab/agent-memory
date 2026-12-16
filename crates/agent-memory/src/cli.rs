@@ -276,6 +276,7 @@ pub enum HookHarnessArg {
     Claude,
     Codex,
     Omp,
+    Agy,
     Generic,
 }
 
@@ -286,6 +287,7 @@ impl From<HookHarnessArg> for HookHarness {
             HookHarnessArg::Claude => Self::Claude,
             HookHarnessArg::Codex => Self::Codex,
             HookHarnessArg::Omp => Self::Omp,
+            HookHarnessArg::Agy => Self::Agy,
             HookHarnessArg::Generic => Self::Generic,
         }
     }
@@ -346,6 +348,7 @@ struct CliContext {
 
 /// Executes a parsed [`Cli`] command and writes its output to stdout.
 pub fn run(cli: Cli) -> Result<()> {
+    let cwd_explicit = cli.cwd.is_some();
     let cwd = match cli.cwd {
         Some(dir) => dir,
         None => env::current_dir()?,
@@ -354,6 +357,10 @@ pub fn run(cli: Cli) -> Result<()> {
 
     if let Command::Serve(args) = cli.command {
         return commands::serve(&cwd, &env, &args);
+    }
+
+    if let Command::Hook(args) = cli.command {
+        return commands::hook(&cwd, cwd_explicit, &env, cli.json, &args);
     }
 
     let paths = StorePaths::resolve(&cwd, &env)?;
@@ -372,9 +379,10 @@ pub fn run(cli: Cli) -> Result<()> {
         Command::Search(args) => commands::search(&ctx, args),
         Command::Index(args) => commands::index(&ctx, &args),
         Command::Dream(args) => commands::dream(&ctx, &args),
-        Command::Hook(args) => commands::hook(&ctx, &args),
         Command::Status => commands::status(&ctx),
-        Command::Serve(_) => unreachable!("Command::Serve is dispatched above"),
+        Command::Hook(_) | Command::Serve(_) => {
+            unreachable!("Command::Hook and Command::Serve are dispatched above")
+        }
     }
 }
 

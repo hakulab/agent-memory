@@ -4,13 +4,13 @@ Follow devkit's [release guide] for the shared tag and publication rules. This p
 
 ## Workspace and Release Assets
 
-`agent-memory` follows [Semantic Versioning]. `[workspace.package].version` in the root `Cargo.toml` is the single source of truth, inherited by `crates/agent-memory/Cargo.toml` and read by `flake.nix`. Workspace crates set `publish = false` and are not published to crates.io.
+`agent-memory` follows [Semantic Versioning]. `[workspace.package].version` in the root `Cargo.toml` is the canonical version, inherited by `crates/agent-memory/Cargo.toml` and read by `flake.nix`, and mirrored in the native plugin manifests (`package.json` and `.claude-plugin/plugin.json`). Workspace crates set `publish = false` and are not published to crates.io.
 
 Each release archive (`agent-memory-<target>.tar.gz`) bundles the `agent-memory` binary alongside `LICENSE`, `THIRD-PARTY-NOTICES`, and `skills/`. The release workflow builds Unix targets (`x86_64-unknown-linux-gnu` and `aarch64-apple-darwin`), attaches a `.sha256` sidecar per archive, and signs each archive with a GitHub build provenance attestation.
 
 ## Prepare a Release
 
-1. Update `[workspace.package].version` in `Cargo.toml` and refresh `Cargo.lock`:
+1. Update `[workspace.package].version` in `Cargo.toml`, update `version` in `package.json` and `.claude-plugin/plugin.json`, and refresh `Cargo.lock`:
 
    ```bash
    cargo update --workspace
