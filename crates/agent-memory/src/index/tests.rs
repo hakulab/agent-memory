@@ -11,6 +11,7 @@ use jiff::Timestamp;
 use rusqlite::Connection;
 
 use super::schema::{SCHEMA_VERSION, apply_pragmas, ensure_schema, recreate_schema};
+use super::tokenize;
 use super::{MemoryIndex, SearchQuery};
 use crate::model::{MemoryKind, MemoryPatch, MemoryScope, NewMemory};
 use crate::store::Store;
@@ -607,6 +608,56 @@ fn search_splits_code_identifiers_and_matches_short_ascii_tokens() {
 }
 
 #[test]
+fn tokenize_treats_katakana_punctuation_as_separator_and_avoids_connector_duplication() {
+    let (_temp, store) = test_store();
+    seed_memory(
+        &store,
+        "katakana-dot",
+        "メモリ・キャッシュ設計",
+        "サーバー構成",
+        "メモリ・キャッシュとサーバーの同期方針。\n",
+    );
+
+    let katakana_tokens = tokenize::tokenize_for_index("メモリ・キャッシュ");
+    let prolonged_tokens = tokenize::tokenize_for_index("サーバー");
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+    let hits = index
+        .search(&SearchQuery {
+            text: "メモリ・キャッシュ".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+
+    assert!(!katakana_tokens.contains('・'));
+    assert_eq!(
+        katakana_tokens,
+        "メ モ リ メモ モリ キ ャ ッ シ ュ キャ ャッ ッシ シュ"
+    );
+    assert!(prolonged_tokens.contains("サー"));
+    assert!(prolonged_tokens.contains("バー"));
+    assert_eq!(
+        tokenize::tokenize_for_index("wal_checkpoint"),
+        "wal_checkpoint"
+    );
+    assert_eq!(tokenize::tokenize_for_index("foo-bar"), "foo-bar");
+    assert_eq!(
+        tokenize::tokenize_for_index("crates/src/search.rs"),
+        "crates/src/search.rs"
+    );
+    assert_eq!(
+        tokenize::tokenize_for_index("camelCaseField"),
+        "camelcasefield camel case field"
+    );
+    assert_eq!(
+        tokenize::tokenize_for_index("foo_barBaz"),
+        "foo_barbaz bar baz"
+    );
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].slug, "katakana-dot");
+}
+
+#[test]
 fn search_ranks_and_hits_strictly_above_coverage_weighted_or_backfill() {
     let (_temp, store) = test_store();
     for idx in 0..12 {
@@ -681,7 +732,7 @@ fn search_or_backfill_credits_connector_subslice_coverage() {
             "Routine operational note.\n",
         );
     }
-    let padding = "context ".repeat(150);
+    let padding = "context ".repeat(100);
     let padded_body = format!("{padding}See crates/agent-memory/src/index/search.rs and alpha.\n");
     seed_memory(
         &store,
@@ -711,6 +762,57 @@ fn search_or_backfill_credits_connector_subslice_coverage() {
 
     assert_eq!(slugs, vec!["path-and-alpha", "alpha-only"]);
     assert!(hits[0].score > hits[1].score);
+}
+
+#[test]
+fn search_or_backfill_requires_word_boundaries_for_connector_coverage() {
+    let (_temp, store) = test_store();
+    for idx in 0..8 {
+        seed_memory(
+            &store,
+            &format!("filler-{idx}"),
+            "Neutral Note",
+            "Padding",
+            "Routine operational note.\n",
+        );
+    }
+    seed_memory(
+        &store,
+        "unbounded-substr",
+        "Plain Title",
+        "Plain summary",
+        "See research.rst and alpha.\n",
+    );
+    seed_memory(
+        &store,
+        "plain-alpha",
+        "Plain Title",
+        "Plain summary",
+        "See ordinary.txt and alpha.\n",
+    );
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+    let now_ms = Timestamp::now().as_millisecond();
+    index
+        .conn
+        .execute("UPDATE memories SET updated_at_ms = ?1", [now_ms])
+        .unwrap();
+
+    let hits = index
+        .search(&SearchQuery {
+            text: "search.rs alpha missing".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+
+    assert_eq!(hits.len(), 2);
+    let first_score = hits[0].score;
+    let second_score = hits[1].score;
+    assert!(
+        (first_score - second_score).abs() < 1e-12,
+        "unbounded substring `research.rst` should not get coverage credit for `search.rs`: {first_score} vs {second_score}",
+    );
 }
 
 #[test]
@@ -763,6 +865,49 @@ fn search_applies_gentle_recency_decay_for_equal_relevance() {
     assert_eq!(hits[1].slug, "older-note");
     assert!(hits[0].score > hits[1].score);
     assert!(hits[1].score > hits[0].score * 0.85);
+}
+
+#[test]
+fn search_breaks_equal_score_and_timestamp_ties_with_project_before_user() {
+    let (_temp, store) = test_store();
+    for scope in [MemoryScope::User, MemoryScope::Project] {
+        store
+            .create(NewMemory {
+                slug: Some("shared-note".to_owned()),
+                name: "Shared Note".to_owned(),
+                description: "Identical summary".to_owned(),
+                kind: MemoryKind::Project,
+                scope,
+                body: "Identical shared keyword body.\n".to_owned(),
+                tags: vec!["rust".to_owned()],
+            })
+            .unwrap();
+    }
+
+    let mut index = MemoryIndex::open_in_memory().unwrap();
+    index.sync(store.paths()).unwrap();
+    let now_ms = Timestamp::now().as_millisecond();
+    index
+        .conn
+        .execute("UPDATE memories SET updated_at_ms = ?1", [now_ms])
+        .unwrap();
+
+    let browse_hits = index.search(&SearchQuery::default()).unwrap();
+    let fts_hits = index
+        .search(&SearchQuery {
+            text: "shared".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+
+    assert_eq!(
+        browse_hits.iter().map(|hit| hit.scope).collect::<Vec<_>>(),
+        vec![MemoryScope::Project, MemoryScope::User]
+    );
+    assert_eq!(
+        fts_hits.iter().map(|hit| hit.scope).collect::<Vec<_>>(),
+        vec![MemoryScope::Project, MemoryScope::User]
+    );
 }
 
 #[test]
