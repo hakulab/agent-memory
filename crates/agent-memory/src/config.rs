@@ -71,7 +71,7 @@ pub struct GraduationTarget {
 
 /// Graduation policy listing the ordered targets consulted during consolidation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct GraduationConfig {
     pub targets: Vec<GraduationTarget>,
 }
@@ -104,7 +104,7 @@ impl Default for GraduationConfig {
 
 /// Gate thresholds and backup retention for dream consolidation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct DreamConfig {
     pub min_interval_hours: u64,
     pub min_sessions: u64,
@@ -123,7 +123,7 @@ impl Default for DreamConfig {
 
 /// Configurable soft size advisory thresholds (`0` disables a threshold).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct AdvisoryConfig {
     pub index_max_lines: usize,
     pub index_max_bytes: usize,
@@ -155,7 +155,7 @@ impl AdvisoryConfig {
 
 /// Resolved configuration for `agent-memory`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub dream: DreamConfig,
     pub graduation: GraduationConfig,
@@ -685,6 +685,47 @@ mod tests {
     }
 
     #[test]
+    fn load_config_clears_inherited_graduation_targets_on_explicit_empty_list() {
+        let temp = TempDir::new().unwrap();
+        let global_path = temp.path().join("global.toml");
+        let project_path = temp.path().join("project.toml");
+
+        fs::write(&global_path, "[graduation]\n").unwrap();
+        let kept_defaults = load_config_from_paths(Some(&global_path), &[]).unwrap();
+        assert_eq!(kept_defaults.graduation, GraduationConfig::default());
+
+        fs::write(
+            &global_path,
+            indoc! {"
+                [graduation]
+                targets = []
+            "},
+        )
+        .unwrap();
+        let cleared = load_config_from_paths(Some(&global_path), &[]).unwrap();
+        assert_eq!(cleared.graduation.targets, Vec::new());
+
+        fs::write(
+            &project_path,
+            indoc! {r#"
+                [[graduation.targets]]
+                name = "docs"
+                when = "Stable API contracts."
+                destination = "docs/architecture.md"
+            "#},
+        )
+        .unwrap();
+        let replaced = load_config_from_paths(Some(&global_path), &[&project_path]).unwrap();
+        let names: Vec<&str> = replaced
+            .graduation
+            .targets
+            .iter()
+            .map(|target| target.name.as_str())
+            .collect();
+        assert_eq!(names, vec!["docs"]);
+    }
+
+    #[test]
     fn load_config_rejects_duplicate_graduation_target_names_in_single_overlay() {
         let temp = TempDir::new().unwrap();
         let overlay_path = temp.path().join("duplicate.toml");
@@ -742,9 +783,27 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let cases = [
             ("top-level", "typo_key = 1\n"),
-            ("dream", "[dream]\nmin_session = 3\n"),
-            ("advisories", "[advisories]\nmax_lines = 100\n"),
-            ("graduation", "[graduation]\nenabled = true\n"),
+            (
+                "dream",
+                indoc! {"
+                    [dream]
+                    min_session = 3
+                "},
+            ),
+            (
+                "advisories",
+                indoc! {"
+                    [advisories]
+                    max_lines = 100
+                "},
+            ),
+            (
+                "graduation",
+                indoc! {"
+                    [graduation]
+                    enabled = true
+                "},
+            ),
             (
                 "graduation target",
                 indoc! {r#"
@@ -764,46 +823,17 @@ mod tests {
             fs::write(&path, raw).unwrap();
 
             let err = load_config_from_paths(Some(&path), &[]);
-
             assert!(
                 matches!(err, Err(Error::Toml(ref toml_err)) if toml_err.message().contains("unknown field")),
-                "expected unknown-field Toml error for `{label}`, got {err:?}"
+                "expected unknown-field Toml error from load_config_from_paths for `{label}`, got {err:?}"
+            );
+
+            let direct_err = toml::from_str::<Config>(raw);
+            assert!(
+                matches!(direct_err, Err(ref toml_err) if toml_err.message().contains("unknown field")),
+                "expected unknown-field Toml error from Config::deserialize for `{label}`, got {direct_err:?}"
             );
         }
-    }
-
-    #[test]
-    fn load_config_clears_inherited_graduation_targets_on_explicit_empty_list() {
-        let temp = TempDir::new().unwrap();
-        let global_path = temp.path().join("global.toml");
-        let project_path = temp.path().join("project.toml");
-
-        fs::write(&global_path, "[graduation]\n").unwrap();
-        let kept_defaults = load_config_from_paths(Some(&global_path), &[]).unwrap();
-        assert_eq!(kept_defaults.graduation, GraduationConfig::default());
-
-        fs::write(&global_path, "[graduation]\ntargets = []\n").unwrap();
-        let cleared = load_config_from_paths(Some(&global_path), &[]).unwrap();
-        assert_eq!(cleared.graduation.targets, Vec::new());
-
-        fs::write(
-            &project_path,
-            indoc! {r#"
-                [[graduation.targets]]
-                name = "docs"
-                when = "Stable API contracts."
-                destination = "docs/architecture.md"
-            "#},
-        )
-        .unwrap();
-        let replaced = load_config_from_paths(Some(&global_path), &[&project_path]).unwrap();
-        let names: Vec<&str> = replaced
-            .graduation
-            .targets
-            .iter()
-            .map(|target| target.name.as_str())
-            .collect();
-        assert_eq!(names, vec!["docs"]);
     }
 
     #[test]
