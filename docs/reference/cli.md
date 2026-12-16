@@ -58,18 +58,18 @@ agent-memory read build-hooks --raw
 
 ### `write`
 
-Create a new memory or update an existing one in place. `--name` and `--description` are required when creating a new memory, while `--kind` defaults to `project` and `--scope` defaults to `project`.
+Create a new memory or update an existing one in place. Either `--slug` or `--name` is required. `--name` and `--description` are required when creating a new memory, while `--kind` defaults to `project` on creation and `--scope` defaults to `project`.
 
-| Flag                   | Description                                                          |
-| ---------------------- | -------------------------------------------------------------------- |
-| `--slug <SLUG>`        | Set an explicit slug (derived from `--name` when omitted).           |
-| `--name <NAME>`        | Set the human-readable title.                                        |
-| `--description <TEXT>` | Set a short one-line summary for index and search listings.          |
-| `--kind <KIND>`        | Set the memory kind, defaulting to `project` (see [Storage]).        |
-| `--scope <SCOPE>`      | Write to `project` (default) or `user`.                              |
-| `--tag <TAG>`          | Attach a memory tag (repeatable, replacing existing tags on update). |
-| `--body <TEXT>`        | Provide an inline Markdown body (conflicts with `--body-file`).      |
-| `--body-file <PATH>`   | Read the Markdown body from a file path, or `-` for stdin.           |
+| Flag                   | Description                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| `--slug <SLUG>`        | Set an explicit slug (derived from `--name` when omitted).                                          |
+| `--name <NAME>`        | Set the human-readable title.                                                                       |
+| `--description <TEXT>` | Set a short one-line summary for index and search listings.                                         |
+| `--kind <KIND>`        | Set the memory kind, defaulting to `project` (see [Storage]).                                       |
+| `--scope <SCOPE>`      | Write to `project` (default) or `user`.                                                             |
+| `--tag <TAG>`          | Attach a memory tag (repeatable, replacing existing tags on update).                                |
+| `--body <TEXT>`        | Provide an inline Markdown body, including values starting with `-` (conflicts with `--body-file`). |
+| `--body-file <PATH>`   | Read the Markdown body from a file path, or `-` for stdin.                                          |
 
 ```bash
 agent-memory write \

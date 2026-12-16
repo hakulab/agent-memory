@@ -189,7 +189,7 @@ pub struct WriteArgs {
     pub tags: Vec<String>,
 
     /// Inline Markdown body text.
-    #[arg(long, conflicts_with = "body_file")]
+    #[arg(long, allow_hyphen_values = true, conflicts_with = "body_file")]
     pub body: Option<String>,
 
     /// Read the Markdown body from a file path (or `-` for stdin).

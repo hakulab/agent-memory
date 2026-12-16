@@ -6,17 +6,19 @@
 
 The repository root ships thin plugin manifests that reuse the single `skills/` directory and MCP server configuration so each supported harness can install `agent-memory` in one step (ensure `agent-memory` is on `PATH`):
 
-| Harness                    | Manifests at Repo Root                                                                           | Install / Load                                                                             |
-| -------------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
-| [Claude Code]              | `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/`                         | Run `claude --plugin-dir /path/to/agent-memory`.                                           |
-| [Codex]                    | `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/`                         | Load the repository as a plugin directory (shares Claude Code manifests).                  |
-| [`agy`][agy] (Antigravity) | `.antigravity-plugin/plugin.json`, `hooks.json`, `mcp_config.json`, `skills/`                    | Install with `agy plugin install` or copy the repository into `~/.gemini/config/plugins/`. |
-| [Pi] / [OMP]               | `package.json` (`pi` and `omp` with `extensions` and `skills`), `extensions/omp/agent-memory.ts` | Install the repository with `pi install` or as an OMP package.                             |
-| Oxide Code (`ox`)          | Auto-discovered `ox-plugin-memory` binary on `PATH` (or `serve --ox-plugin`)                     | Install `ox-plugin-memory` (see [Oxide Code Plugin]).                                      |
+| Harness                    | Manifests at Repo Root                                                                           | Install / Load                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| [Claude Code]              | `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/`                         | Run `claude --plugin-dir /path/to/agent-memory`.                                               |
+| [Codex]                    | `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/`                         | Load the repository as a plugin directory (shares Claude Code manifests).                      |
+| [`agy`][agy] (Antigravity) | `.antigravity-plugin/plugin.json`, `hooks.json`, `mcp_config.json`, `skills/`                    | Install with `agy plugin install` or copy the repository into `~/.gemini/config/plugins/`.     |
+| [Pi] / [OMP]               | `package.json` (`pi` and `omp` with `extensions` and `skills`), `extensions/omp/agent-memory.ts` | Install the repository with `pi install` or as an OMP package.                                 |
+| Oxide Code (`ox`)          | Auto-discovered `ox-plugin-memory` Nix wrapper on `PATH` (or `serve --ox-plugin`)                | Install `ox-plugin-memory` via Nix or configure `serve --ox-plugin` (see [Oxide Code Plugin]). |
 
 [OpenCode] and [DSH] (DeepSeek Harness) integrate through the stdio MCP server and bundled skills, and DSH can optionally mount Claude Code or Codex hook bridges.
 
 `agy`'s `hooks.json` schema defines `SessionStart` without a `SessionEnd` event, so the root `hooks.json` wires `SessionStart` only.
+
+The Pi / OMP extension (`extensions/omp/agent-memory.ts`) wires `session_start` index injection and `session_shutdown` session counting without registering memory tools, so Pi and OMP use the `agent-memory` CLI directly or configure the stdio MCP server separately (see [MCP Server]).
 
 ## Memory Tools
 
@@ -26,7 +28,7 @@ Both `agent-memory serve --mcp` and `agent-memory serve --ox-plugin` expose the 
 | --------------- | --------- | --------------------------------------------------------------------------------------------------------------------- |
 | `memory_list`   | Yes       | List memories filtered by scope and kind.                                                                             |
 | `memory_read`   | Yes       | Read a memory entry by slug and optional scope.                                                                       |
-| `memory_write`  | No        | Create or update a memory in place with optional tags.                                                                |
+| `memory_write`  | No        | Create a memory, or update an existing one in place when `overwrite: true` is passed, with optional tags.             |
 | `memory_delete` | No        | Delete a memory by slug, auto-detecting scope if unique.                                                              |
 | `memory_search` | Yes       | Incrementally sync the SQLite FTS5 index and run full-text search with BM25 ranking and scope, kind, and tag filters. |
 
@@ -51,7 +53,7 @@ Pass `--cwd <PATH>` in `args` when the client does not spawn the server in the t
 
 ## Oxide Code Plugin
 
-Oxide Code (`ox`) auto-enables `ox-plugin-memory` under `name = "memory"` when the binary is on `PATH`. To customize plugin settings or configure the binary explicitly, add a `[[plugins]]` entry in Oxide Code configuration:
+Oxide Code (`ox`) auto-enables `ox-plugin-memory` under `name = "memory"` when the wrapper is on `PATH` (packaged as `packages.${system}.ox-plugin-memory` in the Nix flake). To customize plugin settings or configure the binary explicitly, add a `[[plugins]]` entry in Oxide Code configuration:
 
 ```toml
 [[plugins]]
@@ -63,7 +65,7 @@ auto_dream_sessions = 10
 auto_dream_hours = 48
 ```
 
-You can omit `command` when `ox-plugin-memory` is on `PATH` and you only want to override `[plugins.config]`. When installing only the `agent-memory` binary, set `command` in `[[plugins]]`:
+You can omit `command` when the Nix `ox-plugin-memory` wrapper is on `PATH` and you only want to override `[plugins.config]`. Cargo builds and GitHub release archives ship only the `agent-memory` binary, so set `command` in `[[plugins]]`:
 
 ```toml
 command = ["agent-memory", "serve", "--ox-plugin"]
@@ -113,7 +115,7 @@ agent-memory hook <harness> [--event <event>]
 
 | Harness           | `session-start` Stdout                                                              | `session-end` / `stop` Stdout (when due)                                               |
 | ----------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `claude`, `codex` | `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"..."}}` | `claude`: `{"systemMessage":"..."}`, `codex`: plain-text nudge                         |
+| `claude`, `codex` | `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"..."}}` | `{"systemMessage":"..."}`                                                              |
 | `agy`             | `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`                       | Empty (`agy` has no `SessionEnd` event, and `Stop` only accepts `decision` / `reason`) |
 | `omp` (Pi / OMP)  | `{"context":"...","notice":"..."}` (each field omitted when absent)                 | Plain-text nudge                                                                       |
 | `ox`              | `{"systemMessage":"..."}`                                                           | `{"systemMessage":"..."}`                                                              |
@@ -197,6 +199,7 @@ done
 [Configuration]: configuration.md
 [DSH]: https://github.com/deepseek-ai/deepseek-harness
 [hooks-rs]: ../../crates/agent-memory/src/hooks.rs
+[MCP Server]: #mcp-server
 [Migrating Memories]: ../guides/migrating.md
 [OMP]: https://github.com/can1357/oh-my-pi
 [OpenCode]: https://github.com/anomalyco/opencode

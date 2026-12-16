@@ -10,7 +10,7 @@ Configuration layers load in ascending precedence order (later layers override e
 2. User global config: `$XDG_CONFIG_HOME/agent-memory/config.toml`
 3. Project store config: `<project-store>/config.toml`
 
-Missing files are ignored. Partial overlays merge `[advisories]` and `[dream]` keys individually. Entries in `[[graduation.targets]]` merge across layers by case-insensitive `name`: a matching `name` overrides the earlier target in place, and new target names append in layer order. Duplicate target names within a single config file are rejected during validation.
+Missing files are ignored. Partial overlays merge `[advisories]` and `[dream]` keys individually. Entries in `[[graduation.targets]]` merge across layers by case-insensitive `name`: a matching `name` overrides the earlier target in place, and new target names append in layer order. Setting `targets = []` under `[graduation]` clears inherited targets from earlier layers (including built-in defaults). Unknown configuration keys and duplicate target names within a single config file are rejected.
 
 ## `[advisories]`
 

@@ -129,7 +129,7 @@ Treat all transcript locations and natively managed stores (`~/.codex/`, `~/.omp
 
    - **Graduation**: handle each qualifying memory according to the per-target delivery rules in [Safety Invariants](#safety-invariants), then report its destination, action taken, and rationale in the summary. A memory qualifies for graduation only when all of these hold:
 
-     - Its kind is `feedback` or `user`.
+     - Its kind matches the configured target's criteria: `feedback` and `project` memories can graduate to repository targets (such as `AGENTS.md` or project documentation), and `feedback` and `user` memories can graduate to user-global instruction targets, while `reference` memories stay in memory.
      - It contains no model- or snapshot-specific task evidence, since those observations stay in project memory.
      - It has proven durable across independent contexts, where sessions from the same task do not establish broader applicability, or states an explicit user preference within the scope the user gave it.
      - It routes to the most specific canonical source file matching configured `[[graduation.targets]]`, and never targets a generated file.

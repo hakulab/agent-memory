@@ -105,6 +105,26 @@ fn write_read_list_and_delete_lifecycle() {
 }
 
 #[test]
+fn write_accepts_leading_hyphen_body() {
+    let env = TestEnv::new();
+    let body = "- item 1\n- item 2\n";
+
+    let created = parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--name",
+        "Checklist",
+        "--description",
+        "Markdown bullet list body",
+        "--body",
+        body,
+    ]));
+
+    assert_eq!(created["slug"], "checklist");
+    assert_eq!(created["body"], body);
+}
+
+#[test]
 fn search_and_index_end_to_end() {
     let env = TestEnv::new();
 
