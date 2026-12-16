@@ -2,16 +2,112 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Barrier;
+use std::thread;
 
 use indoc::indoc;
 use jiff::Timestamp;
 use rusqlite::Connection;
 
-use super::schema::SCHEMA_VERSION;
+use super::schema::{SCHEMA_VERSION, apply_pragmas, ensure_schema, recreate_schema};
 use super::{MemoryIndex, SearchQuery};
 use crate::model::{MemoryKind, MemoryPatch, MemoryScope, NewMemory};
 use crate::store::Store;
 use crate::test_support::test_store;
+
+#[test]
+fn open_concurrently_initializes_wal_schema_without_busy_errors() {
+    let (_temp, store) = test_store();
+    seed_memory(
+        &store,
+        "concurrent-note",
+        "Concurrent Init",
+        "Parallel open test",
+        "Concurrent WAL initialization body.\n",
+    );
+    let db_path = &store.paths().cache_db;
+    let raw_db_path = db_path.with_file_name("raw-schema.sqlite");
+
+    let open_barrier = Barrier::new(8);
+    let mut indexes: Vec<MemoryIndex> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    open_barrier.wait();
+                    MemoryIndex::open(db_path).unwrap()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect()
+    });
+
+    let journal_mode: String = indexes[0]
+        .conn
+        .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+        .unwrap();
+    let busy_timeout: i64 = indexes[0]
+        .conn
+        .query_row("PRAGMA busy_timeout", [], |row| row.get(0))
+        .unwrap();
+    let foreign_keys: i64 = indexes[0]
+        .conn
+        .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
+        .unwrap();
+    let version: i32 = indexes[0]
+        .conn
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    let report = indexes[0].sync(store.paths()).unwrap();
+    let hits = indexes[1]
+        .search(&SearchQuery {
+            text: "Concurrent".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+
+    assert_eq!(journal_mode.to_ascii_lowercase(), "wal");
+    assert_eq!(busy_timeout, 5000);
+    assert_eq!(foreign_keys, 1);
+    assert_eq!(version, SCHEMA_VERSION);
+    assert_eq!(report.added, 1);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].slug, "concurrent-note");
+
+    recreate_schema(&mut indexes[0].conn).unwrap();
+    let preserved_hits = indexes[0]
+        .search(&SearchQuery {
+            text: "Concurrent".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    assert_eq!(preserved_hits.len(), 1);
+    assert_eq!(preserved_hits[0].slug, "concurrent-note");
+
+    let raw_barrier = Barrier::new(8);
+    thread::scope(|scope| {
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    raw_barrier.wait();
+                    let mut conn = Connection::open(&raw_db_path).unwrap();
+                    apply_pragmas(&conn).unwrap();
+                    ensure_schema(&mut conn).unwrap();
+                    let raw_version: i32 = conn
+                        .query_row("PRAGMA user_version", [], |row| row.get(0))
+                        .unwrap();
+                    assert_eq!(raw_version, SCHEMA_VERSION);
+                })
+            })
+            .collect();
+        for handle in handles {
+            handle.join().unwrap();
+        }
+    });
+}
 
 #[test]
 fn open_auto_rebuilds_on_corrupt_sqlite_file_and_v1_schema_upgrade() {
@@ -71,6 +167,52 @@ fn open_auto_rebuilds_on_corrupt_sqlite_file_and_v1_schema_upgrade() {
     assert_eq!(sync_report.added, 1);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].slug, "cjk-migration");
+}
+
+#[test]
+fn open_recovers_corrupt_database_and_cleans_sidecar_files() {
+    let (_temp, store) = test_store();
+    seed_memory(
+        &store,
+        "recovered-note",
+        "Recovered Entry",
+        "Corrupt sidecar cleanup",
+        "Searchable after sidecar removal.\n",
+    );
+    let db_path = &store.paths().cache_db;
+    fs::create_dir_all(db_path.parent().unwrap()).unwrap();
+    fs::write(db_path, b"corrupt main database").unwrap();
+    for suffix in ["-wal", "-shm", "-journal"] {
+        fs::write(sidecar_path(db_path, suffix), b"corrupt sidecar bytes").unwrap();
+    }
+
+    let barrier = Barrier::new(4);
+    let mut indexes: Vec<MemoryIndex> = thread::scope(|scope| {
+        let handles: Vec<_> = (0..4)
+            .map(|_| {
+                scope.spawn(|| {
+                    barrier.wait();
+                    MemoryIndex::open(db_path).unwrap()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .collect()
+    });
+    let report = indexes[0].sync(store.paths()).unwrap();
+    let hits = indexes[1]
+        .search(&SearchQuery {
+            text: "sidecar".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+
+    assert!(!sidecar_path(db_path, "-journal").exists());
+    assert_eq!(report.added, 1);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].slug, "recovered-note");
 }
 
 #[test]
@@ -880,6 +1022,12 @@ fn seed_memory(store: &Store, slug: &str, name: &str, description: &str, body: &
             tags: vec!["rust".to_owned()],
         })
         .unwrap();
+}
+
+fn sidecar_path(path: &Path, suffix: &str) -> PathBuf {
+    let mut sidecar = path.as_os_str().to_os_string();
+    sidecar.push(suffix);
+    PathBuf::from(sidecar)
 }
 
 fn seed_filter_fixtures(store: &Store) {
