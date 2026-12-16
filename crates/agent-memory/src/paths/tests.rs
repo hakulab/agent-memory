@@ -267,3 +267,22 @@ fn canonicalize_with_missing_tail_resolves_dot_and_parent_segments() {
         PathBuf::from("/kept")
     );
 }
+
+#[test]
+fn resolve_for_trust_dispatches_to_project_or_user_only_paths() {
+    let temp = TempDir::new().unwrap();
+    let env = PathEnv {
+        xdg_data_home: Some(temp.path().join("data")),
+        xdg_cache_home: Some(temp.path().join("cache")),
+        ..PathEnv::default()
+    };
+
+    let trusted = StorePaths::resolve_for_trust(temp.path(), &env, true).unwrap();
+    let expected_trusted = StorePaths::resolve(temp.path(), &env).unwrap();
+    assert_eq!(trusted, expected_trusted);
+
+    let untrusted =
+        StorePaths::resolve_for_trust(Path::new("/nonexistent/untrusted"), &env, false).unwrap();
+    let expected_untrusted = StorePaths::resolve_user_only(&env).unwrap();
+    assert_eq!(untrusted, expected_untrusted);
+}

@@ -9,7 +9,7 @@ pub(super) struct ParsedQuery {
     pub highlight_terms: Vec<String>,
 }
 
-/// A single lexical term group used in FTS5 AND/OR queries and coverage scoring.
+/// A single lexical term group used in FTS5 AND / OR queries and coverage scoring.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct QueryTermGroup {
     pub raw_term: String,

@@ -139,7 +139,7 @@ pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
     let exists = ctx.paths.memory_file(scope, &slug).exists();
     let memory = if exists {
         let body = load_body(args.body.take(), args.body_file.as_deref())?;
-        let store = Store::open(ctx.paths.clone())?;
+        let store = Store::from_paths(ctx.paths.clone());
         write_update(&store, scope, &slug, args, body)?
     } else {
         let name = args.name.take().ok_or_else(|| {
@@ -151,7 +151,7 @@ pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
             )
         })?;
         let body = load_body(args.body.take(), args.body_file.as_deref())?;
-        let store = Store::open(ctx.paths.clone())?;
+        let store = Store::from_paths(ctx.paths.clone());
         write_create(&store, scope, slug, name, description, args, body)?
     };
 

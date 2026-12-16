@@ -54,11 +54,7 @@ pub(super) fn handle_memory_command(
     trusted: bool,
 ) -> Result<PluginCommandOutput> {
     let (subcommand, rest) = split_first_word(raw_args);
-    let paths = if trusted {
-        StorePaths::resolve(cwd, env)?
-    } else {
-        StorePaths::resolve_user_only(env)?
-    };
+    let paths = StorePaths::resolve_for_trust(cwd, env, trusted)?;
     let store = Store::from_paths(paths);
 
     match subcommand {

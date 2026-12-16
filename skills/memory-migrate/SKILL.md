@@ -77,7 +77,7 @@ Map each durable memory to the `agent-memory` schema:
 
 4. **Ask brief preference questions only when ambiguous.**
 
-   Skip questions when defaults are clear. Ask only when needed, such as:
+   Skip questions when defaults are clear, and ask only when an ambiguity blocks migration:
 
    - Scope override when a candidate could be either `user` or `project`
    - Whether to migrate user-global memories, project-local memories, or both

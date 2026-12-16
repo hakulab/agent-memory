@@ -175,6 +175,15 @@ impl StorePaths {
         })
     }
 
+    /// Resolves store and cache paths for `cwd` when `trusted`, or user-only paths from `env`.
+    pub fn resolve_for_trust(cwd: &Path, env: &PathEnv, trusted: bool) -> Result<Self> {
+        if trusted {
+            Self::resolve(cwd, env)
+        } else {
+            Self::resolve_user_only(env)
+        }
+    }
+
     /// Returns the root directory for `scope`.
     pub fn scope_dir(&self, scope: MemoryScope) -> &Path {
         match scope {

@@ -26,7 +26,7 @@ Each release archive (`agent-memory-<target>.tar.gz`) bundles the `agent-memory`
 
 ## Publish a Tag
 
-Push an annotated or lightweight tag matching `v<version>` on the verified `main` commit (any tag containing `-`, such as `v0.1.0-alpha.1`, publishes as a GitHub prerelease):
+Push an annotated or lightweight tag matching `v<version>` on the verified `main` commit (any tag containing `-` publishes as a GitHub prerelease):
 
 ```bash
 git tag vX.Y.Z
