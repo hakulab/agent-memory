@@ -803,12 +803,7 @@ fn search_or_backfill_requires_word_boundaries_for_connector_coverage() {
     );
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
-    index
-        .sync_scopes(store.paths(), &[MemoryScope::User])
-        .unwrap();
-    index
-        .sync_scopes(store.paths(), &[MemoryScope::Project])
-        .unwrap();
+    index.sync(store.paths()).unwrap();
     let now_ms = Timestamp::now().as_millisecond();
     index
         .conn
