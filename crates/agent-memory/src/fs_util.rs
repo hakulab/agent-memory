@@ -98,25 +98,20 @@ pub(crate) fn list_markdown_files(dir: &Path) -> Result<Vec<MarkdownEntry>> {
     for entry in entries {
         let entry = entry?;
         let path = entry.path();
-        let file_type = match entry.file_type() {
-            Ok(ft) => ft,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err.into()),
-        };
-        if !file_type.is_file() {
-            continue;
-        }
         if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
             continue;
         }
         let Some(slug) = path.file_stem().and_then(|stem| stem.to_str()) else {
             continue;
         };
-        let metadata = match entry.metadata() {
+        let metadata = match fs::metadata(&path) {
             Ok(meta) => meta,
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
             Err(err) => return Err(err.into()),
         };
+        if !metadata.is_file() {
+            continue;
+        }
         files.push(MarkdownEntry {
             slug: slug.to_owned(),
             path,
@@ -229,6 +224,26 @@ mod tests {
 
         assert!(matches!(duplicate, Err(Error::AlreadyExists(slug)) if slug == "entry"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "original");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn list_markdown_files_follows_file_symlinks_and_skips_dangling_links() {
+        use std::os::unix::fs::symlink;
+
+        let temp = TempDir::new().unwrap();
+        let target = temp.path().join("external.md");
+        fs::write(&target, b"hello").unwrap();
+        let dir = temp.path().join("memories");
+        fs::create_dir_all(&dir).unwrap();
+        symlink(&target, dir.join("linked.md")).unwrap();
+        symlink(temp.path().join("missing.md"), dir.join("dangling.md")).unwrap();
+
+        let entries = list_markdown_files(&dir).unwrap();
+
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].slug, "linked");
+        assert_eq!(entries[0].metadata.len(), 5);
     }
 
     #[test]

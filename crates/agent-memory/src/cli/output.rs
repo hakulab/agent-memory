@@ -276,6 +276,19 @@ fn write_scope_status(
         let oversized_label = format_oversized_label("oversized", topic_advisory_bytes);
         _ = writeln!(out, "  {oversized_label}: {joined}");
     }
+    if !health.corrupt_files.is_empty() {
+        let items: Vec<String> = health
+            .corrupt_files
+            .iter()
+            .map(|entry| {
+                let slug = &entry.slug;
+                let error = &entry.error;
+                format!("{slug} ({error})")
+            })
+            .collect();
+        let joined = items.join(", ");
+        _ = writeln!(out, "  corrupt: {joined}");
+    }
 }
 
 fn format_ratio(value: usize, limit: usize) -> String {

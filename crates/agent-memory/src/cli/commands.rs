@@ -21,7 +21,7 @@ use crate::hooks::{HookEvent, handle_hook, parse_cwd_from_stdin, parse_event_fro
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{slugify, validate_slug};
 use crate::mcp;
-use crate::model::{DeleteOutput, Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory};
+use crate::model::{DeleteOutput, Memory, MemoryKind, MemoryPatch, MemoryScope};
 use crate::ox_plugin;
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
@@ -136,26 +136,34 @@ pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
     };
     validate_slug(&slug)?;
 
-    let exists = ctx.paths.memory_file(scope, &slug)?.exists();
-    let memory = if exists {
-        let body = load_body(args.body.take(), args.body_file.as_deref())?;
-        let store = Store::from_paths(ctx.paths.clone());
-        write_update(&store, scope, &slug, args, body)?
-    } else {
-        let name = args.name.take().ok_or_else(|| {
-            Error::InvalidArgument("--name is required when creating a new memory".to_owned())
-        })?;
-        let description = args.description.take().ok_or_else(|| {
-            Error::InvalidArgument(
-                "--description is required when creating a new memory".to_owned(),
-            )
-        })?;
-        let body = load_body(args.body.take(), args.body_file.as_deref())?;
-        let store = Store::from_paths(ctx.paths.clone());
-        write_create(&store, scope, slug, name, description, args, body)?
+    let missing_name = args.name.is_none();
+    let missing_description = args.description.is_none();
+    let body = load_body(args.body.take(), args.body_file.as_deref())?;
+    let patch = MemoryPatch {
+        name: args.name,
+        description: args.description,
+        kind: args.kind.map(MemoryKind::from),
+        body,
+        tags: (!args.tags.is_empty()).then_some(args.tags),
     };
+    let store = Store::from_paths(ctx.paths.clone());
+    let outcome = store.upsert(scope, &slug, patch, true).map_err(|err| {
+        if matches!(err, Error::InvalidArgument(_)) {
+            if missing_name {
+                return Error::InvalidArgument(
+                    "--name is required when creating a new memory".to_owned(),
+                );
+            }
+            if missing_description {
+                return Error::InvalidArgument(
+                    "--description is required when creating a new memory".to_owned(),
+                );
+            }
+        }
+        err
+    })?;
 
-    output::print_or_json(&memory, ctx.json, output::format_write)
+    output::print_or_json(&outcome.memory, ctx.json, output::format_write)
 }
 
 pub(super) fn delete(ctx: &CliContext, args: DeleteArgs) -> Result<()> {
@@ -339,44 +347,6 @@ fn load_body(inline: Option<String>, file: Option<&Path>) -> Result<Option<Strin
     } else {
         Ok(Some(fs::read_to_string(path)?))
     }
-}
-
-fn write_update(
-    store: &Store,
-    scope: MemoryScope,
-    slug: &str,
-    args: WriteArgs,
-    body: Option<String>,
-) -> Result<Memory> {
-    let patch = MemoryPatch {
-        name: args.name,
-        description: args.description,
-        kind: args.kind.map(MemoryKind::from),
-        body,
-        tags: (!args.tags.is_empty()).then_some(args.tags),
-    };
-    store.update(scope, slug, patch)
-}
-
-fn write_create(
-    store: &Store,
-    scope: MemoryScope,
-    slug: String,
-    name: String,
-    description: String,
-    args: WriteArgs,
-    body: Option<String>,
-) -> Result<Memory> {
-    let input = NewMemory {
-        slug: Some(slug),
-        name,
-        description,
-        kind: args.kind.map_or(MemoryKind::Project, MemoryKind::from),
-        scope,
-        body: body.unwrap_or_default(),
-        tags: args.tags,
-    };
-    store.create(input)
 }
 
 fn open_store(paths: &StorePaths, dry_run: bool) -> Result<Store> {

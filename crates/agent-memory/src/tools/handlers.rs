@@ -9,8 +9,8 @@ use super::{
 };
 use crate::error::{Error, Result};
 use crate::index::{MemoryIndex, SearchQuery};
-use crate::markdown::{slugify, validate_slug};
-use crate::model::{DeleteOutput, MemoryKind, MemoryPatch, MemoryScope, NewMemory};
+use crate::markdown::slugify;
+use crate::model::{DeleteOutput, MemoryKind, MemoryPatch, MemoryScope};
 use crate::paths::StorePaths;
 use crate::store::Store;
 
@@ -103,44 +103,26 @@ pub(super) fn handle_write(
         Err(err) => return Ok(ToolResult::runtime_error(&err)),
     };
 
-    if let Err(err) = validate_slug(&slug) {
-        return Ok(ToolResult::runtime_error(&err));
-    }
-
-    let memory_file = match paths.memory_file(scope, &slug) {
-        Ok(path) => path,
+    let store = Store::from_paths(paths);
+    let patch = MemoryPatch {
+        name: args.name,
+        description: args.description,
+        kind: args.kind,
+        body: args.body,
+        tags: args.tags,
+    };
+    let outcome = match store.upsert(scope, &slug, patch, args.overwrite) {
+        Ok(outcome) => outcome,
+        Err(Error::InvalidArgument(msg)) => return Err(ToolDispatchError::InvalidArguments(msg)),
         Err(err) => return Ok(ToolResult::runtime_error(&err)),
     };
-    let exists = memory_file.exists();
-    if exists && !args.overwrite {
-        return Ok(ToolResult::runtime_error(&Error::AlreadyExists(slug)));
-    }
-    if args.overwrite && exists {
-        return Ok(wrap_runtime(write_update(paths, scope, &slug, args)));
-    }
 
-    let Some(name) = args.name else {
-        return Err(ToolDispatchError::InvalidArguments(
-            "`name` is required when creating a new memory".to_owned(),
-        ));
-    };
-    let Some(description) = args.description else {
-        return Err(ToolDispatchError::InvalidArguments(
-            "`description` is required when creating a new memory".to_owned(),
-        ));
-    };
-
-    let input = NewMemory {
-        slug: Some(slug),
-        name,
-        description,
-        kind: args.kind.unwrap_or(MemoryKind::Project),
-        scope,
-        body: args.body.unwrap_or_default(),
-        tags: args.tags.unwrap_or_default(),
-    };
-
-    Ok(wrap_runtime(write_create(paths, input)))
+    let verb = if outcome.created { "wrote" } else { "updated" };
+    let saved_slug = &outcome.memory.slug;
+    Ok(wrap_runtime(ToolResult::json(
+        &outcome.memory,
+        format!("{verb} {scope}/{saved_slug}"),
+    )))
 }
 
 pub(super) fn handle_delete(ctx: &ToolContext<'_>, args: &DeleteToolArgs) -> Result<ToolResult> {
@@ -221,36 +203,8 @@ fn resolve_target_scope(
         }
     }
 }
-
 fn untrusted_mutation_error() -> Error {
     Error::InvalidArgument(
         "memory writes and deletions are disabled in untrusted workspaces".to_owned(),
     )
-}
-
-fn write_update(
-    paths: StorePaths,
-    scope: MemoryScope,
-    slug: &str,
-    args: WriteToolArgs,
-) -> Result<ToolResult> {
-    let store = Store::from_paths(paths);
-    let patch = MemoryPatch {
-        name: args.name,
-        description: args.description,
-        kind: args.kind,
-        body: args.body,
-        tags: args.tags,
-    };
-    let memory = store.update(scope, slug, patch)?;
-    let updated_slug = &memory.slug;
-    ToolResult::json(&memory, format!("updated {scope}/{updated_slug}"))
-}
-
-fn write_create(paths: StorePaths, input: NewMemory) -> Result<ToolResult> {
-    let store = Store::from_paths(paths);
-    let memory = store.create(input)?;
-    let scope = memory.scope;
-    let slug = &memory.slug;
-    ToolResult::json(&memory, format!("wrote {scope}/{slug}"))
 }

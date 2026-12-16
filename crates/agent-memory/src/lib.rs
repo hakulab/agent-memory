@@ -44,7 +44,7 @@ pub use paths::{
     PathEnv, ProjectKey, ProjectKeySource, ProjectPaths, StorePaths, normalize_git_remote,
 };
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
-pub use store::{ScopeStore, Store};
+pub use store::{CorruptMemory, ScopeListOutcome, ScopeStore, Store, UpsertOutcome};
 
 #[cfg(test)]
 pub(crate) mod test_support {

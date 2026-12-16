@@ -13,6 +13,7 @@ use crate::dream::{
 use crate::index::SyncReport;
 use crate::model::{Frontmatter, KindCounts, MemoryKind, MemoryScope};
 use crate::paths::{ProjectKey, ProjectKeySource, ProjectPaths};
+use crate::store::CorruptMemory;
 
 #[test]
 fn format_resolve_renders_snake_case_project_key_source() {
@@ -232,6 +233,12 @@ fn format_status_reflects_over_advisory_and_disabled_thresholds() {
         scope: MemoryScope::Project,
         bytes: 600,
     });
+    project.health.corrupt_files.push(CorruptMemory {
+        slug: "broken-note".to_owned(),
+        scope: MemoryScope::Project,
+        path: PathBuf::from("/tmp/data/projects/app/memories/broken-note.md"),
+        error: "invalid frontmatter".to_owned(),
+    });
     let status = StatusOutput {
         paths: sample_paths(ProjectKeySource::Directory),
         advisories: advisories.clone(),
@@ -251,6 +258,7 @@ fn format_status_reflects_over_advisory_and_disabled_thresholds() {
       kinds: user=0 feedback=0 project=0 reference=0
       MEMORY.md: exists=true lines=12 bytes=120/100 [advisory]
       oversized (> 500 bytes): big-note (600B)
+      corrupt: broken-note (invalid frontmatter)
     user: total=0
       kinds: user=0 feedback=0 project=0 reference=0
       MEMORY.md: exists=false lines=0 bytes=0/100
@@ -302,6 +310,7 @@ fn empty_scope_health(scope: MemoryScope, advisories: &AdvisoryConfig) -> ScopeH
             over_advisory: false,
         },
         oversized_memories: Vec::new(),
+        corrupt_files: Vec::new(),
     }
 }
 

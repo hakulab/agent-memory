@@ -752,6 +752,40 @@ mod tests {
         }
     }
 
+    #[test]
+    fn session_start_succeeds_and_renders_valid_memories_when_corrupt_file_exists() {
+        let (_temp, store) = test_store();
+        store
+            .create(NewMemory {
+                slug: Some("healthy-rule".to_owned()),
+                name: "Healthy Rule".to_owned(),
+                description: "Still surfaced".to_owned(),
+                kind: MemoryKind::Project,
+                scope: MemoryScope::Project,
+                body: "Keep going.\n".to_owned(),
+                tags: Vec::new(),
+            })
+            .unwrap();
+        let corrupt = store
+            .paths()
+            .memory_file(MemoryScope::Project, "broken")
+            .unwrap();
+        std::fs::write(corrupt, "---\nname: [broken\n---\n").unwrap();
+
+        let outcome = handle_hook(
+            &store,
+            &Config::default(),
+            HookHarness::Claude,
+            HookEvent::SessionStart,
+            "2026-04-10T12:00:00Z".parse().unwrap(),
+        )
+        .unwrap();
+
+        let context = outcome.memory_context.as_deref().unwrap();
+        assert!(context.contains("Healthy Rule"));
+        assert!(!context.contains("broken"));
+    }
+
     fn sample_session_start_outcome(
         harness: HookHarness,
         memory_context: Option<&str>,

@@ -22,7 +22,7 @@ use crate::index::{MemoryIndex, SearchHit, SearchQuery};
 use crate::model::{Memory, MemoryScope};
 use crate::paths::{PathEnv, StorePaths};
 use crate::state::DreamState;
-use crate::store::Store;
+use crate::store::{CorruptMemory, Store};
 
 pub(super) fn plugin_commands() -> Vec<PluginCommand> {
     vec![
@@ -271,6 +271,7 @@ fn render_memory_status(
     "};
 
     append_oversized_line(&mut out, health.all_oversized(), advisories);
+    append_corrupt_line(&mut out, health.all_corrupt());
 
     out
 }
@@ -286,6 +287,7 @@ fn render_untrusted_memory_status(user: &ScopeHealth, advisories: &AdvisoryConfi
     "};
 
     append_oversized_line(&mut out, &user.oversized_memories, advisories);
+    append_corrupt_line(&mut out, &user.corrupt_files);
 
     out
 }
@@ -308,6 +310,21 @@ fn append_oversized_line<'a>(
         let joined = items.join(", ");
         let oversized_label = format_oversized_label("Oversized", advisories.topic_max_bytes);
         _ = writeln!(out, "- **{oversized_label}**: {joined}");
+    }
+}
+
+fn append_corrupt_line<'a>(out: &mut String, corrupt: impl IntoIterator<Item = &'a CorruptMemory>) {
+    let items: Vec<String> = corrupt
+        .into_iter()
+        .map(|entry| {
+            let slug = &entry.slug;
+            let scope = entry.scope;
+            format!("`{slug}` ({scope})")
+        })
+        .collect();
+    if !items.is_empty() {
+        let joined = items.join(", ");
+        _ = writeln!(out, "- **Corrupt**: {joined}");
     }
 }
 
