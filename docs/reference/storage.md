@@ -39,6 +39,7 @@ Scope is derived from the directory (`projects/<project-key>/` for `project` sco
 
   - `<project-key>/index.sqlite`: combined project and user search cache for trusted workspaces
   - `global/index.sqlite`: user-only search cache used in untrusted workspaces
+  - `.index.lock`: advisory file lock beside each `index.sqlite` serializing index initialization and corruption recovery
 
 ## Document Schema
 

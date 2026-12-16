@@ -10,7 +10,7 @@ use indoc::indoc;
 use jiff::Timestamp;
 use rusqlite::Connection;
 
-use super::schema::{SCHEMA_VERSION, apply_pragmas, ensure_schema};
+use super::schema::{SCHEMA_VERSION, apply_pragmas, ensure_schema, recreate_schema};
 use super::{MemoryIndex, SearchQuery};
 use crate::model::{MemoryKind, MemoryPatch, MemoryScope, NewMemory};
 use crate::store::Store;
@@ -76,6 +76,16 @@ fn open_concurrently_initializes_wal_schema_without_busy_errors() {
     assert_eq!(report.added, 1);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].slug, "concurrent-note");
+
+    recreate_schema(&mut indexes[0].conn).unwrap();
+    let preserved_hits = indexes[0]
+        .search(&SearchQuery {
+            text: "Concurrent".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+    assert_eq!(preserved_hits.len(), 1);
+    assert_eq!(preserved_hits[0].slug, "concurrent-note");
 
     let raw_barrier = Barrier::new(8);
     thread::scope(|scope| {

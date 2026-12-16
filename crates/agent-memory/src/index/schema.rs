@@ -100,7 +100,7 @@ pub(super) fn ensure_schema(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-fn recreate_schema(conn: &mut Connection) -> Result<()> {
+pub(super) fn recreate_schema(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     if read_user_version(&tx)? == SCHEMA_VERSION {
         return Ok(());
