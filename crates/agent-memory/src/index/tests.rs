@@ -87,6 +87,13 @@ fn open_concurrently_initializes_wal_schema_without_busy_errors() {
     assert_eq!(preserved_hits.len(), 1);
     assert_eq!(preserved_hits[0].slug, "concurrent-note");
 
+    // Switch the fresh database to WAL before racing raw connections so threads
+    // exercise busy_timeout and BEGIN IMMEDIATE without hitting SQLite's
+    // DELETE-to-WAL lock-upgrade deadlock (production serializes open via `.index.lock`).
+    let seed_conn = Connection::open(&raw_db_path).unwrap();
+    apply_pragmas(&seed_conn).unwrap();
+    drop(seed_conn);
+
     let raw_barrier = Barrier::new(8);
     thread::scope(|scope| {
         let handles: Vec<_> = (0..8)
