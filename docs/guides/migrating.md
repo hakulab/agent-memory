@@ -34,13 +34,15 @@ Detailed source paths, kind and scope mappings, and skip boundaries live in the 
 - [Pi / OMP] — `~/.pi/agent/`, `~/.omp/agent/`, `.agents/`, and transcript separation
 - [DSH (DeepSeek Harness)] — DSH config and data directories, `.dsh/`, `.deepseek-harness/`, and secret boundaries
 
-`agy` (Antigravity) stores durable rules in standard `AGENTS.md`, `GEMINI.md`, `rules/*.md`, and skills without a separate memory store, and Oxide Code (`ox`) uses `agent-memory` natively.
+[`agy`][agy] (Antigravity) stores durable rules in standard `AGENTS.md`, `GEMINI.md`, `rules/*.md`, and skills without a separate memory store, and [Oxide Code] (`ox`) uses `agent-memory` natively.
 
+[agy]: https://antigravity.google
 [Bundled Skills]: ../reference/integrations.md#bundled-skills
 [Claude Code]: ../../skills/memory-migrate/references/claude-code.md
 [Codex]: ../../skills/memory-migrate/references/codex.md
 [DSH (DeepSeek Harness)]: ../../skills/memory-migrate/references/dsh.md
 [Integrations]: ../reference/integrations.md#mcp-server
 [OpenCode]: ../../skills/memory-migrate/references/opencode.md
+[Oxide Code]: https://github.com/hakulab/oxide-code
 [Pi / OMP]: ../../skills/memory-migrate/references/pi.md
 [Storage]: ../reference/storage.md

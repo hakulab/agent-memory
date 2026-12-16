@@ -10,8 +10,8 @@
 
 - **Markdown-First Storage & Prompt Index**: Stores project and user memories as plain Markdown files with minimal YAML frontmatter, maintains a `MEMORY.md` index for prompt injection, and backs search with a rebuildable SQLite FTS5 cache using BM25 ranking (see [Storage]).
 - **Auto-Dream Consolidation**: Runs deterministic zero-token preflight (backup snapshots, oversized topic advisories, and store health checks) paired with the bundled `memory-dream` skill for read-only transcript inspection, shrink-or-hold consolidation, and configurable graduation targets (see [Configuration] and [Storage]).
-- **Harness-Agnostic Integrations**: Connects to Claude Code, Codex, `agy` (Antigravity), OpenCode, Pi / OMP, DSH (DeepSeek Harness), and Oxide Code through native plugins (including `ox-plugin-memory`), CLI lifecycle hooks, and a stdio MCP server (see [Integrations]).
-- **Bundled Model-Driven Skills**: Ships self-contained `memory-dream` and `memory-migrate` skills for transcript-backed consolidation and incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DSH stores (see [Integrations] and [Migrating Memories]).
+- **Harness-Agnostic Integrations**: Connects to [Claude Code], [Codex], [`agy`][agy] (Antigravity), [OpenCode], [Pi] / [OMP], [DSH] (DeepSeek Harness), and [Oxide Code] through native plugins (including `ox-plugin-memory`), CLI lifecycle hooks, and a stdio MCP server (see [Integrations]).
+- **Bundled Model-Driven Skills**: Ships self-contained `memory-dream` (transcript-backed consolidation) and `memory-migrate` (incremental migration from existing harness stores) skills (see [Integrations] and [Migrating Memories]).
 
 ## Installation
 
@@ -62,15 +62,23 @@ Browse the [documentation index], or jump directly to [Migrating Memories], [CLI
 Copyright (c) 2026 [Hakula]. Licensed under the [MIT License][license].
 
 [agents]: AGENTS.md
+[agy]: https://antigravity.google
 [Bundled Skills]: docs/reference/integrations.md#bundled-skills
 [ci]: https://github.com/hakulab/agent-memory/actions/workflows/ci.yml
+[Claude Code]: https://github.com/anthropics/claude-code
 [CLI]: docs/reference/cli.md
 [codecov]: https://codecov.io/gh/hakulab/agent-memory
+[Codex]: https://github.com/openai/codex
 [Configuration]: docs/reference/configuration.md
 [documentation index]: docs/README.md
+[DSH]: https://github.com/deepseek-ai/deepseek-harness
 [GitHub Releases]: https://github.com/hakulab/agent-memory/releases
 [Hakula]: https://hakula.xyz
 [Integrations]: docs/reference/integrations.md
 [license]: LICENSE
 [Migrating Memories]: docs/guides/migrating.md
+[OMP]: https://github.com/can1357/oh-my-pi
+[OpenCode]: https://github.com/anomalyco/opencode
+[Oxide Code]: https://github.com/hakulab/oxide-code
+[Pi]: https://github.com/earendil-works/pi
 [Storage]: docs/reference/storage.md
