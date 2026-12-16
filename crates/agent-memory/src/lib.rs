@@ -30,7 +30,7 @@ pub use dream::{
 pub use error::{Error, Result};
 pub use hooks::{
     GateChecks, GateStatus, HookEvent, HookHarness, HookOutcome, evaluate_gates,
-    format_hook_output, handle_hook, parse_event_from_stdin,
+    format_hook_output, handle_hook, parse_cwd_from_stdin, parse_event_from_stdin,
 };
 pub use index::{MemoryIndex, SearchHit, SearchQuery, SyncReport};
 pub use markdown::{

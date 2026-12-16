@@ -1,6 +1,7 @@
 //! Harness hook handlers and three-gate auto-dream evaluation.
 
 use std::fmt;
+use std::path::PathBuf;
 use std::str::FromStr;
 
 use jiff::Timestamp;
@@ -202,16 +203,41 @@ pub fn parse_event_from_stdin(input: &str) -> Result<HookEvent> {
     let value: Value = serde_json::from_str(trimmed)?;
     let raw_event = value
         .get("hook_event_name")
+        .or_else(|| value.get("hookEventName"))
         .or_else(|| value.get("event"))
         .and_then(Value::as_str)
         .ok_or_else(|| {
             Error::InvalidArgument(
-                "stdin JSON payload must contain a string `hook_event_name` or `event` field"
+                "stdin JSON payload must contain a string `hook_event_name`, `hookEventName`, or `event` field"
                     .to_owned(),
             )
         })?;
 
     HookEvent::from_str(raw_event)
+}
+
+/// Extracts a workspace directory from a hook stdin JSON payload (`cwd`, falling back to
+/// `workspacePaths[0]`).
+pub fn parse_cwd_from_stdin(input: &str) -> Option<PathBuf> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let value: Value = serde_json::from_str(trimmed).ok()?;
+    value
+        .get("cwd")
+        .and_then(Value::as_str)
+        .filter(|dir| !dir.trim().is_empty())
+        .or_else(|| {
+            value
+                .get("workspacePaths")
+                .and_then(Value::as_array)
+                .and_then(|paths| paths.first())
+                .and_then(Value::as_str)
+                .filter(|dir| !dir.trim().is_empty())
+        })
+        .map(PathBuf::from)
 }
 
 #[derive(Serialize)]
@@ -237,49 +263,58 @@ pub fn format_hook_output(outcome: &HookOutcome) -> Result<String> {
             "systemMessage": message,
         }))?),
         HookHarness::Codex | HookHarness::Omp | HookHarness::Generic => Ok(message.clone()),
-        // AGY has no SessionEnd event, and its Stop protojson only accepts decision/reason.
+        // AGY has no SessionEnd event, and its Stop protojson only accepts decision / reason.
         HookHarness::Agy => Ok(String::new()),
     }
 }
 
 fn format_session_start_output(outcome: &HookOutcome) -> Result<String> {
-    if outcome.harness == HookHarness::Omp {
-        let context = outcome.memory_context.as_deref().map(str::trim_end);
-        let notice = outcome.nudge.as_deref();
-        if context.is_none() && notice.is_none() {
-            return Ok(String::new());
-        }
-        return Ok(serde_json::to_string(&OmpSessionStartOutput {
-            context,
-            notice,
-        })?);
-    }
-
-    let Some(message) = combined_context(outcome) else {
-        return Ok(String::new());
-    };
-
     match outcome.harness {
-        HookHarness::Claude | HookHarness::Codex => Ok(serde_json::to_string(&json!({
-            "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "additionalContext": message,
-            },
-        }))?),
-        HookHarness::Agy => Ok(serde_json::to_string(&json!({
-            "injectSteps": [
-                {
-                    "systemMessage": {
-                        "systemMessage": message,
-                    },
+        HookHarness::Omp => {
+            let context = outcome.memory_context.as_deref().map(str::trim_end);
+            let notice = outcome.nudge.as_deref();
+            if context.is_none() && notice.is_none() {
+                return Ok(String::new());
+            }
+            Ok(serde_json::to_string(&OmpSessionStartOutput {
+                context,
+                notice,
+            })?)
+        }
+        HookHarness::Claude | HookHarness::Codex => {
+            let Some(message) = combined_context(outcome) else {
+                return Ok(String::new());
+            };
+            Ok(serde_json::to_string(&json!({
+                "hookSpecificOutput": {
+                    "hookEventName": "SessionStart",
+                    "additionalContext": message,
                 },
-            ],
-        }))?),
-        HookHarness::Ox => Ok(serde_json::to_string(&json!({
-            "systemMessage": message,
-        }))?),
-        HookHarness::Generic => Ok(message),
-        HookHarness::Omp => unreachable!("Omp is handled above"),
+            }))?)
+        }
+        HookHarness::Agy => {
+            let Some(message) = combined_context(outcome) else {
+                return Ok(String::new());
+            };
+            Ok(serde_json::to_string(&json!({
+                "injectSteps": [
+                    {
+                        "systemMessage": {
+                            "systemMessage": message,
+                        },
+                    },
+                ],
+            }))?)
+        }
+        HookHarness::Ox => {
+            let Some(message) = combined_context(outcome) else {
+                return Ok(String::new());
+            };
+            Ok(serde_json::to_string(&json!({
+                "systemMessage": message,
+            }))?)
+        }
+        HookHarness::Generic => Ok(combined_context(outcome).unwrap_or_default()),
     }
 }
 
@@ -446,6 +481,10 @@ mod tests {
                 r#"{"hook_event_name":"SessionStart"}"#,
                 HookEvent::SessionStart,
             ),
+            (
+                r#"{"hookEventName":"SessionStart"}"#,
+                HookEvent::SessionStart,
+            ),
             (r#"{"event":"session_end"}"#, HookEvent::SessionEnd),
             (r#"{"event":"session-end"}"#, HookEvent::SessionEnd),
             (r#"{"hook_event_name":"Stop"}"#, HookEvent::Stop),
@@ -455,6 +494,18 @@ mod tests {
             let parsed = parse_event_from_stdin(payload).unwrap();
             assert_eq!(parsed, expected, "unexpected result for {payload}");
         }
+
+        assert_eq!(
+            parse_cwd_from_stdin(r#"{"cwd":"/home/u/src/app","workspacePaths":["/home/u/other"]}"#),
+            Some(PathBuf::from("/home/u/src/app"))
+        );
+        assert_eq!(
+            parse_cwd_from_stdin(r#"{"workspacePaths":["/home/u/src/ws"]}"#),
+            Some(PathBuf::from("/home/u/src/ws"))
+        );
+        assert_eq!(parse_cwd_from_stdin(r#"{"cwd":"  "}"#), None);
+        assert_eq!(parse_cwd_from_stdin(""), None);
+        assert_eq!(parse_cwd_from_stdin("not json"), None);
 
         assert!(matches!(
             parse_event_from_stdin(""),

@@ -691,6 +691,85 @@ fn hook_session_start_injects_memory_index_and_session_end_omits_it() {
 }
 
 #[test]
+fn hook_resolves_workspace_cwd_and_camel_case_event_from_stdin() {
+    let temp = TempDir::new().expect("tempdir should be created");
+    let plugin_dir = temp.path().join("plugin-root");
+    let project_dir = temp.path().join("workspace-project");
+    fs::create_dir_all(&plugin_dir).unwrap();
+    fs::create_dir_all(&project_dir).unwrap();
+
+    let run_in = |current_dir: &std::path::Path, args: &[&str], stdin_data: Option<&str>| {
+        let mut command = Command::new(BIN);
+        command
+            .current_dir(current_dir)
+            .args(args)
+            .env("HOME", temp.path().join("home"))
+            .env("XDG_DATA_HOME", temp.path().join("data"))
+            .env("XDG_CACHE_HOME", temp.path().join("xdg-cache"))
+            .env("XDG_CONFIG_HOME", temp.path().join("config"))
+            .env_remove("AGENT_MEMORY_DIR")
+            .env_remove("AGENT_MEMORY_CACHE_DIR")
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if stdin_data.is_some() {
+            command.stdin(Stdio::piped());
+        }
+
+        let mut child = command.spawn().expect("binary should spawn");
+        if let Some(input) = stdin_data {
+            child
+                .stdin
+                .as_mut()
+                .expect("stdin should be piped")
+                .write_all(input.as_bytes())
+                .expect("stdin write should succeed");
+        }
+        child
+            .wait_with_output()
+            .expect("binary should finish running")
+    };
+
+    parse_json(&run_in(
+        &project_dir,
+        &[
+            "--json",
+            "write",
+            "--scope",
+            "project",
+            "--name",
+            "Workspace Rule",
+            "--description",
+            "Resolved via stdin cwd",
+            "--body",
+            "Loaded from target workspace.\n",
+        ],
+        None,
+    ));
+
+    let stdin_payload = serde_json::json!({
+        "hookEventName": "SessionStart",
+        "cwd": project_dir,
+    })
+    .to_string();
+
+    let with_flag = parse_json(&run_in(
+        &plugin_dir,
+        &["hook", "agy", "--event", "session-start"],
+        Some(&stdin_payload),
+    ));
+    let msg_with_flag = with_flag["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(msg_with_flag.contains("Workspace Rule"));
+
+    let without_flag = parse_json(&run_in(&plugin_dir, &["hook", "agy"], Some(&stdin_payload)));
+    let msg_without_flag = without_flag["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(msg_without_flag.contains("Workspace Rule"));
+}
+
+#[test]
 fn oversized_topic_file_writes_cleanly_and_surfaces_advisories() {
     let env = TestEnv::new();
     let large_body = "x".repeat(9_000);

@@ -104,18 +104,18 @@ Harnesses that support shell hooks can invoke `hook` directly (implemented in [`
 agent-memory hook <harness> [--event <event>]
 ```
 
-- **Stdin contract**: when `--event` is omitted, `hook` reads a JSON object from stdin containing a string `hook_event_name` or `event` field (normalized case-insensitively with `-` converted to `_`, accepting `SessionStart`, `SessionEnd`, or `Stop`). Passing `--event` skips reading stdin.
+- **Stdin contract**: when `--event` is omitted, `hook` reads a JSON object from stdin containing a string `hook_event_name`, `hookEventName`, or `event` field (normalized case-insensitively with `-` converted to `_`, accepting `SessionStart`, `SessionEnd`, or `Stop`). When `--cwd` is omitted and stdin is piped, `hook` also reads `cwd` (falling back to `workspacePaths[0]`) from stdin JSON so plugin hooks invoked from a plugin directory resolve the active workspace.
 - **State and gates**: `session_end` increments `sessions_since_last` in `dream-state.json` and never emits `MEMORY.md` content. Every event evaluates the three auto-dream gates (`time_ready`, `sessions_ready`, and `lock_free`) against the configured `[dream]` thresholds in [Configuration].
 - **`SessionStart` index injection**: `session_start` renders non-empty project and user `MEMORY.md` indexes together with usage instructions (sharing the same renderer as the `ox-protocol` plugin) and combines them with the auto-dream nudge when all three gates pass. When both scopes are empty and auto-dream is not due, stdout is empty (unless global `--json` is passed, which always emits the structured `HookOutcome`).
 - **Stdout contract**: when non-empty, stdout depends on `<harness>` and `<event>`:
 
-| Harness           | `session-start` Stdout                                                              | `session-end` / `stop` Stdout (when due)                                           |
-| ----------------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| `claude`, `codex` | `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"..."}}` | `claude`: `{"systemMessage":"..."}`, `codex`: plain-text nudge                     |
-| `agy`             | `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`                       | Empty (AGY has no `SessionEnd` event, and `Stop` only accepts `decision`/`reason`) |
-| `omp`             | `{"context":"...","notice":"..."}` (each field omitted when absent)                 | Plain-text nudge                                                                   |
-| `ox`              | `{"systemMessage":"..."}`                                                           | `{"systemMessage":"..."}`                                                          |
-| `generic`         | Plain-text `MEMORY.md` index and/or nudge                                           | Plain-text nudge                                                                   |
+| Harness           | `session-start` Stdout                                                              | `session-end` / `stop` Stdout (when due)                                             |
+| ----------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| `claude`, `codex` | `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"..."}}` | `claude`: `{"systemMessage":"..."}`, `codex`: plain-text nudge                       |
+| `agy`             | `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`                       | Empty (AGY has no `SessionEnd` event, and `Stop` only accepts `decision` / `reason`) |
+| `omp`             | `{"context":"...","notice":"..."}` (each field omitted when absent)                 | Plain-text nudge                                                                     |
+| `ox`              | `{"systemMessage":"..."}`                                                           | `{"systemMessage":"..."}`                                                            |
+| `generic`         | Plain-text `MEMORY.md` index and due nudge                                          | Plain-text nudge                                                                     |
 
 ## Bundled Skills
 
