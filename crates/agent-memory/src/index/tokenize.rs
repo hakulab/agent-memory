@@ -20,8 +20,9 @@ pub(super) struct QueryTermGroup {
 ///
 /// - CJK runs emit every unigram and overlapping bigram.
 /// - Alphanumeric and code-identifier runs emit the lowercased original token
-///   alongside deduplicated subtokens split on connectors (`_`, `-`, `/`, `:`, `.`)
-///   and `camelCase` / `PascalCase` / acronym boundaries.
+///   (which `unicode61` already splits on connectors `_`, `-`, `/`, `:`, `.`)
+///   alongside deduplicated `camelCase` / `PascalCase` / acronym subtokens
+///   not already produced by connector splitting.
 pub(super) fn tokenize_for_index(text: &str) -> String {
     let mut tokens = Vec::new();
     for segment in split_runs(text) {
@@ -118,25 +119,30 @@ fn emit_cjk_index_tokens(run: &str, tokens: &mut Vec<String>) {
 }
 
 fn emit_ident_index_tokens(run: &str, tokens: &mut Vec<String>) {
-    let mut emitted = Vec::new();
-    let lowered = run.to_lowercase();
-    push_run_token(lowered, &mut emitted, tokens);
+    tokens.push(run.to_lowercase());
 
+    let mut seen: Option<Vec<String>> = None;
     for part in run
         .split(is_ident_connector)
         .filter(|part| !part.is_empty())
     {
-        push_run_token(part.to_lowercase(), &mut emitted, tokens);
-        for subtoken in split_camel_case(part) {
-            push_run_token(subtoken.to_lowercase(), &mut emitted, tokens);
+        let subtokens = split_camel_case(part);
+        if subtokens.len() <= 1 {
+            continue;
         }
-    }
-}
-
-fn push_run_token(token: String, emitted: &mut Vec<String>, tokens: &mut Vec<String>) {
-    if !emitted.contains(&token) {
-        emitted.push(token.clone());
-        tokens.push(token);
+        let seen = seen.get_or_insert_with(|| {
+            run.split(is_ident_connector)
+                .filter(|segment| !segment.is_empty())
+                .map(str::to_lowercase)
+                .collect()
+        });
+        for subtoken in subtokens {
+            let lowered = subtoken.to_lowercase();
+            if !seen.contains(&lowered) {
+                seen.push(lowered.clone());
+                tokens.push(lowered);
+            }
+        }
     }
 }
 
@@ -224,7 +230,10 @@ pub(super) fn is_cjk(ch: char) -> bool {
     matches!(
         ch as u32,
         0x1100..=0x11FF
-            | 0x3040..=0x30FF
+            | 0x3041..=0x3096
+            | 0x309D..=0x309F
+            | 0x30A1..=0x30FA
+            | 0x30FC..=0x30FF
             | 0x3130..=0x318F
             | 0x31F0..=0x31FF
             | 0x3400..=0x4DBF

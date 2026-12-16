@@ -38,7 +38,7 @@ const SEARCH_BROWSE_SQL: &str = indoc! {"
     FROM memories m
     WHERE (?1 IS NULL OR m.scope IN (SELECT value FROM json_each(?1)))
       AND (?2 IS NULL OR m.kind IN (SELECT value FROM json_each(?2)))
-    ORDER BY m.updated_at_ms DESC, m.slug ASC
+    ORDER BY m.updated_at_ms DESC, m.slug ASC, CASE m.scope WHEN 'project' THEN 0 ELSE 1 END ASC
     LIMIT ?3
 "};
 
@@ -480,7 +480,15 @@ fn sort_scored_hits(hits: &mut [ScoredHit]) {
             .total_cmp(&a.hit.score)
             .then_with(|| b.updated_at_ms.cmp(&a.updated_at_ms))
             .then_with(|| a.hit.slug.cmp(&b.hit.slug))
+            .then_with(|| scope_rank(a.hit.scope).cmp(&scope_rank(b.hit.scope)))
     });
+}
+
+const fn scope_rank(scope: MemoryScope) -> u8 {
+    match scope {
+        MemoryScope::Project => 0,
+        MemoryScope::User => 1,
+    }
 }
 
 fn compute_coverage(
@@ -500,6 +508,14 @@ fn compute_coverage(
     for field in fields {
         for token in tokenize::tokenize_for_index(field).split_whitespace() {
             doc_tokens.insert(token.to_owned());
+            if token.chars().any(tokenize::is_ident_connector) {
+                for part in token
+                    .split(tokenize::is_ident_connector)
+                    .filter(|part| !part.is_empty())
+                {
+                    doc_tokens.insert(part.to_owned());
+                }
+            }
         }
     }
     let lowered_fields: Vec<String> = fields.iter().map(|field| field.to_lowercase()).collect();
@@ -509,9 +525,9 @@ fn compute_coverage(
         .filter(|group| {
             doc_tokens.contains(&group.raw_term)
                 || (group.raw_term.chars().any(tokenize::is_ident_connector)
-                    && lowered_fields
-                        .iter()
-                        .any(|field| field.contains(&group.raw_term)))
+                    && lowered_fields.iter().any(|field| {
+                        find_needle_pos(field, &group.raw_term).is_some_and(|(_, bounded)| bounded)
+                    }))
         })
         .count()
         .max(1);
