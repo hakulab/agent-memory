@@ -834,6 +834,36 @@ mod tests {
     }
 
     #[test]
+    fn run_preflight_tolerates_corrupt_files_and_reports_them() {
+        let (_temp, store) = test_store();
+        seed_memory(&store, MemoryScope::Project, "healthy");
+        let corrupt_path = store
+            .paths()
+            .memory_file(MemoryScope::Project, "broken")
+            .unwrap();
+        fs::write(&corrupt_path, "---\nname: [unterminated\n---\nbody\n").unwrap();
+
+        let report = run_preflight(
+            &store,
+            &Config::default(),
+            &DreamPreflightOptions {
+                scope: None,
+                dry_run: true,
+                now: Timestamp::now(),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(report.health.project.total, 1);
+        assert_eq!(report.health.project.corrupt_files.len(), 1);
+        assert_eq!(report.health.project.corrupt_files[0].slug, "broken");
+        assert_eq!(report.health.project.corrupt_files[0].path, corrupt_path);
+        assert!(report.prompt.contains("- Corrupt memory files: 1"));
+        assert!(report.prompt.contains("## Corrupt Memory Files"));
+        assert!(report.prompt.contains("- `broken` (project): "));
+    }
+
+    #[test]
     fn complete_dream_advances_state_and_respects_consolidation_lock() {
         let (_temp, store) = test_store();
         store
@@ -931,36 +961,6 @@ mod tests {
             .map(|entry| entry.unwrap().path())
             .collect();
         assert_eq!(dirs, vec![existing_backup]);
-    }
-
-    #[test]
-    fn run_preflight_tolerates_corrupt_files_and_reports_them() {
-        let (_temp, store) = test_store();
-        seed_memory(&store, MemoryScope::Project, "healthy");
-        let corrupt_path = store
-            .paths()
-            .memory_file(MemoryScope::Project, "broken")
-            .unwrap();
-        fs::write(&corrupt_path, "---\nname: [unterminated\n---\nbody\n").unwrap();
-
-        let report = run_preflight(
-            &store,
-            &Config::default(),
-            &DreamPreflightOptions {
-                scope: None,
-                dry_run: true,
-                now: Timestamp::now(),
-            },
-        )
-        .unwrap();
-
-        assert_eq!(report.health.project.total, 1);
-        assert_eq!(report.health.project.corrupt_files.len(), 1);
-        assert_eq!(report.health.project.corrupt_files[0].slug, "broken");
-        assert_eq!(report.health.project.corrupt_files[0].path, corrupt_path);
-        assert!(report.prompt.contains("- Corrupt memory files: 1"));
-        assert!(report.prompt.contains("## Corrupt Memory Files"));
-        assert!(report.prompt.contains("- `broken` (project): "));
     }
 
     #[test]

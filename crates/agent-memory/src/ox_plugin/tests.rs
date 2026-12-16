@@ -343,6 +343,36 @@ fn memory_status_surfaces_oversized_files_as_advisory() {
 }
 
 #[test]
+fn memory_status_surfaces_corrupt_files() {
+    let temp = TempDir::new().unwrap();
+    let store = seed_memory(
+        &temp,
+        MemoryScope::Project,
+        "Healthy Note",
+        "Still listed cleanly",
+    );
+    fs::write(
+        store
+            .paths()
+            .memory_file(MemoryScope::Project, "broken-note")
+            .unwrap(),
+        "---\nname: [unterminated\n---\n",
+    )
+    .unwrap();
+
+    let responses = run_oneway(
+        &temp,
+        r#"{"jsonrpc":"2.0","id":1,"method":"command/invoke","params":{"name":"memory","args":"status"}}"#,
+    );
+
+    let content = responses[0].result.as_ref().unwrap()["content"]
+        .as_str()
+        .unwrap();
+    assert!(content.contains("- **Project**: 1 total"));
+    assert!(content.contains("- **Corrupt**: `broken-note` (project)"));
+}
+
+#[test]
 fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
     let temp = TempDir::new().unwrap();
     let store = seed_memory(
