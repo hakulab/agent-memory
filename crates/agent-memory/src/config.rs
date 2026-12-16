@@ -224,11 +224,12 @@ struct PartialAdvisoryConfig {
     topic_max_bytes: Option<usize>,
 }
 
-/// Loads layered config from defaults, user config, and project store config.
+/// Loads layered config from defaults, user config, and project store config when available.
 pub fn load_config(paths: &StorePaths, env: &PathEnv) -> Result<Config> {
     let global = env.config_file();
     let project = paths.project_config_file();
-    load_config_from_paths(global.as_deref(), &[project.as_path()])
+    let project_ref = project.as_deref();
+    load_config_from_paths(global.as_deref(), project_ref.as_slice())
 }
 
 /// Loads configuration by overlaying `global` and each path in `overrides` onto defaults.
@@ -547,7 +548,7 @@ mod tests {
         )
         .unwrap();
 
-        let project_path = paths.project_config_file();
+        let project_path = paths.project_config_file().unwrap();
         fs::create_dir_all(project_path.parent().unwrap()).unwrap();
         fs::write(
             &project_path,
@@ -619,7 +620,7 @@ mod tests {
         )
         .unwrap();
 
-        let project_path = paths.project_config_file();
+        let project_path = paths.project_config_file().unwrap();
         fs::create_dir_all(project_path.parent().unwrap()).unwrap();
         fs::write(
             &project_path,
@@ -749,7 +750,7 @@ mod tests {
         )
         .unwrap();
 
-        let project_path = paths.project_config_file();
+        let project_path = paths.project_config_file().unwrap();
         fs::create_dir_all(project_path.parent().unwrap()).unwrap();
         fs::write(
             &project_path,

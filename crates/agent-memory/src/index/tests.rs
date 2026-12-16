@@ -85,7 +85,8 @@ fn sync_tracks_add_unchanged_mtime_refresh_update_delete_and_corrupt_warning() {
     );
     let corrupt_path = store
         .paths()
-        .memory_file(MemoryScope::Project, "broken-note");
+        .memory_file(MemoryScope::Project, "broken-note")
+        .unwrap();
     fs::write(
         &corrupt_path,
         indoc! {"
@@ -175,7 +176,10 @@ fn sync_removes_previously_indexed_row_when_file_becomes_corrupt() {
     let initial = index.sync(store.paths()).unwrap();
     assert_eq!(initial.added, 1);
 
-    let path = store.paths().memory_file(MemoryScope::Project, "fragile");
+    let path = store
+        .paths()
+        .memory_file(MemoryScope::Project, "fragile")
+        .unwrap();
     fs::write(
         &path,
         indoc! {"

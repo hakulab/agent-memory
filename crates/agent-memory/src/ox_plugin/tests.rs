@@ -323,9 +323,14 @@ fn memory_status_surfaces_oversized_files_as_advisory() {
     let content = responses[0].result.as_ref().unwrap()["content"]
         .as_str()
         .unwrap();
-    let bytes = fs::metadata(store.paths().memory_file(MemoryScope::Project, "huge-note"))
-        .unwrap()
-        .len();
+    let bytes = fs::metadata(
+        store
+            .paths()
+            .memory_file(MemoryScope::Project, "huge-note")
+            .unwrap(),
+    )
+    .unwrap()
+    .len();
     let normalized = content.replace(&format!("{bytes}B"), "<BYTES>");
     insta::assert_snapshot!(normalized, @"
     ## Memory Status
@@ -378,7 +383,7 @@ fn dream_command_runs_preflight_in_prompt_mode_without_advancing_dream_state() {
     let dream_result = responses[2].result.as_ref().unwrap();
     assert_eq!(dream_result["mode"], "prompt");
     let prompt = dream_result["content"].as_str().unwrap();
-    let backups_root = store.paths().backups_dir();
+    let backups_root = store.paths().backups_dir().unwrap();
     let backup_entry = fs::read_dir(&backups_root)
         .unwrap()
         .next()
@@ -418,7 +423,7 @@ fn dream_command_handles_lock_contention_and_config_backed_gating() {
         "Run hooks before commit",
     );
     fs::write(
-        store.paths().project_config_file(),
+        store.paths().project_config_file().unwrap(),
         indoc! {"
             [dream]
             min_sessions = 2
@@ -516,7 +521,7 @@ fn untrusted_tool_call_and_command_invoke_isolate_project_scope() {
         "Shared query keyword in user",
     );
     fs::write(
-        store.paths().project_config_file(),
+        store.paths().project_config_file().unwrap(),
         indoc! {"
             [advisories]
             index_max_lines = 1
@@ -534,12 +539,13 @@ fn untrusted_tool_call_and_command_invoke_isolate_project_scope() {
 
     let input = indoc! {r#"
         {"jsonrpc":"2.0","id":1,"method":"tool/call","params":{"name":"memory_list","trusted":false}}
-        {"jsonrpc":"2.0","id":2,"method":"tool/call","params":{"name":"memory_write","trusted":false,"arguments":{"name":"Blocked","description":"Defaults to project"}}}
-        {"jsonrpc":"2.0","id":3,"method":"command/invoke","params":{"name":"memory","args":"status","trusted":false}}
-        {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"list","trusted":false}}
-        {"jsonrpc":"2.0","id":5,"method":"command/invoke","params":{"name":"memory","args":"search keyword","trusted":false}}
-        {"jsonrpc":"2.0","id":6,"method":"command/invoke","params":{"name":"dream","args":"status","trusted":false}}
-        {"jsonrpc":"2.0","id":7,"method":"command/invoke","params":{"name":"dream","args":"run","trusted":false}}
+        {"jsonrpc":"2.0","id":2,"method":"tool/call","params":{"name":"memory_write","trusted":false,"arguments":{"scope":"user","name":"Blocked User Write","description":"Must be rejected in untrusted workspace"}}}
+        {"jsonrpc":"2.0","id":3,"method":"tool/call","params":{"name":"memory_delete","trusted":false,"arguments":{"scope":"user","slug":"user-note"}}}
+        {"jsonrpc":"2.0","id":4,"method":"command/invoke","params":{"name":"memory","args":"status","trusted":false}}
+        {"jsonrpc":"2.0","id":5,"method":"command/invoke","params":{"name":"memory","args":"list","trusted":false}}
+        {"jsonrpc":"2.0","id":6,"method":"command/invoke","params":{"name":"memory","args":"search keyword","trusted":false}}
+        {"jsonrpc":"2.0","id":7,"method":"command/invoke","params":{"name":"dream","args":"status","trusted":false}}
+        {"jsonrpc":"2.0","id":8,"method":"command/invoke","params":{"name":"dream","args":"run","trusted":false}}
     "#};
 
     let responses = run_oneway(&temp, input);
@@ -558,9 +564,17 @@ fn untrusted_tool_call_and_command_invoke_isolate_project_scope() {
         .collect();
     assert_eq!(listed_slugs, vec!["user-note"]);
     assert_eq!(responses[1].result.as_ref().unwrap()["is_error"], true);
+    assert_eq!(responses[2].result.as_ref().unwrap()["is_error"], true);
+    assert!(
+        store
+            .paths()
+            .memory_file(MemoryScope::User, "user-note")
+            .unwrap()
+            .exists()
+    );
 
-    assert_eq!(responses[2].result.as_ref().unwrap()["mode"], "markdown");
-    let status_content = responses[2].result.as_ref().unwrap()["content"]
+    assert_eq!(responses[3].result.as_ref().unwrap()["mode"], "markdown");
+    let status_content = responses[3].result.as_ref().unwrap()["content"]
         .as_str()
         .unwrap();
     assert!(status_content.contains("- **User**: 1 total"));
@@ -570,20 +584,20 @@ fn untrusted_tool_call_and_command_invoke_isolate_project_scope() {
     assert!(!status_content.contains("Oversized"));
 
     assert_eq!(
-        responses[3].result.as_ref().unwrap()["description"],
+        responses[4].result.as_ref().unwrap()["description"],
         "1 memory"
     );
-    let list_content = responses[3].result.as_ref().unwrap()["content"]
+    let list_content = responses[4].result.as_ref().unwrap()["content"]
         .as_str()
         .unwrap();
     assert!(list_content.contains("user-note"));
     assert!(!list_content.contains("project-secret"));
 
     assert_eq!(
-        responses[4].result.as_ref().unwrap()["description"],
+        responses[5].result.as_ref().unwrap()["description"],
         "1 search hit"
     );
-    let search_content = responses[4].result.as_ref().unwrap()["content"]
+    let search_content = responses[5].result.as_ref().unwrap()["content"]
         .as_str()
         .unwrap();
     assert!(search_content.contains("user-note"));
@@ -591,7 +605,7 @@ fn untrusted_tool_call_and_command_invoke_isolate_project_scope() {
     assert!(!store.paths().cache_db.exists());
     assert!(store.paths().user_cache_db().exists());
 
-    for response in &responses[5..=6] {
+    for response in &responses[6..=7] {
         let result = response.result.as_ref().unwrap();
         assert_eq!(result["mode"], "system");
         assert_eq!(
@@ -599,7 +613,7 @@ fn untrusted_tool_call_and_command_invoke_isolate_project_scope() {
             "Dream commands are unavailable in untrusted workspaces."
         );
     }
-    assert!(!store.paths().backups_dir().exists());
+    assert!(!store.paths().backups_dir().unwrap().exists());
 }
 
 #[test]
@@ -664,14 +678,30 @@ fn untrusted_requests_succeed_without_touching_nonexistent_cwd() {
             .unwrap()
             .contains("Global Preference")
     );
-    for (idx, response) in responses[1..=5].iter().enumerate() {
+    for (idx, response) in responses[1..=3].iter().enumerate() {
         let request_id = idx + 2;
         let result = &response.result;
         assert!(
             result.as_ref().unwrap().get("is_error").is_none(),
-            "tool request {request_id} returned runtime error: {result:?}"
+            "read-only tool request {request_id} returned runtime error: {result:?}"
         );
     }
+    for (idx, response) in responses[4..=5].iter().enumerate() {
+        let request_id = idx + 5;
+        let result = response.result.as_ref().unwrap();
+        assert_eq!(
+            result["is_error"], true,
+            "mutating tool request {request_id} should be rejected in untrusted workspace"
+        );
+    }
+    assert!(
+        user_store
+            .paths()
+            .memory_file(MemoryScope::User, "global-pref")
+            .unwrap()
+            .exists()
+    );
+    assert!(!temp.path().join("data/agent-memory/untrusted").exists());
     assert!(
         responses[6].result.as_ref().unwrap()["content"]
             .as_str()
@@ -807,7 +837,7 @@ fn untrusted_hook_invoke_short_circuits_without_hints_or_project_mutations() {
     assert_eq!(fresh_responses.len(), 3);
     assert_eq!(fresh_responses[1].result, Some(json!({})));
     assert_eq!(fresh_responses[2].result, Some(json!({})));
-    assert!(!fresh_paths.project_dir.exists());
+    assert!(!fresh_paths.project_dir().unwrap().exists());
 
     let seeded_temp = TempDir::new().unwrap();
     let store = seed_memory(

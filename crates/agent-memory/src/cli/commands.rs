@@ -104,7 +104,7 @@ pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     };
 
     if args.raw {
-        let path = ctx.paths.memory_file(scope, &args.slug);
+        let path = ctx.paths.memory_file(scope, &args.slug)?;
         let raw = match fs::read_to_string(&path) {
             Ok(text) => text,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -136,7 +136,7 @@ pub(super) fn write(ctx: &CliContext, mut args: WriteArgs) -> Result<()> {
     };
     validate_slug(&slug)?;
 
-    let exists = ctx.paths.memory_file(scope, &slug).exists();
+    let exists = ctx.paths.memory_file(scope, &slug)?.exists();
     let memory = if exists {
         let body = load_body(args.body.take(), args.body_file.as_deref())?;
         let store = Store::from_paths(ctx.paths.clone());
@@ -287,17 +287,17 @@ pub(super) fn status(ctx: &CliContext) -> Result<()> {
     let config = load_config(&ctx.paths, &ctx.env)?;
     let health = StoreHealthSnapshot::inspect(&ctx.paths, &config.advisories)?;
     let cache_db = inspect_cache_db(&ctx.paths.cache_db)?;
-    let dream_state = DreamState::load(&ctx.paths.dream_state_file())?;
+    let dream_state = DreamState::load(&ctx.paths.dream_state_file()?)?;
 
     let status_out = StatusOutput {
         paths: ctx.paths.clone(),
         advisories: config.advisories,
         project: ScopeStatus {
-            memory_md_path: ctx.paths.memory_md(MemoryScope::Project),
+            memory_md_path: ctx.paths.memory_md(MemoryScope::Project)?,
             health: health.project,
         },
         user: ScopeStatus {
-            memory_md_path: ctx.paths.memory_md(MemoryScope::User),
+            memory_md_path: ctx.paths.memory_md(MemoryScope::User)?,
             health: health.user,
         },
         cache_db,

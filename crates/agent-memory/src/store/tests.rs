@@ -13,7 +13,7 @@ fn crud_lifecycle_updates_files_and_memory_md() {
         .unwrap();
     assert_eq!(created.slug, "cache-policy");
     assert!(
-        fs::read_to_string(store.paths().memory_md(MemoryScope::Project))
+        fs::read_to_string(store.paths().memory_md(MemoryScope::Project).unwrap())
             .unwrap()
             .contains("cache-policy.md")
     );
@@ -39,7 +39,10 @@ fn crud_lifecycle_updates_files_and_memory_md() {
     assert_eq!(fetched, updated);
 
     let rebuilt = store.rebuild_memory_md(MemoryScope::Project).unwrap();
-    assert_eq!(rebuilt, store.paths().memory_md(MemoryScope::Project));
+    assert_eq!(
+        rebuilt,
+        store.paths().memory_md(MemoryScope::Project).unwrap()
+    );
 
     store.delete(MemoryScope::Project, "cache-policy").unwrap();
     assert!(matches!(
@@ -57,7 +60,7 @@ fn crud_lifecycle_updates_files_and_memory_md() {
         }) if slug == "cache-policy"
     ));
     assert!(
-        !fs::read_to_string(store.paths().memory_md(MemoryScope::Project))
+        !fs::read_to_string(store.paths().memory_md(MemoryScope::Project).unwrap())
             .unwrap()
             .contains("cache-policy.md")
     );
@@ -105,8 +108,12 @@ fn moving_file_between_scopes_derives_new_scope_without_frontmatter_drift() {
         .unwrap();
     let project_path = store
         .paths()
-        .memory_file(MemoryScope::Project, &created.slug);
-    let user_path = store.paths().memory_file(MemoryScope::User, &created.slug);
+        .memory_file(MemoryScope::Project, &created.slug)
+        .unwrap();
+    let user_path = store
+        .paths()
+        .memory_file(MemoryScope::User, &created.slug)
+        .unwrap();
 
     fs::rename(&project_path, &user_path).unwrap();
     let moved = store.get(MemoryScope::User, &created.slug).unwrap();
@@ -125,7 +132,8 @@ fn create_allows_topic_files_exceeding_soft_oversized_threshold() {
     let created = store.create(input).unwrap();
     let path = store
         .paths()
-        .memory_file(MemoryScope::Project, &created.slug);
+        .memory_file(MemoryScope::Project, &created.slug)
+        .unwrap();
     let size = fs::metadata(path).unwrap().len();
 
     assert!(size > 12_000);
@@ -138,14 +146,17 @@ fn scope_store_handles_project_and_user_symmetrically() {
     for scope in [MemoryScope::Project, MemoryScope::User] {
         let scoped = store.scope(scope);
         assert_eq!(scoped.scope(), scope);
-        assert_eq!(scoped.dir(), store.paths().scope_dir(scope));
+        assert_eq!(
+            scoped.dir().unwrap(),
+            store.paths().scope_dir(scope).unwrap()
+        );
 
         let created = scoped.create(new_memory("Scoped Note", scope)).unwrap();
         assert_eq!(created.scope, scope);
         assert_eq!(scoped.list().unwrap().len(), 1);
         assert_eq!(scoped.get("scoped-note").unwrap(), created);
         assert!(
-            fs::read_to_string(scoped.memory_md_path())
+            fs::read_to_string(scoped.memory_md_path().unwrap())
                 .unwrap()
                 .contains("scoped-note.md")
         );
@@ -175,7 +186,7 @@ fn concurrent_creates_serialize_writes_and_preserve_all_memory_md_entries() {
     });
 
     let memories = store.list(MemoryScope::Project).unwrap();
-    let index = fs::read_to_string(store.paths().memory_md(MemoryScope::Project)).unwrap();
+    let index = fs::read_to_string(store.paths().memory_md(MemoryScope::Project).unwrap()).unwrap();
 
     assert_eq!(memories.len(), workers);
     for idx in 0..workers {

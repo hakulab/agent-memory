@@ -32,7 +32,7 @@ pub(super) fn sync_in_tx(
     let mut report = SyncReport::default();
 
     for &scope in scopes {
-        let dir = paths.memories_dir(scope);
+        let dir = paths.memories_dir(scope)?;
         for entry in list_markdown_files(&dir)? {
             sync_file_entry(tx, scope, &entry, &existing, &mut seen, &mut report)?;
         }
