@@ -624,11 +624,9 @@ fn untrusted_requests_succeed_without_touching_nonexistent_cwd() {
         xdg_data_home: Some(temp.path().join("data")),
         xdg_cache_home: Some(temp.path().join("cache")),
         xdg_config_home: Some(temp.path().join("config")),
-        agent_memory_dir: None,
-        agent_memory_cache_dir: None,
+        ..PathEnv::default()
     };
-    let user_paths = StorePaths::resolve_user_only(&env).unwrap();
-    let user_store = Store::from_paths(user_paths);
+    let user_store = Store::from_paths(StorePaths::resolve_user_only(&env).unwrap());
     user_store
         .create(NewMemory {
             slug: Some("global-pref".to_owned()),
@@ -647,8 +645,8 @@ fn untrusted_requests_succeed_without_touching_nonexistent_cwd() {
         {"jsonrpc":"2.0","id":2,"method":"tool/call","params":{"name":"memory_list","cwd":"/nonexistent/untrusted/workspace","trusted":false}}
         {"jsonrpc":"2.0","id":3,"method":"tool/call","params":{"name":"memory_read","cwd":"/nonexistent/untrusted/workspace","trusted":false,"arguments":{"slug":"global-pref"}}}
         {"jsonrpc":"2.0","id":4,"method":"tool/call","params":{"name":"memory_search","cwd":"/nonexistent/untrusted/workspace","trusted":false,"arguments":{"query":"untrusted"}}}
-        {"jsonrpc":"2.0","id":5,"method":"tool/call","params":{"name":"memory_write","cwd":"/nonexistent/untrusted/workspace","trusted":false,"arguments":{"scope":"user","name":"Temp User","description":"Created while untrusted","body":"Safe user write.\n"}}}
-        {"jsonrpc":"2.0","id":6,"method":"tool/call","params":{"name":"memory_delete","cwd":"/nonexistent/untrusted/workspace","trusted":false,"arguments":{"slug":"temp-user"}}}
+        {"jsonrpc":"2.0","id":5,"method":"tool/call","params":{"name":"memory_write","cwd":"/nonexistent/untrusted/workspace","trusted":false,"arguments":{"scope":"user","name":"Temp User","description":"Blocked in untrusted workspace","body":"Must not be written.\n"}}}
+        {"jsonrpc":"2.0","id":6,"method":"tool/call","params":{"name":"memory_delete","cwd":"/nonexistent/untrusted/workspace","trusted":false,"arguments":{"slug":"global-pref"}}}
         {"jsonrpc":"2.0","id":7,"method":"command/invoke","params":{"name":"memory","args":"status","context":{"cwd":"/nonexistent/untrusted/workspace"},"trusted":false}}
         {"jsonrpc":"2.0","id":8,"method":"command/invoke","params":{"name":"memory","args":"list","context":{"cwd":"/nonexistent/untrusted/workspace"},"trusted":false}}
         {"jsonrpc":"2.0","id":9,"method":"command/invoke","params":{"name":"memory","args":"search untrusted","context":{"cwd":"/nonexistent/untrusted/workspace"},"trusted":false}}
@@ -672,54 +670,53 @@ fn untrusted_requests_succeed_without_touching_nonexistent_cwd() {
         );
     }
 
-    assert!(
-        responses[0].result.as_ref().unwrap()["sections"][0]["content"]
-            .as_str()
-            .unwrap()
-            .contains("Global Preference")
-    );
+    let sections_content = responses[0].result.as_ref().unwrap()["sections"][0]["content"]
+        .as_str()
+        .unwrap();
+    assert!(sections_content.contains("Global Preference"));
     for (idx, response) in responses[1..=3].iter().enumerate() {
         let request_id = idx + 2;
-        let result = &response.result;
+        let result = response.result.as_ref().unwrap();
         assert!(
-            result.as_ref().unwrap().get("is_error").is_none(),
+            result.get("is_error").is_none(),
             "read-only tool request {request_id} returned runtime error: {result:?}"
         );
     }
     for (idx, response) in responses[4..=5].iter().enumerate() {
         let request_id = idx + 5;
         let result = response.result.as_ref().unwrap();
-        assert_eq!(
-            result["is_error"], true,
-            "mutating tool request {request_id} should be rejected in untrusted workspace"
+        let content = result["content"].as_str().unwrap();
+        assert_eq!(result["is_error"], true, "request {request_id}");
+        assert!(
+            content.contains("untrusted"),
+            "request {request_id} expected untrusted error, got: {content}"
         );
     }
-    assert!(
-        user_store
-            .paths()
-            .memory_file(MemoryScope::User, "global-pref")
-            .unwrap()
-            .exists()
-    );
+    let global_pref = user_store
+        .paths()
+        .memory_file(MemoryScope::User, "global-pref")
+        .unwrap();
+    let temp_user = user_store
+        .paths()
+        .memory_file(MemoryScope::User, "temp-user")
+        .unwrap();
+    assert!(global_pref.exists());
+    assert!(!temp_user.exists());
     assert!(!temp.path().join("data/agent-memory/untrusted").exists());
-    assert!(
-        responses[6].result.as_ref().unwrap()["content"]
+    for (idx, expected) in [
+        (6, "- **User**: 1 total"),
+        (7, "global-pref"),
+        (8, "global-pref"),
+    ] {
+        let request_id = idx + 1;
+        let content = responses[idx].result.as_ref().unwrap()["content"]
             .as_str()
-            .unwrap()
-            .contains("- **User**: 1 total")
-    );
-    assert!(
-        responses[7].result.as_ref().unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .contains("global-pref")
-    );
-    assert!(
-        responses[8].result.as_ref().unwrap()["content"]
-            .as_str()
-            .unwrap()
-            .contains("global-pref")
-    );
+            .unwrap();
+        assert!(
+            content.contains(expected),
+            "expected `{expected}` in response {request_id}, got: {content}"
+        );
+    }
 }
 
 #[test]
