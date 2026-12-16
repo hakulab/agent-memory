@@ -8,9 +8,10 @@ use crate::error::Result;
 pub(super) const SCHEMA_VERSION: i32 = 2;
 
 const PRAGMAS_SQL: &str = indoc! {"
+    PRAGMA busy_timeout = 5000;
     PRAGMA journal_mode = WAL;
     PRAGMA synchronous = NORMAL;
-    PRAGMA busy_timeout = 5000;
+    PRAGMA foreign_keys = ON;
 "};
 
 const DROP_SCHEMA_SQL: &str = indoc! {"
@@ -93,8 +94,7 @@ pub(super) fn apply_pragmas(conn: &Connection) -> Result<()> {
 }
 
 pub(super) fn ensure_schema(conn: &mut Connection) -> Result<()> {
-    let version: i32 = conn.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    if version != SCHEMA_VERSION {
+    if read_user_version(conn)? != SCHEMA_VERSION {
         recreate_schema(conn)?;
     }
     Ok(())
@@ -102,9 +102,16 @@ pub(super) fn ensure_schema(conn: &mut Connection) -> Result<()> {
 
 fn recreate_schema(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if read_user_version(&tx)? == SCHEMA_VERSION {
+        return Ok(());
+    }
     recreate_schema_in_tx(&tx)?;
     tx.commit()?;
     Ok(())
+}
+
+fn read_user_version(conn: &Connection) -> Result<i32> {
+    Ok(conn.query_row("PRAGMA user_version", [], |row| row.get(0))?)
 }
 
 pub(super) fn recreate_schema_in_tx(tx: &Transaction<'_>) -> Result<()> {

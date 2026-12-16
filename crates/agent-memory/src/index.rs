@@ -15,6 +15,7 @@ use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
+use crate::fs_util::FileLock;
 use crate::model::{MemoryKind, MemoryScope};
 use crate::paths::StorePaths;
 
@@ -62,9 +63,7 @@ impl MemoryIndex {
     /// Opens or creates the SQLite cache at `path`, auto-rebuilding on schema version mismatch
     /// or database corruption.
     pub fn open(path: &Path) -> Result<Self> {
-        if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-            fs::create_dir_all(parent)?;
-        }
+        let _lock = FileLock::acquire_blocking(&index_lock_path(path))?;
 
         match open_and_init_file(path) {
             Ok(conn) => Ok(Self { conn }),
@@ -138,6 +137,13 @@ impl MemoryIndex {
     }
 }
 
+fn index_lock_path(path: &Path) -> PathBuf {
+    match path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
+        Some(parent) => parent.join(".index.lock"),
+        None => PathBuf::from(".index.lock"),
+    }
+}
+
 fn open_and_init_file(path: &Path) -> Result<Connection> {
     let mut conn = Connection::open(path)?;
     schema::apply_pragmas(&conn)?;
@@ -165,7 +171,7 @@ fn is_corrupt_sqlite_error(err: &Error) -> bool {
 
 fn remove_sqlite_files(path: &Path) {
     _ = fs::remove_file(path);
-    for suffix in ["-wal", "-shm"] {
+    for suffix in ["-wal", "-shm", "-journal"] {
         let mut sidecar = path.as_os_str().to_os_string();
         sidecar.push(suffix);
         _ = fs::remove_file(PathBuf::from(sidecar));
