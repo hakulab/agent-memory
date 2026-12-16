@@ -733,7 +733,9 @@ fn search_or_backfill_credits_connector_subslice_coverage() {
         );
     }
     let padding = "context ".repeat(100);
-    let padded_body = format!("{padding}See crates/agent-memory/src/index/search.rs and alpha.\n");
+    let padded_body = format!(
+        "{padding}See crates/agent-memory/src/index/search.rs, wal_checkpoint, and alpha.\n"
+    );
     seed_memory(
         &store,
         "path-and-alpha",
@@ -752,16 +754,25 @@ fn search_or_backfill_credits_connector_subslice_coverage() {
     let mut index = MemoryIndex::open_in_memory().unwrap();
     index.sync(store.paths()).unwrap();
 
-    let hits = index
-        .search(&SearchQuery {
-            text: "search.rs alpha missing".to_owned(),
-            ..SearchQuery::default()
-        })
-        .unwrap();
-    let slugs: Vec<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
+    for query_text in ["search.rs alpha missing", "checkpoint alpha missing"] {
+        let hits = index
+            .search(&SearchQuery {
+                text: query_text.to_owned(),
+                ..SearchQuery::default()
+            })
+            .unwrap();
+        let slugs: Vec<&str> = hits.iter().map(|h| h.slug.as_str()).collect();
 
-    assert_eq!(slugs, vec!["path-and-alpha", "alpha-only"]);
-    assert!(hits[0].score > hits[1].score);
+        assert_eq!(
+            slugs,
+            vec!["path-and-alpha", "alpha-only"],
+            "expected coverage boost for `{query_text}`"
+        );
+        assert!(
+            hits[0].score > hits[1].score,
+            "expected higher score for `{query_text}`"
+        );
+    }
 }
 
 #[test]
@@ -792,7 +803,12 @@ fn search_or_backfill_requires_word_boundaries_for_connector_coverage() {
     );
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
-    index.sync(store.paths()).unwrap();
+    index
+        .sync_scopes(store.paths(), &[MemoryScope::User])
+        .unwrap();
+    index
+        .sync_scopes(store.paths(), &[MemoryScope::Project])
+        .unwrap();
     let now_ms = Timestamp::now().as_millisecond();
     index
         .conn
@@ -885,7 +901,12 @@ fn search_breaks_equal_score_and_timestamp_ties_with_project_before_user() {
     }
 
     let mut index = MemoryIndex::open_in_memory().unwrap();
-    index.sync(store.paths()).unwrap();
+    index
+        .sync_scopes(store.paths(), &[MemoryScope::User])
+        .unwrap();
+    index
+        .sync_scopes(store.paths(), &[MemoryScope::Project])
+        .unwrap();
     let now_ms = Timestamp::now().as_millisecond();
     index
         .conn
