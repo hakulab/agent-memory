@@ -56,17 +56,17 @@ Inspect recent session transcripts from the user's coding-agent harnesses since 
 
 Common harness transcript locations include:
 
-| Harness             | Approximate Transcript Location                                                                                                     |
-| ------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| `oxide-code` (`ox`) | `${XDG_DATA_HOME:-~/.local/share}/ox/sessions.db` (SQLite database)                                                                 |
-| Claude Code         | `~/.claude/projects/<encoded-cwd>/*.jsonl` (one directory per worktree path)                                                        |
-| Codex               | `~/.codex/memories/rollout_summaries/*.md` (condensed summaries with `cwd:` and `rollout_path:` headers under `~/.codex/sessions/`) |
-| Pi / OMP            | `~/.omp/agent/sessions/*/*.jsonl` (session header records `cwd`)                                                                    |
+| Harness             | Approximate Transcript Location                                                                 |
+| ------------------- | ----------------------------------------------------------------------------------------------- |
+| `oxide-code` (`ox`) | `${XDG_DATA_HOME:-~/.local/share}/ox/sessions.db` (SQLite database)                             |
+| Claude Code         | `~/.claude/projects/<encoded-cwd>/*.jsonl` (one directory per worktree path)                    |
+| Codex               | `~/.codex/state_5.sqlite` (SQLite `threads` table indexing rollouts under `~/.codex/sessions/`) |
+| Pi / OMP            | `~/.omp/agent/sessions/*/*.jsonl` (session header records `cwd`)                                |
 
-Treat all transcript locations and natively managed stores (`~/.codex/memories/`, `~/.omp/agent/agent.db`) as strictly read-only:
+Treat all transcript locations and natively managed stores (`~/.codex/`, `~/.omp/agent/agent.db`) as strictly read-only:
 
 - Check which locations exist on this machine and filter sessions to the current repository's worktree paths modified since `last_consolidated_at`.
-- For Codex, start with condensed `~/.codex/memories/rollout_summaries/*.md` filtered by `cwd:` and inspect raw rollouts under `~/.codex/sessions/` only when a summary lacks needed detail.
+- For Codex, query `~/.codex/state_5.sqlite` with `sqlite3 -readonly` against the `threads` table, filtering `cwd` against `git worktree list` and `updated_at >= last_consolidated_at` (converting `last_consolidated_at` to Unix epoch seconds) to select `rollout_path` and `title`. Read the returned `.jsonl` rollout file directly, or decompress `.jsonl.zst` archives through `zstdcat`.
 - Choose whatever read-only inspection method fits each harness's on-disk format and avoid loading entire raw transcripts into context.
 - Skip transcripts if none exist for this repository or if recent sessions add no durable facts.
 

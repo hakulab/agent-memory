@@ -32,3 +32,4 @@ substituters
 swatinem
 taiki
 taplo
+zstdcat
