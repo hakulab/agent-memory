@@ -7,9 +7,20 @@
     "type": "git",
     "url": "https://github.com/hakulab/agent-memory.git"
   },
+  "pi": {
+    "extensions": [
+      "./extensions/omp/agent-memory.ts"
+    ],
+    "skills": [
+      "./skills"
+    ]
+  },
   "omp": {
     "extensions": [
       "./extensions/omp/agent-memory.ts"
+    ],
+    "skills": [
+      "./skills"
     ]
   }
 }

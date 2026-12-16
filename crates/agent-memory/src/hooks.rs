@@ -19,11 +19,11 @@ use crate::store::Store;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum HookHarness {
-    Ox,
     Claude,
     Codex,
-    Omp,
     Agy,
+    Omp,
+    Ox,
     Generic,
 }
 
@@ -31,11 +31,11 @@ impl HookHarness {
     /// Returns the canonical snake-case string representation.
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Ox => "ox",
             Self::Claude => "claude",
             Self::Codex => "codex",
-            Self::Omp => "omp",
             Self::Agy => "agy",
+            Self::Omp => "omp",
+            Self::Ox => "ox",
             Self::Generic => "generic",
         }
     }
@@ -259,7 +259,7 @@ pub fn format_hook_output(outcome: &HookOutcome) -> Result<String> {
     };
 
     match outcome.harness {
-        HookHarness::Ox | HookHarness::Claude => Ok(serde_json::to_string(&json!({
+        HookHarness::Claude | HookHarness::Ox => Ok(serde_json::to_string(&json!({
             "systemMessage": message,
         }))?),
         HookHarness::Codex | HookHarness::Omp | HookHarness::Generic => Ok(message.clone()),
@@ -270,17 +270,6 @@ pub fn format_hook_output(outcome: &HookOutcome) -> Result<String> {
 
 fn format_session_start_output(outcome: &HookOutcome) -> Result<String> {
     match outcome.harness {
-        HookHarness::Omp => {
-            let context = outcome.memory_context.as_deref().map(str::trim_end);
-            let notice = outcome.nudge.as_deref();
-            if context.is_none() && notice.is_none() {
-                return Ok(String::new());
-            }
-            Ok(serde_json::to_string(&OmpSessionStartOutput {
-                context,
-                notice,
-            })?)
-        }
         HookHarness::Claude | HookHarness::Codex => {
             let Some(message) = combined_context(outcome) else {
                 return Ok(String::new());
@@ -305,6 +294,17 @@ fn format_session_start_output(outcome: &HookOutcome) -> Result<String> {
                     },
                 ],
             }))?)
+        }
+        HookHarness::Omp => {
+            let context = outcome.memory_context.as_deref().map(str::trim_end);
+            let notice = outcome.nudge.as_deref();
+            if context.is_none() && notice.is_none() {
+                return Ok(String::new());
+            }
+            Ok(serde_json::to_string(&OmpSessionStartOutput {
+                context,
+                notice,
+            })?)
         }
         HookHarness::Ox => {
             let Some(message) = combined_context(outcome) else {
@@ -538,14 +538,14 @@ mod tests {
         let nudge = "Run `agent-memory dream --preflight`.".to_owned();
         let json_expected = r#"{"systemMessage":"Run `agent-memory dream --preflight`."}"#;
         let cases = [
-            (HookHarness::Ox, Some(nudge.clone()), json_expected),
             (HookHarness::Claude, Some(nudge.clone()), json_expected),
             (HookHarness::Codex, Some(nudge.clone()), nudge.as_str()),
-            (HookHarness::Omp, Some(nudge.clone()), nudge.as_str()),
             (HookHarness::Agy, Some(nudge.clone()), ""),
+            (HookHarness::Omp, Some(nudge.clone()), nudge.as_str()),
+            (HookHarness::Ox, Some(nudge.clone()), json_expected),
             (HookHarness::Generic, Some(nudge.clone()), nudge.as_str()),
-            (HookHarness::Ox, None, ""),
             (HookHarness::Agy, None, ""),
+            (HookHarness::Ox, None, ""),
             (HookHarness::Generic, None, ""),
         ];
 
@@ -734,11 +734,11 @@ mod tests {
         }
 
         for harness in [
-            HookHarness::Ox,
             HookHarness::Claude,
             HookHarness::Codex,
-            HookHarness::Omp,
             HookHarness::Agy,
+            HookHarness::Omp,
+            HookHarness::Ox,
             HookHarness::Generic,
         ] {
             let empty =

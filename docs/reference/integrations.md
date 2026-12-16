@@ -1,20 +1,22 @@
 # Integrations Reference
 
-`agent-memory` connects to coding agents through native multi-harness plugins, a stdio MCP server, a native `oxide-code` (`ox-protocol` v1) plugin, CLI lifecycle hooks, and bundled skills.
+`agent-memory` connects to coding agents through native plugins (including the `ox-protocol` v1 Oxide Code plugin), a stdio MCP server, CLI lifecycle hooks, and bundled skills.
 
 ## Native Plugins
 
 The repository root ships thin plugin manifests that reuse the single `skills/` directory and MCP server configuration so each supported harness can install `agent-memory` in one step (ensure `agent-memory` is on `PATH`):
 
-| Harness             | Manifests at Repo Root                                                        | Install / Load                                                                                       |
-| ------------------- | ----------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| `oxide-code` (`ox`) | Auto-discovered `ox-plugin-memory` binary on `PATH`                           | Install `ox-plugin-memory` (see [`oxide-code` Plugin](#oxide-code-plugin))                           |
-| Claude Code         | `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/`      | `claude --plugin-dir /path/to/agent-memory`                                                          |
-| Codex               | `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/`      | Load the repository as a plugin directory (shares Claude Code manifests and 3s `SessionEnd` timeout) |
-| Oh-My-Pi (`omp`)    | `package.json`, `extensions/omp/agent-memory.ts`, `.mcp.json`, `skills/`      | Install the repository as an OMP package                                                             |
-| Antigravity (`agy`) | `.antigravity-plugin/plugin.json`, `hooks.json`, `mcp_config.json`, `skills/` | Register or copy the repository into a `plugins/` directory                                          |
+| Harness             | Manifests at Repo Root                                                                           | Install / Load                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| Claude Code         | `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/`                         | Run `claude --plugin-dir /path/to/agent-memory`.                                           |
+| Codex               | `.claude-plugin/plugin.json`, `.mcp.json`, `hooks/hooks.json`, `skills/`                         | Load the repository as a plugin directory (shares Claude Code manifests).                  |
+| `agy` (Antigravity) | `.antigravity-plugin/plugin.json`, `hooks.json`, `mcp_config.json`, `skills/`                    | Install with `agy plugin install` or copy the repository into `~/.gemini/config/plugins/`. |
+| Pi / OMP            | `package.json` (`pi` and `omp` with `extensions` and `skills`), `extensions/omp/agent-memory.ts` | Install the repository with `pi install` or as an OMP package.                             |
+| Oxide Code (`ox`)   | Auto-discovered `ox-plugin-memory` binary on `PATH` (or `serve --ox-plugin`)                     | Install `ox-plugin-memory` (see [Oxide Code Plugin](#oxide-code-plugin)).                  |
 
-Antigravity's `hooks.json` schema currently defines `SessionStart` without a `SessionEnd` event, so the root `hooks.json` wires `SessionStart` only.
+OpenCode and DSH (DeepSeek Harness) integrate through the stdio MCP server and bundled skills, and DSH can optionally mount Claude Code or Codex hook bridges.
+
+`agy`'s `hooks.json` schema defines `SessionStart` without a `SessionEnd` event, so the root `hooks.json` wires `SessionStart` only.
 
 ## Memory Tools
 
@@ -47,9 +49,9 @@ Start the Model Context Protocol server with `agent-memory serve --mcp` over std
 
 Pass `--cwd <PATH>` in `args` when the client does not spawn the server in the target workspace directory.
 
-## `oxide-code` Plugin
+## Oxide Code Plugin
 
-`oxide-code` auto-enables `ox-plugin-memory` under `name = "memory"` when the binary is on `PATH`. To customize plugin settings or configure the binary explicitly, add a `[[plugins]]` entry in `oxide-code` configuration:
+Oxide Code (`ox`) auto-enables `ox-plugin-memory` under `name = "memory"` when the binary is on `PATH`. To customize plugin settings or configure the binary explicitly, add a `[[plugins]]` entry in Oxide Code configuration:
 
 ```toml
 [[plugins]]
@@ -80,7 +82,7 @@ command = ["agent-memory", "serve", "--ox-plugin"]
 
 ### Untrusted Workspaces
 
-When `oxide-code` passes `trusted: false`, the plugin isolates the session from project-scoped state across every request surface:
+When Oxide Code passes `trusted: false`, the plugin isolates the session from project-scoped state across every request surface:
 
 - **`prompt/sections`**: injects only `user`-scope memories.
 - **`tool/call`**: restricts `memory_list`, `memory_read`, `memory_delete`, and `memory_search` to `user` scope, rejects explicit `project`-scope requests and `memory_write` calls without `scope: "user"`, and isolates search indexing to a user-only cache.
@@ -109,22 +111,24 @@ agent-memory hook <harness> [--event <event>]
 - **`SessionStart` index injection**: `session_start` renders non-empty project and user `MEMORY.md` indexes together with usage instructions (sharing the same renderer as the `ox-protocol` plugin) and combines them with the auto-dream nudge when all three gates pass. When both scopes are empty and auto-dream is not due, stdout is empty (unless global `--json` is passed, which always emits the structured `HookOutcome`).
 - **Stdout contract**: when non-empty, stdout depends on `<harness>` and `<event>`:
 
-| Harness           | `session-start` Stdout                                                              | `session-end` / `stop` Stdout (when due)                                             |
-| ----------------- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| `claude`, `codex` | `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"..."}}` | `claude`: `{"systemMessage":"..."}`, `codex`: plain-text nudge                       |
-| `agy`             | `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`                       | Empty (AGY has no `SessionEnd` event, and `Stop` only accepts `decision` / `reason`) |
-| `omp`             | `{"context":"...","notice":"..."}` (each field omitted when absent)                 | Plain-text nudge                                                                     |
-| `ox`              | `{"systemMessage":"..."}`                                                           | `{"systemMessage":"..."}`                                                            |
-| `generic`         | Plain-text `MEMORY.md` index and due nudge                                          | Plain-text nudge                                                                     |
+| Harness           | `session-start` Stdout                                                              | `session-end` / `stop` Stdout (when due)                                               |
+| ----------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| `claude`, `codex` | `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"..."}}` | `claude`: `{"systemMessage":"..."}`, `codex`: plain-text nudge                         |
+| `agy`             | `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`                       | Empty (`agy` has no `SessionEnd` event, and `Stop` only accepts `decision` / `reason`) |
+| `omp` (Pi / OMP)  | `{"context":"...","notice":"..."}` (each field omitted when absent)                 | Plain-text nudge                                                                       |
+| `ox`              | `{"systemMessage":"..."}`                                                           | `{"systemMessage":"..."}`                                                              |
+| `generic`         | Plain-text `MEMORY.md` index and due nudge                                          | Plain-text nudge                                                                       |
+
+OpenCode integrates through JS/TS plugins and does not use shell hooks, while DSH can invoke `claude`, `codex`, or `generic` through its hook bridges.
 
 ## Bundled Skills
 
-`agent-memory` ships two self-contained, harness-agnostic skills packaged at `$out/share/agent-memory/skills/` in `packages.${system}.skills` and `packages.${system}.default`, and under `skills/` in GitHub release archives:
+`agent-memory` ships two self-contained, harness-agnostic skills packaged at `$out/share/agent-memory/skills/` in `packages.${system}.skills` and `packages.${system}.default`, and under `skills/` in GitHub release archives. Harnesses installed through a native plugin load `skills/` automatically, while the manual installation options below cover OpenCode, DSH, Oxide Code, or setups without a native plugin:
 
 | Skill            | Path                             | Purpose                                                                                                                                                             |
 | ---------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `memory-dream`   | `skills/memory-dream/SKILL.md`   | Runs three-layer Auto-Dream consolidation: `dream --preflight`, model-driven read-only transcript inspection, shrink-or-hold consolidation, and `dream --complete`. |
-| `memory-migrate` | `skills/memory-migrate/SKILL.md` | Incrementally migrates durable memories from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness (DSH) stores.                                             |
+| `memory-migrate` | `skills/memory-migrate/SKILL.md` | Incrementally migrates durable memories from Claude Code, Codex, OpenCode, Pi / OMP, and DSH (DeepSeek Harness) stores.                                             |
 
 Each skill directory (`skills/memory-dream/` and `skills/memory-migrate/`) is self-contained (all links stay inside the directory), so copying or symlinking it into any harness's skills directory works from any workspace.
 
@@ -132,14 +136,15 @@ Each skill directory (`skills/memory-dream/` and `skills/memory-migrate/`) is se
 
 Replace `<skill>` with `memory-dream` or `memory-migrate`:
 
-| Harness                | User-Global Skills Directory                                    | Project-Local Skills Directory                   |
-| ---------------------- | --------------------------------------------------------------- | ------------------------------------------------ |
-| `oxide-code` (`ox`)    | `${XDG_CONFIG_HOME:-~/.config}/ox/skills/<skill>`               | `.agents/skills/<skill>` or `.ox/skills/<skill>` |
-| Claude Code            | `~/.claude/skills/<skill>`                                      | `.claude/skills/<skill>`                         |
-| Codex                  | `~/.codex/skills/<skill>`                                       | `.agents/skills/<skill>`                         |
-| OpenCode               | `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/<skill>`         | `.opencode/skills/<skill>`                       |
-| Pi / OMP               | `~/.omp/agent/skills/<skill>` or `~/.pi/agent/skills/<skill>`   | `.agents/skills/<skill>`                         |
-| DeepSeek Harness (DSH) | `${XDG_CONFIG_HOME:-~/.config}/deepseek-harness/skills/<skill>` | `.agents/skills/<skill>`                         |
+| Harness                | User-Global Skills Directory                                  | Project-Local Skills Directory                    |
+| ---------------------- | ------------------------------------------------------------- | ------------------------------------------------- |
+| Claude Code            | `~/.claude/skills/<skill>`                                    | `.claude/skills/<skill>`                          |
+| Codex                  | `~/.codex/skills/<skill>`                                     | `.agents/skills/<skill>`                          |
+| `agy` (Antigravity)    | `~/.gemini/config/skills/<skill>`                             | `.agents/skills/<skill>`                          |
+| OpenCode               | `${XDG_CONFIG_HOME:-~/.config}/opencode/skills/<skill>`       | `.opencode/skills/<skill>`                        |
+| Pi / OMP               | `~/.pi/agent/skills/<skill>` or `~/.omp/agent/skills/<skill>` | `.agents/skills/<skill>`                          |
+| DSH (DeepSeek Harness) | `~/.dsh/skills/<skill>` or `~/.agents/skills/<skill>`         | `.dsh/skills/<skill>` or `.agents/skills/<skill>` |
+| Oxide Code (`ox`)      | `${XDG_CONFIG_HOME:-~/.config}/ox/skills/<skill>`             | `.agents/skills/<skill>` or `.ox/skills/<skill>`  |
 
 ### Nix
 
@@ -151,35 +156,46 @@ let
   skillsDir = "${inputs.agent-memory.packages.${pkgs.stdenv.hostPlatform.system}.skills}/share/agent-memory/skills";
 in
 {
-  # XDG-based harnesses (oxide-code, OpenCode, DSH)
-  xdg.configFile."ox/skills/memory-dream".source = "${skillsDir}/memory-dream";
-  xdg.configFile."ox/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
-  xdg.configFile."opencode/skills/memory-dream".source = "${skillsDir}/memory-dream";
-  xdg.configFile."opencode/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
-  xdg.configFile."deepseek-harness/skills/memory-dream".source = "${skillsDir}/memory-dream";
-  xdg.configFile."deepseek-harness/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
-
-  # Home-directory harnesses (Claude Code, Codex, OMP)
+  # Claude Code
   home.file.".claude/skills/memory-dream".source = "${skillsDir}/memory-dream";
   home.file.".claude/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+
+  # Codex
   home.file.".codex/skills/memory-dream".source = "${skillsDir}/memory-dream";
   home.file.".codex/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+
+  # agy (Antigravity)
+  home.file.".gemini/config/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  home.file.".gemini/config/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+
+  # OpenCode
+  xdg.configFile."opencode/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  xdg.configFile."opencode/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+
+  # Pi / OMP
+  home.file.".pi/agent/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  home.file.".pi/agent/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
   home.file.".omp/agent/skills/memory-dream".source = "${skillsDir}/memory-dream";
   home.file.".omp/agent/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+
+  # DSH (DeepSeek Harness)
+  home.file.".dsh/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  home.file.".dsh/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
+
+  # Oxide Code (ox)
+  xdg.configFile."ox/skills/memory-dream".source = "${skillsDir}/memory-dream";
+  xdg.configFile."ox/skills/memory-migrate".source = "${skillsDir}/memory-migrate";
 }
 ```
 
 ### Release Tarballs
 
-Extracted GitHub release archives (`agent-memory-<target>.tar.gz`) contain `skills/memory-dream/` and `skills/memory-migrate/`. Copy them into your harness's skills directory:
+Extracted GitHub release archives (`agent-memory-<target>.tar.gz`) contain `skills/memory-dream/` and `skills/memory-migrate/`. Copy them into any target directory from [Skill Directories](#skill-directories):
 
 ```bash
-mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills" ~/.claude/skills ~/.codex/skills
-for skill in memory-dream memory-migrate; do
-  cp -R "./skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills/"
-  cp -R "./skills/$skill" "$HOME/.claude/skills/"
-  cp -R "./skills/$skill" "$HOME/.codex/skills/"
-done
+TARGET_SKILLS_DIR="<skills-dir-from-table>"
+mkdir -p "$TARGET_SKILLS_DIR"
+cp -R ./skills/memory-dream ./skills/memory-migrate "$TARGET_SKILLS_DIR/"
 ```
 
 ### Git Checkout
@@ -190,10 +206,6 @@ Clone or use an existing checkout of `agent-memory` and symlink both bundled ski
 REPO="/path/to/agent-memory"
 
 for skill in memory-dream memory-migrate; do
-  # oxide-code (ox)
-  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills"
-  ln -sfn "$REPO/skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills/$skill"
-
   # Claude Code
   mkdir -p ~/.claude/skills
   ln -sfn "$REPO/skills/$skill" "$HOME/.claude/skills/$skill"
@@ -202,17 +214,26 @@ for skill in memory-dream memory-migrate; do
   mkdir -p ~/.codex/skills
   ln -sfn "$REPO/skills/$skill" "$HOME/.codex/skills/$skill"
 
+  # agy (Antigravity)
+  mkdir -p ~/.gemini/config/skills
+  ln -sfn "$REPO/skills/$skill" "$HOME/.gemini/config/skills/$skill"
+
   # OpenCode
   mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills"
   ln -sfn "$REPO/skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills/$skill"
 
   # Pi / OMP
-  mkdir -p ~/.omp/agent/skills
+  mkdir -p ~/.pi/agent/skills ~/.omp/agent/skills
+  ln -sfn "$REPO/skills/$skill" "$HOME/.pi/agent/skills/$skill"
   ln -sfn "$REPO/skills/$skill" "$HOME/.omp/agent/skills/$skill"
 
-  # DeepSeek Harness (DSH)
-  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/deepseek-harness/skills"
-  ln -sfn "$REPO/skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/deepseek-harness/skills/$skill"
+  # DSH (DeepSeek Harness)
+  mkdir -p ~/.dsh/skills
+  ln -sfn "$REPO/skills/$skill" "$HOME/.dsh/skills/$skill"
+
+  # Oxide Code (ox)
+  mkdir -p "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills"
+  ln -sfn "$REPO/skills/$skill" "${XDG_CONFIG_HOME:-$HOME/.config}/ox/skills/$skill"
 done
 ```
 

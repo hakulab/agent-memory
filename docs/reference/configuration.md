@@ -14,7 +14,7 @@ Missing files are ignored. Partial overlays merge `[advisories]` and `[dream]` k
 
 ## `[advisories]`
 
-Controls soft size advisory thresholds evaluated symmetrically across both project and user scopes. Advisories surface in `agent-memory status`, the `oxide-code` plugin's `/memory status` command, and `agent-memory dream --preflight` without truncating `MEMORY.md` or rejecting writes. Setting any key to `0` disables that advisory:
+Controls soft size advisory thresholds evaluated symmetrically across both project and user scopes. Advisories surface in `agent-memory status`, the Oxide Code plugin's `/memory status` command, and `agent-memory dream --preflight` without truncating `MEMORY.md` or rejecting writes. Setting any key to `0` disables that advisory:
 
 | Key               | Type      | Default | Description                                                     |
 | ----------------- | --------- | ------- | --------------------------------------------------------------- |

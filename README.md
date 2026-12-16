@@ -10,8 +10,8 @@
 
 - **Markdown-First Storage & Prompt Index**: Stores project and user memories as plain Markdown files with minimal YAML frontmatter, maintains a `MEMORY.md` index for prompt injection, and backs search with a rebuildable SQLite FTS5 cache using BM25 ranking (see [Storage]).
 - **Auto-Dream Consolidation**: Runs deterministic zero-token preflight (backup snapshots, oversized topic advisories, and store health checks) paired with the bundled `memory-dream` skill for read-only transcript inspection, shrink-or-hold consolidation, and configurable graduation targets (see [Configuration] and [Storage]).
-- **Harness-Agnostic Integrations**: Ships CLI lifecycle hooks (`hook`), plus a stdio MCP server (`serve --mcp`) and a native `oxide-code` plugin (`ox-plugin-memory` / `serve --ox-plugin`) over the same memory tools (see [Integrations]).
-- **Bundled Model-Driven Skills**: Ships self-contained `memory-migrate` (incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness stores) and `memory-dream` skills (see [Integrations] and [Migrating Memories]).
+- **Harness-Agnostic Integrations**: Connects to Claude Code, Codex, `agy` (Antigravity), OpenCode, Pi / OMP, DSH (DeepSeek Harness), and Oxide Code through native plugins (including `ox-plugin-memory`), CLI lifecycle hooks, and a stdio MCP server (see [Integrations]).
+- **Bundled Model-Driven Skills**: Ships self-contained `memory-dream` and `memory-migrate` skills for transcript-backed consolidation and incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DSH stores (see [Integrations] and [Migrating Memories]).
 
 ## Installation
 
@@ -33,7 +33,7 @@ See [Bundled Skills] for installing `memory-dream` and `memory-migrate` into you
 
 ## Quick Start
 
-Pass `--json` to any subcommand for machine-readable output, or `--cwd <PATH>` to target another workspace (see [CLI] for all subcommands and [Integrations] for MCP, `oxide-code`, and lifecycle hook setup).
+Pass `--json` to any subcommand for machine-readable output, or `--cwd <PATH>` to target another workspace (see [CLI] for all subcommands and [Integrations] for native plugins, MCP, and lifecycle hook setup).
 
 ```bash
 # Write a project memory

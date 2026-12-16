@@ -272,22 +272,22 @@ pub struct DreamArgs {
 /// CLI harness argument mapping to [`HookHarness`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum HookHarnessArg {
-    Ox,
     Claude,
     Codex,
-    Omp,
     Agy,
+    Omp,
+    Ox,
     Generic,
 }
 
 impl From<HookHarnessArg> for HookHarness {
     fn from(value: HookHarnessArg) -> Self {
         match value {
-            HookHarnessArg::Ox => Self::Ox,
             HookHarnessArg::Claude => Self::Claude,
             HookHarnessArg::Codex => Self::Codex,
-            HookHarnessArg::Omp => Self::Omp,
             HookHarnessArg::Agy => Self::Agy,
+            HookHarnessArg::Omp => Self::Omp,
+            HookHarnessArg::Ox => Self::Ox,
             HookHarnessArg::Generic => Self::Generic,
         }
     }

@@ -26,13 +26,13 @@ Check symlinked or canonical paths if the first encoded path does not exist, and
 
 Claude Code memory files under `memory/*.md` use optional YAML frontmatter with `name`, `description`, and `type`. Claude Code `type` values map 1:1 to `agent-memory` `kind` values:
 
-| Claude Code `type` | `agent-memory` `kind` | Default `scope` | Notes                                                                      |
-| ------------------ | --------------------- | --------------- | -------------------------------------------------------------------------- |
-| `user`             | `user`                | `user`          | Cross-project user profile, role, or habits                                |
-| `feedback`         | `feedback`            | `project`       | Behavioral corrections (`user` scope when cross-repo)                      |
-| `project`          | `project`             | `project`       | Repository facts, decisions, or ongoing context                            |
-| `reference`        | `reference`           | `project`       | Pointers to external docs, dashboards, or issue trackers                   |
-| _(absent)_         | `project`             | `project`       | Default fallback (infer `user`, `feedback`, or `reference` when indicated) |
+| Claude Code `type` | `agent-memory` `kind` | Default `scope` | Notes                                                                             |
+| ------------------ | --------------------- | --------------- | --------------------------------------------------------------------------------- |
+| `user`             | `user`                | `user`          | Capture cross-project user profile, role, or habits.                              |
+| `feedback`         | `feedback`            | `project`       | Record behavioral corrections (use `user` scope when cross-repo).                 |
+| `project`          | `project`             | `project`       | Capture repository facts, decisions, or ongoing context.                          |
+| `reference`        | `reference`           | `project`       | Store pointers to external docs, dashboards, or issue trackers.                   |
+| _(absent)_         | `project`             | `project`       | Default to `project`, or infer `user`, `feedback`, or `reference` when indicated. |
 
 ## What to Migrate and What to Leave in Place
 
@@ -43,9 +43,9 @@ Claude Code memory files under `memory/*.md` use optional YAML frontmatter with 
 
 - **Skip or leave in place**:
 
-  - `MEMORY.md` inside `memory/`: skip the generated index file unless it contains standalone unlinked notes that do not appear in any topic file.
-  - Checked-in `<repo>/CLAUDE.md`: leave repository-wide team rules in place so version-controlled instructions stay the single source of truth.
-  - Session transcripts under `~/.claude/projects/<encoded-cwd>/*.jsonl`: inspect these read-only during Auto-Dream via the `memory-dream` skill, and do not import raw transcripts as memories.
+  - `MEMORY.md` inside `memory/` (skip unless it contains standalone unlinked notes not present in any topic file)
+  - Checked-in `<repo>/CLAUDE.md` (leave repository-wide team rules in place as the version-controlled source of truth)
+  - Session transcripts under `~/.claude/projects/<encoded-cwd>/*.jsonl` (inspected read-only during Auto-Dream via `memory-dream`)
 
 ## Provenance
 

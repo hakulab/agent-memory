@@ -1,6 +1,6 @@
-# DeepSeek Harness (DSH) Source Reference
+# DSH (DeepSeek Harness) Source Reference
 
-Scan DeepSeek Harness (`DSH`) user-global and workspace-local directories for durable notes, memory files, and personal instructions, then migrate them into `agent-memory`.
+Scan DSH (DeepSeek Harness) user-global and workspace-local directories for durable notes, memory files, and personal instructions, then migrate them into `agent-memory`.
 
 ## Source Paths to Scan
 
@@ -35,7 +35,8 @@ Check both user-global and project-local paths (in the target workspace, or the 
 
 - **Skip or leave in place**:
 
-  - Checked-in `<repo>/AGENTS.md` and `.agents/skills/<name>/SKILL.md`
+  - Checked-in `<repo>/AGENTS.md`, `.agents/skills/<name>/SKILL.md`, `~/.dsh/skills/`, and `<repo>/.dsh/skills/`
+  - Session transcripts under `~/.dsh/sessions/` (inspected read-only during Auto-Dream via `memory-dream`)
   - Provider relay configs (`cordis.patch.yml`, `config.yml`, `settings.json`), signing files, API keys, tokens, Cordis plugins, and raw session databases
 
 ## Provenance

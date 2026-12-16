@@ -35,9 +35,9 @@ Check both user-global and project-local locations:
 
 - **Skip or leave in place**:
 
-  - Checked-in `<repo>/AGENTS.md`: keep shared repository instructions in place as the version-controlled source of truth.
-  - `~/.codex/sessions/`: inspect Codex session transcripts read-only during Auto-Dream via the `memory-dream` skill, and do not import raw transcripts as memories.
-  - `~/.codex/auth.json`, `~/.codex/config.toml`, and any token or credential files: skip authentication, configuration, and secret files.
+  - Checked-in `<repo>/AGENTS.md` (leave shared repository instructions in place as the version-controlled source of truth)
+  - Session transcripts under `~/.codex/sessions/` (inspected read-only during Auto-Dream via `memory-dream`)
+  - `~/.codex/auth.json`, `~/.codex/config.toml`, and any token or credential files
 
 ## Provenance
 

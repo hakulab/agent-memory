@@ -670,6 +670,12 @@ fn hook_session_start_injects_memory_index_and_session_end_omits_it() {
     );
     assert!(omp_start.get("notice").is_none());
 
+    let ox_start = parse_json(&env.cmd(&["hook", "ox", "--event", "session-start"]));
+    let ox_msg = ox_start["systemMessage"].as_str().unwrap();
+    assert!(ox_msg.contains("Build Rule"));
+    assert!(ox_msg.contains("Style Pref"));
+    assert!(!ox_msg.contains("agent-memory dream --preflight"));
+
     let session_end = parse_json(&env.cmd(&["hook", "claude", "--event", "session-end"]));
     let end_msg = session_end["systemMessage"].as_str().unwrap();
     assert!(end_msg.contains("agent-memory dream --preflight"));
@@ -697,6 +703,12 @@ fn hook_session_start_injects_memory_index_and_session_end_omits_it() {
             .unwrap()
             .contains("agent-memory dream --preflight")
     );
+
+    let ox_with_nudge = parse_json(&env.cmd(&["hook", "ox", "--event", "session-start"]));
+    let ox_nudge_msg = ox_with_nudge["systemMessage"].as_str().unwrap();
+    assert!(ox_nudge_msg.contains("Build Rule"));
+    assert!(ox_nudge_msg.contains("Style Pref"));
+    assert!(ox_nudge_msg.contains("agent-memory dream --preflight"));
 }
 
 #[test]
