@@ -86,7 +86,7 @@ impl MemoryIndex {
 
     /// Opens the appropriate SQLite cache for `trusted` and incrementally synchronizes it.
     pub fn open_and_sync(paths: &StorePaths, trusted: bool) -> Result<Self> {
-        if trusted {
+        if trusted && paths.project.is_some() {
             let mut index = Self::open(&paths.cache_db)?;
             index.sync(paths)?;
             Ok(index)
@@ -103,7 +103,12 @@ impl MemoryIndex {
     /// Corrupt Markdown files emit warnings and are excluded from the index, removing any
     /// previously indexed row for that file.
     pub fn sync(&mut self, paths: &StorePaths) -> Result<SyncReport> {
-        self.sync_scopes(paths, &[MemoryScope::Project, MemoryScope::User])
+        let scopes: &[MemoryScope] = if paths.project.is_some() {
+            &[MemoryScope::Project, MemoryScope::User]
+        } else {
+            &[MemoryScope::User]
+        };
+        self.sync_scopes(paths, scopes)
     }
 
     /// Incrementally synchronizes the index with Markdown files for the selected `scopes`.
@@ -122,11 +127,16 @@ impl MemoryIndex {
 
     /// Drops and recreates the SQLite schema, then repopulates it from `paths` atomically.
     pub fn rebuild(&mut self, paths: &StorePaths) -> Result<SyncReport> {
+        let scopes: &[MemoryScope] = if paths.project.is_some() {
+            &[MemoryScope::Project, MemoryScope::User]
+        } else {
+            &[MemoryScope::User]
+        };
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         schema::recreate_schema_in_tx(&tx)?;
-        let report = sync::sync_in_tx(&tx, paths, &[MemoryScope::Project, MemoryScope::User])?;
+        let report = sync::sync_in_tx(&tx, paths, scopes)?;
         tx.commit()?;
         Ok(report)
     }

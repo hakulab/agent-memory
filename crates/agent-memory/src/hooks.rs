@@ -333,7 +333,10 @@ fn combined_context(outcome: &HookOutcome) -> Option<String> {
 }
 
 fn is_consolidate_lock_free(store: &Store) -> bool {
-    if !store.paths().consolidate_lock_file().exists() {
+    let Ok(lock_path) = store.paths().consolidate_lock_file() else {
+        return false;
+    };
+    if !lock_path.exists() {
         return true;
     }
     store.try_lock_consolidate().is_ok()

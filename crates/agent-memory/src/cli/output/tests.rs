@@ -12,7 +12,7 @@ use crate::dream::{
 };
 use crate::index::SyncReport;
 use crate::model::{Frontmatter, KindCounts, MemoryKind, MemoryScope};
-use crate::paths::{ProjectKey, ProjectKeySource};
+use crate::paths::{ProjectKey, ProjectKeySource, ProjectPaths};
 
 #[test]
 fn format_resolve_renders_snake_case_project_key_source() {
@@ -261,12 +261,14 @@ fn format_status_reflects_over_advisory_and_disabled_thresholds() {
 
 fn sample_paths(source: ProjectKeySource) -> StorePaths {
     StorePaths {
-        project_key: ProjectKey {
-            raw: "app-0123456789ab".to_owned(),
-            source,
-        },
+        project: Some(ProjectPaths {
+            project_key: ProjectKey {
+                raw: "app-0123456789ab".to_owned(),
+                source,
+            },
+            project_dir: PathBuf::from("/tmp/data/projects/app-0123456789ab"),
+        }),
         global_dir: PathBuf::from("/tmp/data/global"),
-        project_dir: PathBuf::from("/tmp/data/projects/app-0123456789ab"),
         cache_db: PathBuf::from("/tmp/cache/app-0123456789ab/index.sqlite"),
     }
 }

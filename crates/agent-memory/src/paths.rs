@@ -114,12 +114,19 @@ impl PathEnv {
     }
 }
 
-/// Resolved filesystem locations for a project's memory store and cache.
+/// Resolved project-scoped key and filesystem directory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ProjectPaths {
+    pub project_key: ProjectKey,
+    pub project_dir: PathBuf,
+}
+
+/// Resolved filesystem locations for a memory store and search cache.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct StorePaths {
-    pub project_key: ProjectKey,
+    #[serde(flatten)]
+    pub project: Option<ProjectPaths>,
     pub global_dir: PathBuf,
-    pub project_dir: PathBuf,
     pub cache_db: PathBuf,
 }
 
@@ -148,9 +155,11 @@ impl StorePaths {
         let cache_db = cache_root.join(&project_key.raw).join("index.sqlite");
 
         Ok(Self {
-            project_key,
+            project: Some(ProjectPaths {
+                project_key,
+                project_dir,
+            }),
             global_dir,
-            project_dir,
             cache_db,
         })
     }
@@ -161,16 +170,11 @@ impl StorePaths {
         let data_root = resolve_data_root(env)?;
         let cache_root = resolve_cache_root(env)?;
         let global_dir = data_root.join("global");
-        let project_dir = data_root.join("untrusted");
         let cache_db = cache_root.join("global").join("index.sqlite");
 
         Ok(Self {
-            project_key: ProjectKey {
-                raw: "global".to_owned(),
-                source: ProjectKeySource::Directory,
-            },
+            project: None,
             global_dir,
-            project_dir,
             cache_db,
         })
     }
@@ -184,52 +188,64 @@ impl StorePaths {
         }
     }
 
+    /// Returns the resolved project key, or `None` in user-only mode.
+    pub fn project_key(&self) -> Option<&ProjectKey> {
+        self.project.as_ref().map(|project| &project.project_key)
+    }
+
+    /// Returns the resolved project store directory, or `None` in user-only mode.
+    pub fn project_dir(&self) -> Option<&Path> {
+        self.project
+            .as_ref()
+            .map(|project| project.project_dir.as_path())
+    }
+
     /// Returns the root directory for `scope`.
-    pub fn scope_dir(&self, scope: MemoryScope) -> &Path {
+    pub fn scope_dir(&self, scope: MemoryScope) -> Result<&Path> {
         match scope {
-            MemoryScope::Project => &self.project_dir,
-            MemoryScope::User => &self.global_dir,
+            MemoryScope::Project => self.require_project_dir(),
+            MemoryScope::User => Ok(&self.global_dir),
         }
     }
 
     /// Returns the `memories/` directory for `scope`.
-    pub fn memories_dir(&self, scope: MemoryScope) -> PathBuf {
-        self.scope_dir(scope).join("memories")
+    pub fn memories_dir(&self, scope: MemoryScope) -> Result<PathBuf> {
+        Ok(self.scope_dir(scope)?.join("memories"))
     }
 
     /// Returns the Markdown file path for `slug` in `scope`.
-    pub fn memory_file(&self, scope: MemoryScope, slug: &str) -> PathBuf {
-        self.memories_dir(scope).join(format!("{slug}.md"))
+    pub fn memory_file(&self, scope: MemoryScope, slug: &str) -> Result<PathBuf> {
+        Ok(self.memories_dir(scope)?.join(format!("{slug}.md")))
     }
 
     /// Returns the `MEMORY.md` index file path for `scope`.
-    pub fn memory_md(&self, scope: MemoryScope) -> PathBuf {
-        self.scope_dir(scope).join("MEMORY.md")
+    pub fn memory_md(&self, scope: MemoryScope) -> Result<PathBuf> {
+        Ok(self.scope_dir(scope)?.join("MEMORY.md"))
     }
 
     /// Returns the scope's advisory `.store.lock` path.
-    pub fn store_lock_file(&self, scope: MemoryScope) -> PathBuf {
-        self.scope_dir(scope).join(".store.lock")
+    pub fn store_lock_file(&self, scope: MemoryScope) -> Result<PathBuf> {
+        Ok(self.scope_dir(scope)?.join(".store.lock"))
     }
 
     /// Returns the project's `dream-state.json` path.
-    pub fn dream_state_file(&self) -> PathBuf {
-        self.project_dir.join("dream-state.json")
+    pub fn dream_state_file(&self) -> Result<PathBuf> {
+        Ok(self.require_project_dir()?.join("dream-state.json"))
     }
 
     /// Returns the project's `consolidate.lock` path.
-    pub fn consolidate_lock_file(&self) -> PathBuf {
-        self.project_dir.join("consolidate.lock")
+    pub fn consolidate_lock_file(&self) -> Result<PathBuf> {
+        Ok(self.require_project_dir()?.join("consolidate.lock"))
     }
 
     /// Returns the project's pre-consolidation backup directory.
-    pub fn backups_dir(&self) -> PathBuf {
-        self.project_dir.join("backups")
+    pub fn backups_dir(&self) -> Result<PathBuf> {
+        Ok(self.require_project_dir()?.join("backups"))
     }
 
-    /// Returns the project-level configuration file path.
-    pub fn project_config_file(&self) -> PathBuf {
-        self.project_dir.join("config.toml")
+    /// Returns the project-level configuration file path, or `None` in user-only mode.
+    pub fn project_config_file(&self) -> Option<PathBuf> {
+        self.project_dir().map(|dir| dir.join("config.toml"))
     }
 
     /// Returns the global user-only SQLite cache path (`<cache-root>/global/index.sqlite`).
@@ -240,6 +256,12 @@ impl StorePaths {
             .and_then(Path::parent)
             .unwrap_or(Path::new(""));
         cache_root.join("global").join("index.sqlite")
+    }
+
+    fn require_project_dir(&self) -> Result<&Path> {
+        self.project_dir().ok_or_else(|| {
+            Error::PathResolution("project store path is unavailable in user-only mode".to_owned())
+        })
     }
 }
 

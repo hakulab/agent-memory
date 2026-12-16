@@ -83,6 +83,10 @@ pub(super) fn handle_write(
     ctx: &ToolContext<'_>,
     args: WriteToolArgs,
 ) -> std::result::Result<ToolResult, ToolDispatchError> {
+    if !ctx.trusted {
+        return Ok(ToolResult::runtime_error(&untrusted_mutation_error()));
+    }
+
     let slug = match (&args.slug, &args.name) {
         (Some(slug), _) => slug.clone(),
         (None, Some(name)) => slugify(name),
@@ -94,9 +98,6 @@ pub(super) fn handle_write(
     };
 
     let scope = args.scope.unwrap_or(MemoryScope::Project);
-    if !ctx.trusted && scope == MemoryScope::Project {
-        return Ok(ToolResult::runtime_error(&untrusted_project_error()));
-    }
     let paths = match resolve_tool_paths(ctx) {
         Ok(paths) => paths,
         Err(err) => return Ok(ToolResult::runtime_error(&err)),
@@ -106,7 +107,11 @@ pub(super) fn handle_write(
         return Ok(ToolResult::runtime_error(&err));
     }
 
-    let exists = paths.memory_file(scope, &slug).exists();
+    let memory_file = match paths.memory_file(scope, &slug) {
+        Ok(path) => path,
+        Err(err) => return Ok(ToolResult::runtime_error(&err)),
+    };
+    let exists = memory_file.exists();
     if exists && !args.overwrite {
         return Ok(ToolResult::runtime_error(&Error::AlreadyExists(slug)));
     }
@@ -139,9 +144,16 @@ pub(super) fn handle_write(
 }
 
 pub(super) fn handle_delete(ctx: &ToolContext<'_>, args: &DeleteToolArgs) -> Result<ToolResult> {
+    if !ctx.trusted {
+        return Err(untrusted_mutation_error());
+    }
+
     let paths = resolve_tool_paths(ctx)?;
     let store = Store::from_paths(paths);
-    let scope = resolve_target_scope(&store, ctx.trusted, args.scope, &args.slug)?;
+    let scope = match args.scope {
+        Some(scope) => scope,
+        None => store.resolve_slug_scope(&args.slug)?,
+    };
 
     store.delete(scope, &args.slug)?;
 
@@ -208,6 +220,12 @@ fn resolve_target_scope(
             None | Some(MemoryScope::User) => Ok(MemoryScope::User),
         }
     }
+}
+
+fn untrusted_mutation_error() -> Error {
+    Error::InvalidArgument(
+        "memory writes and deletions are disabled in untrusted workspaces".to_owned(),
+    )
 }
 
 fn write_update(

@@ -11,7 +11,7 @@ use crate::error::Result;
 use crate::hooks::{HookOutcome, format_hook_output};
 use crate::index::SearchHit;
 use crate::model::{DeleteOutput, Memory};
-use crate::paths::StorePaths;
+use crate::paths::{ProjectKey, StorePaths};
 use crate::state::DreamState;
 
 pub(super) fn print_or_json<T: Serialize + ?Sized>(
@@ -41,17 +41,24 @@ pub(super) fn print_hook(outcome: &HookOutcome, json: bool) -> Result<()> {
 }
 
 pub(super) fn format_resolve(paths: &StorePaths) -> String {
-    let raw = &paths.project_key.raw;
-    let source = paths.project_key.source;
-    let project_dir = paths.project_dir.display();
     let global_dir = paths.global_dir.display();
     let cache_db = paths.cache_db.display();
-    formatdoc! {"
-        project_key: {raw} ({source})
-        project_dir: {project_dir}
-        global_dir:  {global_dir}
-        cache_db:    {cache_db}
-    "}
+    if let Some(project) = &paths.project {
+        let raw = &project.project_key.raw;
+        let source = project.project_key.source;
+        let project_dir = project.project_dir.display();
+        formatdoc! {"
+            project_key: {raw} ({source})
+            project_dir: {project_dir}
+            global_dir:  {global_dir}
+            cache_db:    {cache_db}
+        "}
+    } else {
+        formatdoc! {"
+            global_dir:  {global_dir}
+            cache_db:    {cache_db}
+        "}
+    }
 }
 
 pub(super) fn format_list(memories: &[Memory]) -> String {
@@ -188,7 +195,10 @@ pub(super) fn format_dream_complete(state: &DreamState) -> String {
 }
 
 pub(super) fn format_status(status: &StatusOutput) -> String {
-    let project_key = &status.paths.project_key.raw;
+    let project_key = status
+        .paths
+        .project_key()
+        .map_or("(none)", ProjectKey::as_str);
     let cache_path = status.cache_db.path.display();
     let cache_exists = status.cache_db.exists;
     let cache_size = status.cache_db.size_bytes;

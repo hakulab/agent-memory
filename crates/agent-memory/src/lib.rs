@@ -40,7 +40,9 @@ pub use markdown::{
 pub use model::{
     DeleteOutput, Frontmatter, KindCounts, Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory,
 };
-pub use paths::{PathEnv, ProjectKey, ProjectKeySource, StorePaths, normalize_git_remote};
+pub use paths::{
+    PathEnv, ProjectKey, ProjectKeySource, ProjectPaths, StorePaths, normalize_git_remote,
+};
 pub use state::{ConsolidateLock, DREAM_STATE_SCHEMA_VERSION, DreamState};
 pub use store::{ScopeStore, Store};
 

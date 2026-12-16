@@ -55,20 +55,21 @@ fn resolve_prefers_agent_memory_dir_override() {
     };
 
     let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+    let project_key = paths.project_key().unwrap();
 
-    assert_eq!(paths.project_key.source, ProjectKeySource::EnvOverride);
-    assert_eq!(paths.project_dir, expected_dir);
-    assert_eq!(paths.backups_dir(), expected_dir.join("backups"));
+    assert_eq!(project_key.source, ProjectKeySource::EnvOverride);
+    assert_eq!(paths.project_dir(), Some(expected_dir.as_path()));
+    assert_eq!(paths.backups_dir().unwrap(), expected_dir.join("backups"));
     assert_eq!(
         paths.project_config_file(),
-        expected_dir.join("config.toml")
+        Some(expected_dir.join("config.toml"))
     );
-    assert!(paths.project_key.raw.starts_with("custom-store-"));
+    assert!(project_key.raw.starts_with("custom-store-"));
     assert_eq!(
         paths.cache_db,
         temp.path()
             .join("home/.cache/agent-memory")
-            .join(&paths.project_key.raw)
+            .join(&project_key.raw)
             .join("index.sqlite")
     );
     assert_eq!(
@@ -100,8 +101,8 @@ fn resolve_override_dir_is_stable_before_and_after_creation_through_symlink() {
     fs::create_dir_all(&override_dir).unwrap();
     let after = StorePaths::resolve(temp.path(), &env).unwrap();
 
-    assert_eq!(before.project_key, after.project_key);
-    assert_eq!(before.project_dir, after.project_dir);
+    assert_eq!(before.project_key(), after.project_key());
+    assert_eq!(before.project_dir(), after.project_dir());
 }
 
 #[test]
@@ -139,9 +140,10 @@ fn resolve_shares_project_key_across_git_worktree_and_repo_move() {
     let main_paths = StorePaths::resolve(&repo, &env).unwrap();
     let wt_paths = StorePaths::resolve(&worktree, &env).unwrap();
 
-    assert_eq!(main_paths.project_key.source, ProjectKeySource::GitOrigin);
-    assert_eq!(main_paths.project_key, wt_paths.project_key);
-    assert!(main_paths.project_key.raw.starts_with("app-"));
+    let main_key = main_paths.project_key().unwrap();
+    assert_eq!(main_key.source, ProjectKeySource::GitOrigin);
+    assert_eq!(main_paths.project_key(), wt_paths.project_key());
+    assert!(main_key.raw.starts_with("app-"));
 
     let moved = temp.path().join("repo-moved");
     fs::create_dir_all(&moved).unwrap();
@@ -153,7 +155,7 @@ fn resolve_shares_project_key_across_git_worktree_and_repo_move() {
 
     let moved_paths = StorePaths::resolve(&moved, &env).unwrap();
 
-    assert_eq!(moved_paths.project_key, main_paths.project_key);
+    assert_eq!(moved_paths.project_key(), main_paths.project_key());
 }
 
 #[test]
@@ -191,14 +193,16 @@ fn resolve_uses_git_worktree_without_origin_and_directory_outside_git() {
     let wt_paths = StorePaths::resolve(&worktree, &env).unwrap();
     let plain_paths = StorePaths::resolve(&plain_dir, &env).unwrap();
 
-    assert_eq!(repo_paths.project_key.source, ProjectKeySource::GitWorktree);
-    assert_eq!(repo_paths.project_key, wt_paths.project_key);
-    assert_eq!(plain_paths.project_key.source, ProjectKeySource::Directory);
+    let repo_key = repo_paths.project_key().unwrap();
+    let plain_key = plain_paths.project_key().unwrap();
+    assert_eq!(repo_key.source, ProjectKeySource::GitWorktree);
+    assert_eq!(repo_paths.project_key(), wt_paths.project_key());
+    assert_eq!(plain_key.source, ProjectKeySource::Directory);
     assert_eq!(
         plain_paths.cache_db,
         temp.path()
             .join("custom-cache")
-            .join(&plain_paths.project_key.raw)
+            .join(&plain_key.raw)
             .join("index.sqlite")
     );
 }
@@ -280,9 +284,32 @@ fn resolve_for_trust_dispatches_to_project_or_user_only_paths() {
     let trusted = StorePaths::resolve_for_trust(temp.path(), &env, true).unwrap();
     let expected_trusted = StorePaths::resolve(temp.path(), &env).unwrap();
     assert_eq!(trusted, expected_trusted);
+    assert!(trusted.project.is_some());
+    let trusted_json = serde_json::to_value(&trusted).unwrap();
+    assert!(trusted_json["project_key"]["raw"].is_string());
+    assert!(trusted_json["project_dir"].is_string());
 
     let untrusted =
         StorePaths::resolve_for_trust(Path::new("/nonexistent/untrusted"), &env, false).unwrap();
     let expected_untrusted = StorePaths::resolve_user_only(&env).unwrap();
     assert_eq!(untrusted, expected_untrusted);
+    assert!(untrusted.project.is_none());
+    assert!(untrusted.project_key().is_none());
+    assert!(untrusted.project_dir().is_none());
+    assert!(untrusted.project_config_file().is_none());
+    assert!(matches!(
+        untrusted.scope_dir(MemoryScope::Project),
+        Err(Error::PathResolution(_))
+    ));
+    assert!(matches!(
+        untrusted.dream_state_file(),
+        Err(Error::PathResolution(_))
+    ));
+    assert_eq!(
+        untrusted.scope_dir(MemoryScope::User).unwrap(),
+        untrusted.global_dir.as_path()
+    );
+    let untrusted_json = serde_json::to_value(&untrusted).unwrap();
+    assert!(untrusted_json.get("project_key").is_none());
+    assert!(untrusted_json.get("project_dir").is_none());
 }

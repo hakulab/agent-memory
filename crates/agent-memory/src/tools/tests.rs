@@ -425,81 +425,6 @@ fn untrusted_workspace_isolates_read_only_tools_to_user_scope() {
     .unwrap();
     assert!(search_project.is_error);
     assert!(search_project.content.contains("untrusted"));
-}
-
-#[test]
-fn untrusted_workspace_isolates_mutating_tools_to_user_scope() {
-    let (temp, store) = test_store();
-    let env = test_env(&temp);
-    let untrusted = ToolContext {
-        cwd: temp.path(),
-        env: &env,
-        trusted: false,
-    };
-    seed_untrusted_fixture(&store);
-
-    let write_user = parse_result_json(
-        &dispatch(
-            &untrusted,
-            "memory_write",
-            json!({
-                "slug": "untrusted-user-write",
-                "name": "Untrusted User Write",
-                "description": "Allowed in user scope",
-                "scope": "user",
-                "body": "Written in user scope.\n"
-            }),
-        )
-        .unwrap(),
-    );
-    assert_eq!(write_user["scope"], "user");
-    let write_default = dispatch(
-        &untrusted,
-        "memory_write",
-        json!({
-            "name": "Blocked Default",
-            "description": "Defaults to project scope"
-        }),
-    )
-    .unwrap();
-    assert!(write_default.is_error);
-    assert!(write_default.content.contains("untrusted"));
-    let write_project = dispatch(
-        &untrusted,
-        "memory_write",
-        json!({
-            "name": "Blocked Project",
-            "description": "Explicit project scope",
-            "scope": "project"
-        }),
-    )
-    .unwrap();
-    assert!(write_project.is_error);
-    assert!(write_project.content.contains("untrusted"));
-
-    let delete_shared = parse_result_json(
-        &dispatch(
-            &untrusted,
-            "memory_delete",
-            json!({ "slug": "shared-slug" }),
-        )
-        .unwrap(),
-    );
-    assert_eq!(delete_shared["scope"], "user");
-    assert!(
-        store
-            .paths()
-            .memory_file(MemoryScope::Project, "shared-slug")
-            .exists()
-    );
-    let delete_project = dispatch(
-        &untrusted,
-        "memory_delete",
-        json!({ "slug": "project-secret", "scope": "project" }),
-    )
-    .unwrap();
-    assert!(delete_project.is_error);
-    assert!(delete_project.content.contains("untrusted"));
 
     let fresh_temp = TempDir::new().unwrap();
     let fresh_env = test_env(&fresh_temp);
@@ -509,22 +434,108 @@ fn untrusted_workspace_isolates_mutating_tools_to_user_scope() {
         env: &fresh_env,
         trusted: false,
     };
-    let fresh_write = parse_result_json(
+    let fresh_list =
+        parse_result_json(&dispatch(&fresh_untrusted, "memory_list", json!({})).unwrap());
+    let fresh_search = parse_result_json(
         &dispatch(
             &fresh_untrusted,
-            "memory_write",
-            json!({
-                "slug": "fresh-user-write",
-                "name": "Fresh User Write",
-                "description": "Must not create project_dir",
-                "scope": "user",
-                "body": "User-only body.\n"
-            }),
+            "memory_search",
+            json!({ "query": "note" }),
         )
         .unwrap(),
     );
-    assert_eq!(fresh_write["scope"], "user");
-    assert!(!fresh_paths.project_dir.exists());
+    assert_eq!(fresh_list.as_array().unwrap().len(), 0);
+    assert_eq!(fresh_search.as_array().unwrap().len(), 0);
+    assert!(!fresh_paths.project_dir().unwrap().exists());
+    assert!(
+        !fresh_temp
+            .path()
+            .join("data/agent-memory/untrusted")
+            .exists()
+    );
+}
+
+#[test]
+fn untrusted_workspace_rejects_all_mutating_tools_and_leaves_stores_untouched() {
+    let (temp, store) = test_store();
+    let env = test_env(&temp);
+    let untrusted = ToolContext {
+        cwd: temp.path(),
+        env: &env,
+        trusted: false,
+    };
+    seed_untrusted_fixture(&store);
+
+    let cases = [
+        (
+            "write user scope",
+            "memory_write",
+            json!({
+                "slug": "untrusted-user-write",
+                "name": "Untrusted User Write",
+                "description": "Blocked in untrusted workspace",
+                "scope": "user",
+                "body": "Must not be written.\n"
+            }),
+        ),
+        (
+            "write default scope",
+            "memory_write",
+            json!({ "name": "Blocked Default", "description": "Defaults to project scope" }),
+        ),
+        (
+            "write project scope",
+            "memory_write",
+            json!({
+                "name": "Blocked Project",
+                "description": "Explicit project scope",
+                "scope": "project"
+            }),
+        ),
+        (
+            "delete omitted scope",
+            "memory_delete",
+            json!({ "slug": "shared-slug" }),
+        ),
+        (
+            "delete user scope",
+            "memory_delete",
+            json!({ "slug": "user-note", "scope": "user" }),
+        ),
+        (
+            "delete project scope",
+            "memory_delete",
+            json!({ "slug": "project-secret", "scope": "project" }),
+        ),
+    ];
+
+    for (label, tool, args) in cases {
+        let result = dispatch(&untrusted, tool, args).unwrap();
+        let content = &result.content;
+        assert!(result.is_error, "expected error for `{label}`");
+        assert!(
+            content.contains("untrusted"),
+            "expected untrusted error message for `{label}`, got: {content}"
+        );
+    }
+
+    assert!(
+        !store
+            .paths()
+            .memory_file(MemoryScope::User, "untrusted-user-write")
+            .unwrap()
+            .exists()
+    );
+    for (scope, slug) in [
+        (MemoryScope::User, "user-note"),
+        (MemoryScope::User, "shared-slug"),
+        (MemoryScope::Project, "shared-slug"),
+    ] {
+        assert!(
+            store.paths().memory_file(scope, slug).unwrap().exists(),
+            "expected `{scope}/{slug}` to remain untouched"
+        );
+    }
 }
 
 fn parse_result_json(result: &ToolResult) -> Value {

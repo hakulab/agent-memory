@@ -87,7 +87,7 @@ command = ["agent-memory", "serve", "--ox-plugin"]
 When Oxide Code passes `trusted: false`, the plugin isolates the session from project-scoped state across every request surface:
 
 - **`prompt/sections`**: injects only `user`-scope memories.
-- **`tool/call`**: restricts `memory_list`, `memory_read`, `memory_delete`, and `memory_search` to `user` scope, rejects explicit `project`-scope requests and `memory_write` calls without `scope: "user"`, and isolates search indexing to a user-only cache.
+- **`tool/call`**: allows read-only `memory_list`, `memory_read`, and `memory_search` on `user` scope, rejects explicit `project`-scope reads and all `memory_write` and `memory_delete` calls, and isolates search indexing to a user-only cache.
 - **`command/invoke`**: restricts `/memory status`, `/memory list`, and `/memory search` to `user` scope while loading only user-global configuration, and disables `/dream` commands.
 - **`hook/invoke`**: short-circuits without reading or updating project configuration or `dream-state.json`, and emits no hints.
 

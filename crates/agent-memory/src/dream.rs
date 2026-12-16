@@ -106,7 +106,7 @@ pub fn inspect_scope_health(
     let mut by_kind = KindCounts::default();
     let mut oversized_memories = Vec::new();
 
-    for entry in list_markdown_files(&paths.memories_dir(scope))? {
+    for entry in list_markdown_files(&paths.memories_dir(scope)?)? {
         let raw = fs::read_to_string(&entry.path)?;
         let memory = parse_memory(scope, &entry.slug, &raw)?;
         total += 1;
@@ -123,7 +123,7 @@ pub fn inspect_scope_health(
     }
     oversized_memories.sort_by(OversizedMemory::cmp_by_size);
 
-    let memory_md = inspect_memory_md(&paths.memory_md(scope), advisories)?;
+    let memory_md = inspect_memory_md(&paths.memory_md(scope)?, advisories)?;
 
     Ok(ScopeHealth {
         scope,
@@ -229,7 +229,7 @@ pub fn create_backup(
     now: Timestamp,
     keep: usize,
 ) -> Result<BackupReport> {
-    let backups_root = store.paths().backups_dir();
+    let backups_root = store.paths().backups_dir()?;
     let backup_dir = allocate_backup_dir(&backups_root, now)?;
     let scopes: &[MemoryScope] = match scope {
         Some(MemoryScope::Project) => &[MemoryScope::Project],
@@ -241,8 +241,8 @@ pub fn create_backup(
     for &target_scope in scopes {
         let scope_dir = backup_dir.join(target_scope.as_str());
         let backup_memories = scope_dir.join("memories");
-        let memory_md = store.paths().memory_md(target_scope);
-        let memory_files = list_markdown_files(&store.paths().memories_dir(target_scope))?;
+        let memory_md = store.paths().memory_md(target_scope)?;
+        let memory_files = list_markdown_files(&store.paths().memories_dir(target_scope)?)?;
 
         if !memory_md.is_file() && memory_files.is_empty() {
             continue;

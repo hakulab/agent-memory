@@ -20,12 +20,13 @@ pub struct Store {
 }
 
 impl Store {
-    /// Opens a store at `paths`, ensuring both scope directories exist.
+    /// Opens a store at `paths`, ensuring available scope directories exist.
     pub fn open(paths: StorePaths) -> Result<Self> {
         let store = Self { paths };
-        for scope in [MemoryScope::Project, MemoryScope::User] {
-            fs::create_dir_all(store.scope(scope).memories_dir())?;
+        if store.paths.project.is_some() {
+            fs::create_dir_all(store.scope(MemoryScope::Project).memories_dir()?)?;
         }
+        fs::create_dir_all(store.scope(MemoryScope::User).memories_dir()?)?;
         Ok(store)
     }
 
@@ -47,8 +48,11 @@ impl Store {
     /// Resolves which scope holds `slug`, rejecting slugs present in both scopes.
     pub fn resolve_slug_scope(&self, slug: &str) -> Result<MemoryScope> {
         validate_slug(slug)?;
-        let in_project = self.paths.memory_file(MemoryScope::Project, slug).is_file();
-        let in_user = self.paths.memory_file(MemoryScope::User, slug).is_file();
+        let in_project = self
+            .paths
+            .memory_file(MemoryScope::Project, slug)
+            .is_ok_and(|path| path.is_file());
+        let in_user = self.paths.memory_file(MemoryScope::User, slug)?.is_file();
         match (in_project, in_user) {
             (true, true) => Err(Error::InvalidArgument(format!(
                 "memory `{slug}` exists in both project and user scopes: specify the scope explicitly"
@@ -87,9 +91,13 @@ impl Store {
         self.scope(scope).list()
     }
 
-    /// Lists all memories across project and user scopes, sorted by `updated_at DESC, slug ASC`.
+    /// Lists all memories across available scopes, sorted by `updated_at DESC, slug ASC`.
     pub fn list_all(&self) -> Result<Vec<Memory>> {
-        let mut memories = self.scope(MemoryScope::Project).list()?;
+        let mut memories = if self.paths.project.is_some() {
+            self.scope(MemoryScope::Project).list()?
+        } else {
+            Vec::new()
+        };
         memories.extend(self.scope(MemoryScope::User).list()?);
         memories.sort_by(Memory::cmp_by_recency);
         Ok(memories)
@@ -102,12 +110,12 @@ impl Store {
 
     /// Loads the project's [`DreamState`].
     pub fn load_dream_state(&self) -> Result<DreamState> {
-        DreamState::load(&self.paths.dream_state_file())
+        DreamState::load(&self.paths.dream_state_file()?)
     }
 
     /// Saves the project's [`DreamState`] atomically.
     pub fn save_dream_state(&self, state: &DreamState) -> Result<()> {
-        state.save(&self.paths.dream_state_file())
+        state.save(&self.paths.dream_state_file()?)
     }
 
     /// Increments `sessions_since_last` in the project's [`DreamState`] under the project store
@@ -122,7 +130,7 @@ impl Store {
 
     /// Acquires the project's non-blocking consolidation lock.
     pub fn try_lock_consolidate(&self) -> Result<ConsolidateLock> {
-        ConsolidateLock::try_acquire(&self.paths.consolidate_lock_file())
+        ConsolidateLock::try_acquire(&self.paths.consolidate_lock_file()?)
     }
 }
 
@@ -140,17 +148,17 @@ impl<'a> ScopeStore<'a> {
     }
 
     /// Returns the root directory for this scope.
-    pub fn dir(&self) -> &'a Path {
+    pub fn dir(&self) -> Result<&'a Path> {
         self.store.paths.scope_dir(self.scope)
     }
 
     /// Returns the `memories/` directory for this scope.
-    pub fn memories_dir(&self) -> PathBuf {
+    pub fn memories_dir(&self) -> Result<PathBuf> {
         self.store.paths.memories_dir(self.scope)
     }
 
     /// Returns the `MEMORY.md` index file path for this scope.
-    pub fn memory_md_path(&self) -> PathBuf {
+    pub fn memory_md_path(&self) -> Result<PathBuf> {
         self.store.paths.memory_md(self.scope)
     }
 
@@ -162,7 +170,7 @@ impl<'a> ScopeStore<'a> {
     /// Reads and parses a single memory by `slug` in this scope.
     pub fn get(&self, slug: &str) -> Result<Memory> {
         validate_slug(slug)?;
-        let path = self.store.paths.memory_file(self.scope, slug);
+        let path = self.store.paths.memory_file(self.scope, slug)?;
         let raw = match fs::read_to_string(&path) {
             Ok(content) => content,
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -181,7 +189,7 @@ impl<'a> ScopeStore<'a> {
         input.scope = self.scope;
         let _lock = self.lock()?;
         let memory = build_new_memory(input, Timestamp::now())?;
-        let path = self.store.paths.memory_file(self.scope, &memory.slug);
+        let path = self.store.paths.memory_file(self.scope, &memory.slug)?;
         let rendered = render_memory(&memory)?;
         atomic_create_new(&path, rendered.as_bytes(), &memory.slug)?;
         self.rebuild_memory_md_unlocked()?;
@@ -220,7 +228,7 @@ impl<'a> ScopeStore<'a> {
     /// Deletes a memory file in this scope and refreshes `MEMORY.md`.
     pub fn delete(&self, slug: &str) -> Result<()> {
         validate_slug(slug)?;
-        let path = self.store.paths.memory_file(self.scope, slug);
+        let path = self.store.paths.memory_file(self.scope, slug)?;
         if !path.is_file() {
             return Err(Error::NotFound {
                 slug: slug.to_owned(),
@@ -249,25 +257,25 @@ impl<'a> ScopeStore<'a> {
     }
 
     pub(crate) fn lock(&self) -> Result<FileLock> {
-        FileLock::acquire_blocking(&self.store.paths.store_lock_file(self.scope))
+        FileLock::acquire_blocking(&self.store.paths.store_lock_file(self.scope)?)
     }
 
     fn rebuild_memory_md_unlocked(&self) -> Result<PathBuf> {
         let memories = self.scan_memories(true)?;
         let rendered = render_memory_md(&memories);
-        let path = self.memory_md_path();
+        let path = self.memory_md_path()?;
         atomic_write(&path, rendered.as_bytes())?;
         Ok(path)
     }
 
     fn write_memory(&self, memory: &Memory) -> Result<()> {
-        let path = self.store.paths.memory_file(self.scope, &memory.slug);
+        let path = self.store.paths.memory_file(self.scope, &memory.slug)?;
         let rendered = render_memory(memory)?;
         atomic_write(&path, rendered.as_bytes())
     }
 
     fn scan_memories(&self, skip_invalid: bool) -> Result<Vec<Memory>> {
-        let dir = self.memories_dir();
+        let dir = self.memories_dir()?;
         let mut memories = Vec::new();
         for entry in list_markdown_files(&dir)? {
             let raw = match fs::read_to_string(&entry.path) {
