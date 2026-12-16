@@ -56,17 +56,20 @@ Inspect recent session transcripts from the user's coding-agent harnesses since 
 
 Common harness transcript locations include:
 
-| Harness             | Approximate Transcript Location                                                                 |
-| ------------------- | ----------------------------------------------------------------------------------------------- |
-| `oxide-code` (`ox`) | `${XDG_DATA_HOME:-~/.local/share}/ox/sessions.db` (SQLite database)                             |
-| Claude Code         | `~/.claude/projects/<encoded-cwd>/*.jsonl` (one directory per worktree path)                    |
-| Codex               | `~/.codex/state_5.sqlite` (SQLite `threads` table indexing rollouts under `~/.codex/sessions/`) |
-| Pi / OMP            | `~/.omp/agent/sessions/*/*.jsonl` (session header records `cwd`)                                |
+| Harness                | Approximate Transcript Location                                                                                                                                                                 |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Claude Code            | `~/.claude/projects/<encoded-cwd>/*.jsonl` (one directory per worktree path)                                                                                                                    |
+| Codex                  | `~/.codex/state_5.sqlite` (`threads` table) and `~/.codex/sessions/`                                                                                                                            |
+| `agy` (Antigravity)    | `~/.gemini/<surface>/conversation_summaries.db` (`antigravity-cli`, `antigravity`, `antigravity-ide`) and `~/.gemini/<surface>/brain/<conversation-id>/.system_generated/logs/transcript.jsonl` |
+| OpenCode               | `${XDG_DATA_HOME:-~/.local/share}/opencode/project/<project-hash>/storage/` (macOS: `~/Library/Application Support/opencode/project/<project-hash>/storage/`)                                   |
+| Pi / OMP               | `~/.pi/agent/sessions/--<encoded-cwd>--/*.jsonl` (Pi) and `~/.omp/agent/sessions/*/*.jsonl` (OMP)                                                                                               |
+| DSH (DeepSeek Harness) | `~/.dsh/sessions/--<normalized-cwd>--/<id>/session.v3.jsonl.zstd` (or `session.v3.jsonl`, with optional SQLite at `~/.dsh/sessions/.segments/sessions.sqlite`)                                  |
+| Oxide Code (`ox`)      | `${XDG_DATA_HOME:-~/.local/share}/ox/sessions.db`                                                                                                                                               |
 
 Treat all transcript locations and natively managed stores (`~/.codex/`, `~/.omp/agent/agent.db`) as strictly read-only:
 
 - Check which locations exist on this machine and filter sessions to the current repository's worktree paths modified since `last_consolidated_at`.
-- For Codex, query `~/.codex/state_5.sqlite` with `sqlite3 -readonly` against the `threads` table, filtering `cwd` against `git worktree list` and `updated_at >= last_consolidated_at` (converting `last_consolidated_at` to Unix epoch seconds) to select `rollout_path` and `title`. Read the returned `.jsonl` rollout file directly, or decompress `.jsonl.zst` archives through `zstdcat`.
+- Query SQLite session indexes (Codex `state_5.sqlite`, `agy` `conversation_summaries.db`, DSH `sessions.sqlite`, and Oxide Code `sessions.db`) with `sqlite3 -readonly`, filtering by worktree path and modification time since `last_consolidated_at`. Read JSONL files directly, and decompress Codex `.jsonl.zst` or DSH `.jsonl.zstd` frames through `zstdcat`.
 - Choose whatever read-only inspection method fits each harness's on-disk format and avoid loading entire raw transcripts into context.
 - Skip transcripts if none exist for this repository or if recent sessions add no durable facts.
 
@@ -95,7 +98,7 @@ Treat all transcript locations and natively managed stores (`~/.codex/`, `~/.omp
    - **Update or delete contradictions and outdated entries**: check claims against the current repository with your file and search tools, update entries in place with `agent-memory write` (or `memory_write`) when the topic still applies, and remove obsolete or contradicted entries with `agent-memory delete <slug>` (or `memory_delete`).
    - **Prune one-off noise**: delete transient scratch notes and obsolete reminders with `agent-memory delete <slug>` (or `memory_delete`).
    - **Prune or split oversized topic files**: when preflight flags an oversized topic file in either project or user scope, trim outdated detail or split distinct topics into focused entries so individual memories stay concise.
-   - **Normalize topic file bodies**: keep the five-field YAML frontmatter unchanged and structure each Markdown body consistently. Lead with the core fact or rule, follow with rationale and scope (using absolute ISO dates for time-sensitive notes), and include optional soft file / symbol / command / grep-keyword hints in the body so future sessions can verify freshness semantically.
+   - **Normalize topic file bodies**: structure each Markdown body consistently without adding custom frontmatter fields (`agent-memory write` manages the standard frontmatter automatically). Lead with the core fact or rule, follow with rationale and scope (using absolute ISO dates for time-sensitive notes), and include optional soft file / symbol / command / grep-keyword hints in the body so future sessions can verify freshness semantically.
    - **Add durable net-new findings sparingly**: only record facts from Layer 2 that will prevent repeated mistakes or save non-obvious discovery work, assigning the right `--scope` and `--kind` and following the same structured body format.
 
 3. **Keep `MEMORY.md` concise and rebuild indexes.**

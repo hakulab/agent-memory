@@ -21,7 +21,9 @@ Read the matching reference before scanning or translating any source store:
 | Codex                  | [references/codex.md](references/codex.md)             | `migrated-from-codex`       |
 | OpenCode               | [references/opencode.md](references/opencode.md)       | `migrated-from-opencode`    |
 | Pi / OMP               | [references/pi.md](references/pi.md)                   | `migrated-from-pi`          |
-| DeepSeek Harness (DSH) | [references/dsh.md](references/dsh.md)                 | `migrated-from-dsh`         |
+| DSH (DeepSeek Harness) | [references/dsh.md](references/dsh.md)                 | `migrated-from-dsh`         |
+
+`agy` (Antigravity) stores durable rules in standard `AGENTS.md`, `GEMINI.md`, `rules/*.md`, and skills without a separate memory store, and Oxide Code (`ox`) uses `agent-memory` natively.
 
 ## Target Model
 
@@ -40,12 +42,12 @@ Map each durable memory to the `agent-memory` schema:
 
 - **Provenance**: attach `--tag migrated-from-<harness>` on every migrated entry, preserving any useful topic or metadata tags (`role:*`, `host:*`).
 
-- **Body structure**: keep only the five standard YAML frontmatter fields and organize each Markdown body with the core fact or rule first, rationale and scope (using absolute ISO dates for time-sensitive notes) next, and optional soft file / symbol / command / grep-keyword hints so future sessions can verify claims semantically against the codebase with normal file and search tools.
+- **Body structure**: organize each Markdown body without adding custom frontmatter fields (`agent-memory write` manages the standard frontmatter automatically). Put the core fact or rule first, rationale and scope (using absolute ISO dates for time-sensitive notes) next, and optional soft file / symbol / command / grep-keyword hints so future sessions can verify claims semantically against the codebase with normal file and search tools.
 
 ## Safety and Re-Run Contract
 
 - **Read-only scan first**: inspect the target `agent-memory` store and all source paths without mutating files until the user confirms the plan.
-- **Secret safety**: never copy, store, or print plaintext API keys, bearer tokens, passwords, private keys, or credential blobs. Skip secret-bearing notes or strip secret values while keeping only non-sensitive references (such as environment variable names or secret file paths).
+- **Secret safety**: never copy, store, or print plaintext API keys, bearer tokens, passwords, private keys, or credential blobs. Skip secret-bearing notes or strip secret values while keeping only non-sensitive references (environment variable names or secret file paths).
 - **Semantic deduplication**: compare every candidate against existing `agent-memory` entries (by slug, title, description, and body) so re-runs skip already-migrated or duplicate memories and propose in-place updates only when content materially changed.
 - **Non-destructive source handling**: never delete, truncate, or modify source harness files automatically. Leave cleanup to the user after review.
 

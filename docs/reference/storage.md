@@ -85,7 +85,7 @@ Keep the five-field YAML frontmatter minimal and put supporting context in the M
 agent-memory index --memory-md
 ```
 
-`agent-memory status`, `agent-memory dream --preflight`, and the `oxide-code` plugin's `/memory status` command inspect both project and user scopes symmetrically and flag large `MEMORY.md` indexes and topic files under `memories/<slug>.md` as soft size advisories using the thresholds configured in [Configuration]. Advisories guide pruning or splitting during consolidation without truncating `MEMORY.md` or rejecting writes.
+`agent-memory status`, `agent-memory dream --preflight`, and the [Oxide Code] plugin's `/memory status` command inspect both project and user scopes symmetrically and flag large `MEMORY.md` indexes and topic files under `memories/<slug>.md` as soft size advisories using the thresholds configured in [Configuration]. Advisories guide pruning or splitting during consolidation without truncating `MEMORY.md` or rejecting writes.
 
 ## Search Index
 
@@ -110,4 +110,5 @@ After consolidation finishes, `agent-memory dream --complete` acquires `consolid
 
 [Configuration]: configuration.md#advisories
 [model-rs]: ../../crates/agent-memory/src/model.rs
+[Oxide Code]: https://github.com/hakulab/oxide-code
 [paths-rs]: ../../crates/agent-memory/src/paths.rs

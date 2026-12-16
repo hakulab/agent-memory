@@ -38,6 +38,7 @@ Check user-global and project-local locations:
 - **Skip or leave in place**:
 
   - Checked-in `<repo>/AGENTS.md` and shared project `opencode.json` files
+  - Session transcripts under `storage/message/` and `storage/part/` (inspected read-only during Auto-Dream via `memory-dream`)
   - `node_modules/`, installed plugins, caches, and any provider credential or OAuth files under `${XDG_DATA_HOME:-~/.local/share}/opencode/`
 
 ## Provenance

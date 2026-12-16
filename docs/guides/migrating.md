@@ -31,14 +31,18 @@ Detailed source paths, kind and scope mappings, and skip boundaries live in the 
 - [Claude Code] — `~/.claude/projects/<encoded-cwd>/memory/`, path encoding, 1:1 `type` → `kind` mapping, and `CLAUDE.md`
 - [Codex] — `~/.codex/AGENTS.md`, `AGENTS.override.md`, and `~/.codex/memories/`
 - [OpenCode] — XDG OpenCode config and data directories, `.opencode/`, and `opencode.json`
-- [Pi / OMP] — `~/.omp/agent/`, `~/.pi/agent/`, `.agents/`, and transcript separation
-- [DeepSeek Harness (DSH)] — DSH config and data directories, `.dsh/`, `.deepseek-harness/`, and secret boundaries
+- [Pi / OMP] — `~/.pi/agent/`, `~/.omp/agent/`, `.agents/`, and transcript separation
+- [DSH (DeepSeek Harness)] — DSH config and data directories, `.dsh/`, `.deepseek-harness/`, and secret boundaries
 
+[`agy`][agy] (Antigravity) stores durable rules in standard `AGENTS.md`, `GEMINI.md`, `rules/*.md`, and skills without a separate memory store, and [Oxide Code] (`ox`) uses `agent-memory` natively.
+
+[agy]: https://antigravity.google
 [Bundled Skills]: ../reference/integrations.md#bundled-skills
 [Claude Code]: ../../skills/memory-migrate/references/claude-code.md
 [Codex]: ../../skills/memory-migrate/references/codex.md
-[DeepSeek Harness (DSH)]: ../../skills/memory-migrate/references/dsh.md
+[DSH (DeepSeek Harness)]: ../../skills/memory-migrate/references/dsh.md
 [Integrations]: ../reference/integrations.md#mcp-server
 [OpenCode]: ../../skills/memory-migrate/references/opencode.md
+[Oxide Code]: https://github.com/hakulab/oxide-code
 [Pi / OMP]: ../../skills/memory-migrate/references/pi.md
 [Storage]: ../reference/storage.md

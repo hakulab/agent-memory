@@ -137,7 +137,7 @@ agent-memory dream --complete
 
 ### `hook <HARNESS>`
 
-Handle a coding-agent lifecycle hook, injecting `MEMORY.md` indexes on `session-start` and evaluating auto-dream gates. `<HARNESS>` is one of `ox`, `claude`, `codex`, `omp`, `agy`, or `generic`.
+Handle a coding-agent lifecycle hook, injecting `MEMORY.md` indexes on `session-start` and evaluating auto-dream gates. `<HARNESS>` is one of `claude`, `codex`, `agy`, `omp`, `ox`, or `generic` (see [Lifecycle Hooks][lifecycle-hooks]).
 
 | Flag              | Description                                                                                             |
 | ----------------- | ------------------------------------------------------------------------------------------------------- |
@@ -149,7 +149,7 @@ agent-memory hook claude --event session-end
 
 ### `serve`
 
-Run a stdio JSON-RPC server. Exactly one of `--mcp` or `--ox-plugin` is required.
+Run a stdio JSON-RPC server. Exactly one of `--mcp` or `--ox-plugin` is required (see [MCP Server][mcp-server] and [Oxide Code Plugin][oxide-code-plugin]).
 
 | Flag          | Description                                             |
 | ------------- | ------------------------------------------------------- |
@@ -162,4 +162,7 @@ agent-memory serve --ox-plugin
 ```
 
 [cli-rs]: ../../crates/agent-memory/src/cli.rs
+[lifecycle-hooks]: integrations.md#lifecycle-hooks
+[mcp-server]: integrations.md#mcp-server
+[oxide-code-plugin]: integrations.md#oxide-code-plugin
 [Storage]: storage.md
