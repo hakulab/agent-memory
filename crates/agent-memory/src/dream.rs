@@ -17,7 +17,7 @@ use crate::markdown::parse_memory;
 use crate::model::{KindCounts, MemoryScope};
 use crate::paths::StorePaths;
 use crate::state::DreamState;
-use crate::store::Store;
+use crate::store::{CorruptMemory, Store};
 
 /// Summary of a pre-consolidation backup snapshot and retention pruning.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -65,6 +65,8 @@ pub struct ScopeHealth {
     pub memory_md: MemoryMdHealth,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub oversized_memories: Vec<OversizedMemory>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub corrupt_files: Vec<CorruptMemory>,
 }
 
 /// Symmetric health snapshot across project and user memory scopes.
@@ -94,6 +96,18 @@ impl StoreHealthSnapshot {
         items.sort_by(|left, right| left.cmp_by_size(right));
         items
     }
+
+    /// Returns all corrupt memory files across both scopes, sorted by slug then scope.
+    pub fn all_corrupt(&self) -> Vec<&CorruptMemory> {
+        let mut items: Vec<&CorruptMemory> = self
+            .project
+            .corrupt_files
+            .iter()
+            .chain(&self.user.corrupt_files)
+            .collect();
+        items.sort_by(|left, right| left.cmp_by_slug(right));
+        items
+    }
 }
 
 /// Inspects a single memory scope read-only without creating missing directories.
@@ -105,10 +119,34 @@ pub fn inspect_scope_health(
     let mut total = 0usize;
     let mut by_kind = KindCounts::default();
     let mut oversized_memories = Vec::new();
+    let mut corrupt_files = Vec::new();
 
     for entry in list_markdown_files(&paths.memories_dir(scope)?)? {
-        let raw = fs::read_to_string(&entry.path)?;
-        let memory = parse_memory(scope, &entry.slug, &raw)?;
+        let raw = match fs::read_to_string(&entry.path) {
+            Ok(text) => text,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
+            Err(err) => {
+                corrupt_files.push(CorruptMemory {
+                    slug: entry.slug,
+                    scope,
+                    path: entry.path,
+                    error: err.to_string(),
+                });
+                continue;
+            }
+        };
+        let memory = match parse_memory(scope, &entry.slug, &raw) {
+            Ok(memory) => memory,
+            Err(err) => {
+                corrupt_files.push(CorruptMemory {
+                    slug: entry.slug,
+                    scope,
+                    path: entry.path,
+                    error: err.to_string(),
+                });
+                continue;
+            }
+        };
         total += 1;
         by_kind.record(memory.frontmatter.kind);
 
@@ -122,6 +160,7 @@ pub fn inspect_scope_health(
         }
     }
     oversized_memories.sort_by(OversizedMemory::cmp_by_size);
+    corrupt_files.sort_by(CorruptMemory::cmp_by_slug);
 
     let memory_md = inspect_memory_md(&paths.memory_md(scope)?, advisories)?;
 
@@ -131,6 +170,7 @@ pub fn inspect_scope_health(
         by_kind,
         memory_md,
         oversized_memories,
+        corrupt_files,
     })
 }
 
@@ -173,12 +213,7 @@ pub fn run_preflight(
     let dream_state = store.load_dream_state()?;
 
     let backup = if !opts.dry_run && config.dream.backup_keep > 0 {
-        Some(create_backup(
-            store,
-            opts.scope,
-            opts.now,
-            config.dream.backup_keep,
-        )?)
+        create_backup(store, opts.scope, opts.now, config.dream.backup_keep)?
     } else {
         None
     };
@@ -215,41 +250,53 @@ pub fn complete_dream(store: &Store, now: Timestamp) -> Result<DreamState> {
     state.last_consolidated_at = Some(now);
     state.sessions_since_last = 0;
     state.consolidated_count = state.consolidated_count.saturating_add(1);
-    store.save_dream_state(&state)?;
+    store.save_dream_state_unlocked(&state)?;
     Ok(state)
 }
 
 /// Snapshots `MEMORY.md` and `memories/*.md` for the selected scope(s) into a unique UTC timestamp
 /// directory under `backups/` and prunes the oldest backup directories beyond `keep`.
 ///
-/// When `keep` is `0`, pruning is skipped so the newly created backup is preserved.
+/// Returns `Ok(None)` without creating a backup directory or pruning older backups when the
+/// selected scope(s) contain no files to back up. When `keep` is `0`, pruning is skipped so the
+/// newly created backup is preserved.
 pub fn create_backup(
     store: &Store,
     scope: Option<MemoryScope>,
     now: Timestamp,
     keep: usize,
-) -> Result<BackupReport> {
+) -> Result<Option<BackupReport>> {
     let backups_root = store.paths().backups_dir()?;
-    let backup_dir = allocate_backup_dir(&backups_root, now)?;
     let scopes: &[MemoryScope] = match scope {
         Some(MemoryScope::Project) => &[MemoryScope::Project],
         Some(MemoryScope::User) => &[MemoryScope::User],
         None => &[MemoryScope::Project, MemoryScope::User],
     };
 
+    let mut backup_dir: Option<PathBuf> = None;
     let mut files_copied = 0usize;
     for &target_scope in scopes {
-        let scope_dir = backup_dir.join(target_scope.as_str());
-        let backup_memories = scope_dir.join("memories");
+        if !store.scope(target_scope).dir()?.is_dir() {
+            continue;
+        }
+        let _lock = store.scope(target_scope).lock()?;
         let memory_md = store.paths().memory_md(target_scope)?;
         let memory_files = list_markdown_files(&store.paths().memories_dir(target_scope)?)?;
+        let has_memory_md = memory_md.is_file();
 
-        if !memory_md.is_file() && memory_files.is_empty() {
+        if !has_memory_md && memory_files.is_empty() {
             continue;
         }
 
+        let dir = match &backup_dir {
+            Some(dir) => dir,
+            None => backup_dir.insert(allocate_backup_dir(&backups_root, now)?),
+        };
+        let scope_dir = dir.join(target_scope.as_str());
+        let backup_memories = scope_dir.join("memories");
+
         fs::create_dir_all(&backup_memories)?;
-        if memory_md.is_file() {
+        if has_memory_md {
             fs::copy(&memory_md, scope_dir.join("MEMORY.md"))?;
             files_copied += 1;
         }
@@ -262,17 +309,21 @@ pub fn create_backup(
         }
     }
 
+    let Some(backup_dir) = backup_dir else {
+        return Ok(None);
+    };
+
     let pruned_backups = if keep == 0 {
         0
     } else {
         prune_old_backups(&backups_root, keep)?
     };
 
-    Ok(BackupReport {
+    Ok(Some(BackupReport {
         backup_dir,
         files_copied,
         pruned_backups,
-    })
+    }))
 }
 
 /// Renders deterministic preflight telemetry and a pointer to the `memory-dream` skill.
@@ -315,7 +366,14 @@ pub fn render_consolidation_prompt(
         _ = writeln!(out, "- {label}: {count}");
     }
 
+    let corrupt = health.all_corrupt();
+    if !corrupt.is_empty() {
+        let count = corrupt.len();
+        _ = writeln!(out, "- Corrupt memory files: {count}");
+    }
+
     append_oversized_section(&mut out, &oversized);
+    append_corrupt_section(&mut out, &corrupt);
     append_graduation_targets_section(&mut out, graduation_targets);
 
     out.push_str(
@@ -448,6 +506,20 @@ fn append_oversized_section(out: &mut String, oversized: &[&OversizedMemory]) {
         let scope = entry.scope;
         let bytes = entry.bytes;
         _ = writeln!(out, "- `{slug}` ({scope}, {bytes} bytes)");
+    }
+}
+
+fn append_corrupt_section(out: &mut String, corrupt: &[&CorruptMemory]) {
+    if corrupt.is_empty() {
+        return;
+    }
+
+    out.push_str("\n## Corrupt Memory Files\n\n");
+    for entry in corrupt {
+        let slug = &entry.slug;
+        let scope = entry.scope;
+        let error = &entry.error;
+        _ = writeln!(out, "- `{slug}` ({scope}): {error}");
     }
 }
 
@@ -795,9 +867,11 @@ mod tests {
         let t1: Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
         let t2: Timestamp = "2026-04-02T10:00:00Z".parse().unwrap();
 
-        let b1 = create_backup(&store, None, t1, 2).unwrap();
-        let b2 = create_backup(&store, None, t1, 2).unwrap();
-        let b3 = create_backup(&store, Some(MemoryScope::User), t2, 2).unwrap();
+        let b1 = create_backup(&store, None, t1, 2).unwrap().unwrap();
+        let b2 = create_backup(&store, None, t1, 2).unwrap().unwrap();
+        let b3 = create_backup(&store, Some(MemoryScope::User), t2, 2)
+            .unwrap()
+            .unwrap();
 
         assert_ne!(b1.backup_dir, b2.backup_dir);
         assert_eq!(b1.files_copied, 4);
@@ -820,7 +894,9 @@ mod tests {
         seed_memory(&store, MemoryScope::Project, "alpha");
 
         let now: Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
-        let report = create_backup(&store, Some(MemoryScope::Project), now, 0).unwrap();
+        let report = create_backup(&store, Some(MemoryScope::Project), now, 0)
+            .unwrap()
+            .unwrap();
 
         assert_eq!(report.files_copied, 2);
         assert_eq!(report.pruned_backups, 0);
@@ -832,6 +908,59 @@ mod tests {
                 .join("project/memories/alpha.md")
                 .is_file()
         );
+    }
+
+    #[test]
+    fn create_backup_on_empty_store_skips_empty_dir_and_preserves_existing_backups() {
+        let (_temp, store) = test_store();
+        let existing_backup = store
+            .paths()
+            .backups_dir()
+            .unwrap()
+            .join("20260301T000000Z");
+        fs::create_dir_all(&existing_backup).unwrap();
+        fs::write(existing_backup.join("marker.txt"), "keep\n").unwrap();
+
+        let now: Timestamp = "2026-04-01T10:00:00Z".parse().unwrap();
+        let report = create_backup(&store, None, now, 1).unwrap();
+
+        assert!(report.is_none());
+        assert!(existing_backup.join("marker.txt").is_file());
+        let dirs: Vec<PathBuf> = fs::read_dir(store.paths().backups_dir().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect();
+        assert_eq!(dirs, vec![existing_backup]);
+    }
+
+    #[test]
+    fn run_preflight_tolerates_corrupt_files_and_reports_them() {
+        let (_temp, store) = test_store();
+        seed_memory(&store, MemoryScope::Project, "healthy");
+        let corrupt_path = store
+            .paths()
+            .memory_file(MemoryScope::Project, "broken")
+            .unwrap();
+        fs::write(&corrupt_path, "---\nname: [unterminated\n---\nbody\n").unwrap();
+
+        let report = run_preflight(
+            &store,
+            &Config::default(),
+            &DreamPreflightOptions {
+                scope: None,
+                dry_run: true,
+                now: Timestamp::now(),
+            },
+        )
+        .unwrap();
+
+        assert_eq!(report.health.project.total, 1);
+        assert_eq!(report.health.project.corrupt_files.len(), 1);
+        assert_eq!(report.health.project.corrupt_files[0].slug, "broken");
+        assert_eq!(report.health.project.corrupt_files[0].path, corrupt_path);
+        assert!(report.prompt.contains("- Corrupt memory files: 1"));
+        assert!(report.prompt.contains("## Corrupt Memory Files"));
+        assert!(report.prompt.contains("- `broken` (project): "));
     }
 
     #[test]
@@ -859,6 +988,7 @@ mod tests {
                     over_advisory: false,
                 },
                 oversized_memories: Vec::new(),
+                corrupt_files: Vec::new(),
             },
             user: ScopeHealth {
                 scope: MemoryScope::User,
@@ -876,6 +1006,7 @@ mod tests {
                     over_advisory: false,
                 },
                 oversized_memories: Vec::new(),
+                corrupt_files: Vec::new(),
             },
         };
         let targets = vec![

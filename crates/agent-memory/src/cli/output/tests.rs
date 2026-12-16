@@ -302,6 +302,7 @@ fn empty_scope_health(scope: MemoryScope, advisories: &AdvisoryConfig) -> ScopeH
             over_advisory: false,
         },
         oversized_memories: Vec::new(),
+        corrupt_files: Vec::new(),
     }
 }
 

@@ -198,6 +198,110 @@ fn concurrent_creates_serialize_writes_and_preserve_all_memory_md_entries() {
     }
 }
 
+#[test]
+fn list_and_list_all_skip_corrupt_files_while_list_tolerant_reports_them() {
+    let (_temp, store) = test_store();
+    store
+        .create(new_memory("Valid Project", MemoryScope::Project))
+        .unwrap();
+    store
+        .create(new_memory("Valid User", MemoryScope::User))
+        .unwrap();
+    let corrupt_path = store
+        .paths()
+        .memory_file(MemoryScope::Project, "broken-note")
+        .unwrap();
+    fs::write(&corrupt_path, "---\nname: [unterminated\n---\nbody\n").unwrap();
+
+    let all = store.list_all().unwrap();
+    let outcome = store.list_all_tolerant().unwrap();
+
+    let slugs: Vec<&str> = all.iter().map(|mem| mem.slug.as_str()).collect();
+    assert_eq!(slugs.len(), 2);
+    assert!(slugs.contains(&"valid-project"));
+    assert!(slugs.contains(&"valid-user"));
+    assert_eq!(outcome.memories.len(), 2);
+    assert_eq!(outcome.corrupt.len(), 1);
+    assert_eq!(outcome.corrupt[0].slug, "broken-note");
+    assert_eq!(outcome.corrupt[0].scope, MemoryScope::Project);
+    assert_eq!(outcome.corrupt[0].path, corrupt_path);
+}
+
+#[test]
+fn upsert_handles_create_update_and_overwrite_collision_atomically() {
+    let (_temp, store) = test_store();
+
+    let created = store
+        .upsert(
+            MemoryScope::Project,
+            "deploy-rule",
+            MemoryPatch {
+                name: Some("Deploy Rule".to_owned()),
+                description: Some("Initial description".to_owned()),
+                kind: Some(MemoryKind::Project),
+                body: Some("Initial body.\n".to_owned()),
+                tags: Some(vec!["ops".to_owned()]),
+            },
+            false,
+        )
+        .unwrap();
+    assert!(created.created);
+    assert_eq!(created.memory.slug, "deploy-rule");
+
+    let collision = store.upsert(
+        MemoryScope::Project,
+        "deploy-rule",
+        MemoryPatch {
+            description: Some("Blocked overwrite".to_owned()),
+            ..MemoryPatch::default()
+        },
+        false,
+    );
+    assert!(matches!(collision, Err(Error::AlreadyExists(slug)) if slug == "deploy-rule"));
+
+    let updated = store
+        .upsert(
+            MemoryScope::Project,
+            "deploy-rule",
+            MemoryPatch {
+                description: Some("Updated description".to_owned()),
+                ..MemoryPatch::default()
+            },
+            true,
+        )
+        .unwrap();
+    assert!(!updated.created);
+    assert_eq!(
+        updated.memory.frontmatter.description,
+        "Updated description"
+    );
+    assert_eq!(updated.memory.frontmatter.tags, vec!["ops"]);
+    assert_eq!(updated.memory.body, "Initial body.\n");
+}
+
+#[cfg(unix)]
+#[test]
+fn scope_list_includes_symlinked_markdown_files() {
+    use std::os::unix::fs::symlink;
+
+    let (temp, store) = test_store();
+    let created = store
+        .create(new_memory("External Note", MemoryScope::Project))
+        .unwrap();
+    let original = store
+        .paths()
+        .memory_file(MemoryScope::Project, &created.slug)
+        .unwrap();
+    let moved = temp.path().join("external-note.md");
+    fs::rename(&original, &moved).unwrap();
+    symlink(&moved, &original).unwrap();
+
+    let listed = store.scope(MemoryScope::Project).list().unwrap();
+
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].slug, "external-note");
+}
+
 fn new_memory(name: &str, scope: MemoryScope) -> NewMemory {
     NewMemory {
         slug: None,
