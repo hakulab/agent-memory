@@ -259,10 +259,12 @@ pub fn format_hook_output(outcome: &HookOutcome) -> Result<String> {
     };
 
     match outcome.harness {
-        HookHarness::Claude | HookHarness::Ox => Ok(serde_json::to_string(&json!({
-            "systemMessage": message,
-        }))?),
-        HookHarness::Codex | HookHarness::Omp | HookHarness::Generic => Ok(message.clone()),
+        HookHarness::Claude | HookHarness::Codex | HookHarness::Ox => {
+            Ok(serde_json::to_string(&json!({
+                "systemMessage": message,
+            }))?)
+        }
+        HookHarness::Omp | HookHarness::Generic => Ok(message.clone()),
         // AGY has no SessionEnd event, and its Stop protojson only accepts decision / reason.
         HookHarness::Agy => Ok(String::new()),
     }
@@ -539,7 +541,7 @@ mod tests {
         let json_expected = r#"{"systemMessage":"Run `agent-memory dream --preflight`."}"#;
         let cases = [
             (HookHarness::Claude, Some(nudge.clone()), json_expected),
-            (HookHarness::Codex, Some(nudge.clone()), nudge.as_str()),
+            (HookHarness::Codex, Some(nudge.clone()), json_expected),
             (HookHarness::Agy, Some(nudge.clone()), ""),
             (HookHarness::Omp, Some(nudge.clone()), nudge.as_str()),
             (HookHarness::Ox, Some(nudge.clone()), json_expected),
