@@ -184,11 +184,7 @@ pub(super) fn handle_search(ctx: &ToolContext<'_>, args: SearchToolArgs) -> Resu
 }
 
 fn resolve_tool_paths(ctx: &ToolContext<'_>) -> Result<StorePaths> {
-    if ctx.trusted {
-        StorePaths::resolve(ctx.cwd, ctx.env)
-    } else {
-        StorePaths::resolve_user_only(ctx.env)
-    }
+    StorePaths::resolve_for_trust(ctx.cwd, ctx.env, ctx.trusted)
 }
 
 fn untrusted_project_error() -> Error {

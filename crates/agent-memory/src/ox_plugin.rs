@@ -159,13 +159,8 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         };
 
         let trusted = parsed.trusted != Some(false);
-        let paths = if trusted {
-            let cwd = parsed.cwd.as_deref().unwrap_or(self.default_cwd);
-            StorePaths::resolve(cwd, self.env)
-        } else {
-            StorePaths::resolve_user_only(self.env)
-        };
-        let paths = match paths {
+        let cwd = parsed.cwd.as_deref().unwrap_or(self.default_cwd);
+        let paths = match StorePaths::resolve_for_trust(cwd, self.env, trusted) {
             Ok(paths) => paths,
             Err(err) => return Response::err(id, RpcError::internal_error(err.to_string())),
         };

@@ -70,6 +70,7 @@ pub struct GraduationTarget {
 
 /// Graduation policy listing the ordered targets consulted during consolidation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct GraduationConfig {
     pub targets: Vec<GraduationTarget>,
 }
@@ -102,6 +103,7 @@ impl Default for GraduationConfig {
 
 /// Gate thresholds and backup retention for dream consolidation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DreamConfig {
     pub min_interval_hours: u64,
     pub min_sessions: u64,
@@ -152,10 +154,10 @@ impl AdvisoryConfig {
 
 /// Resolved configuration for `agent-memory`.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     pub dream: DreamConfig,
     pub graduation: GraduationConfig,
-    #[serde(default)]
     pub advisories: AdvisoryConfig,
 }
 
@@ -767,5 +769,28 @@ mod tests {
         assert!(!config.advisories.index_exceeds(150, 999_999));
         assert!(config.advisories.index_exceeds(201, 100));
         assert!(config.advisories.topic_exceeds(4097));
+    }
+
+    #[test]
+    fn config_deserializes_partial_sections_with_defaults() {
+        let empty: Config = toml::from_str("").unwrap();
+        assert_eq!(empty, Config::default());
+
+        let partial: Config = toml::from_str(indoc! {"
+            [dream]
+            min_sessions = 10
+        "})
+        .unwrap();
+        assert_eq!(partial.dream.min_sessions, 10);
+        assert_eq!(
+            partial.dream.min_interval_hours,
+            DreamConfig::default().min_interval_hours
+        );
+        assert_eq!(
+            partial.dream.backup_keep,
+            DreamConfig::default().backup_keep
+        );
+        assert_eq!(partial.graduation, GraduationConfig::default());
+        assert_eq!(partial.advisories, AdvisoryConfig::default());
     }
 }

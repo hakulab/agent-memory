@@ -46,6 +46,15 @@ fn write_read_list_and_delete_lifecycle() {
     ));
     assert_eq!(created["slug"], "build-rules");
     assert_eq!(created["body"], "Always run hooks before pushing.\n");
+    assert!(
+        !env.temp
+            .path()
+            .join("data")
+            .join("agent-memory")
+            .join("global")
+            .exists(),
+        "writing a project memory should not eagerly create the user store directory"
+    );
 
     let updated = parse_json(&env.cmd(&[
         "--json",
