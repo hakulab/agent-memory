@@ -276,6 +276,7 @@ pub enum HookHarnessArg {
     Claude,
     Codex,
     Omp,
+    Agy,
     Generic,
 }
 
@@ -286,6 +287,7 @@ impl From<HookHarnessArg> for HookHarness {
             HookHarnessArg::Claude => Self::Claude,
             HookHarnessArg::Codex => Self::Codex,
             HookHarnessArg::Omp => Self::Omp,
+            HookHarnessArg::Agy => Self::Agy,
             HookHarnessArg::Generic => Self::Generic,
         }
     }

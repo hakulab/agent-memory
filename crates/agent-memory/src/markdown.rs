@@ -1,7 +1,15 @@
 //! Markdown frontmatter parsing, rendering, slug normalization, and `MEMORY.md` generation.
 
+use std::fmt::Write as _;
+
+use indoc::{formatdoc, writedoc};
+
 use crate::error::{Error, Result};
 use crate::model::{Frontmatter, Memory, MemoryScope};
+
+const TRUSTED_USAGE_HINT: &str = "Use `memory_search` and `memory_read` before repeating discoveries, and `memory_write` or `memory_delete` to manage durable facts.\n";
+const UNTRUSTED_USAGE_HINT: &str =
+    "Use `memory_search` or `memory_read` for user-scoped notes when relevant.";
 
 /// Converts arbitrary text into a lowercase ASCII hyphen-separated slug.
 pub fn slugify(input: &str) -> String {
@@ -112,6 +120,54 @@ pub fn render_memory_md(memories: &[Memory]) -> String {
     out.push_str(&entries.join("\n"));
     out.push('\n');
     out
+}
+
+/// Renders combined `MEMORY.md` sections and usage instructions for prompt or hook injection.
+///
+/// Pass `project = None` for untrusted workspaces so only user-scoped memories and read-only
+/// guidance are rendered. When `omit_when_empty` is `true` (or `project` is `None`), returns
+/// `None` if no scope contains any memories.
+pub fn render_memory_prompt_section(
+    project: Option<&[Memory]>,
+    user: &[Memory],
+    omit_when_empty: bool,
+) -> Option<String> {
+    let Some(project_memories) = project else {
+        if user.is_empty() {
+            return None;
+        }
+        let user_index = render_memory_md(user);
+        return Some(formatdoc! {"
+            ## User Memory
+
+            {user_index}
+            {UNTRUSTED_USAGE_HINT}
+        "});
+    };
+
+    if omit_when_empty && project_memories.is_empty() && user.is_empty() {
+        return None;
+    }
+
+    let mut content = String::new();
+    if !project_memories.is_empty() {
+        let project_index = render_memory_md(project_memories);
+        _ = writedoc! {content, "
+            ## Project Memory
+
+            {project_index}
+        "};
+    }
+    if !user.is_empty() {
+        let user_index = render_memory_md(user);
+        _ = writedoc! {content, "
+            ## User Memory
+
+            {user_index}
+        "};
+    }
+    content.push_str(TRUSTED_USAGE_HINT);
+    Some(content)
 }
 
 fn split_frontmatter(rest: &str) -> Result<(&str, &str)> {

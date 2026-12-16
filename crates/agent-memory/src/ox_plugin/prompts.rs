@@ -1,9 +1,7 @@
 //! Prompt section rendering and lifecycle hook handlers for the `ox-protocol` plugin.
 
-use std::fmt::Write as _;
 use std::path::Path;
 
-use indoc::{formatdoc, writedoc};
 use jiff::Timestamp;
 
 use super::protocol::{
@@ -13,59 +11,28 @@ use super::protocol::{
 use crate::config::{DreamConfig, load_config};
 use crate::error::Result;
 use crate::hooks::{GateStatus, evaluate_gates};
-use crate::markdown::render_memory_md;
+use crate::markdown::render_memory_prompt_section;
 use crate::model::MemoryScope;
 use crate::paths::{PathEnv, StorePaths};
 use crate::store::Store;
 
 pub(super) fn build_prompt_sections(store: &Store, trusted: bool) -> Result<PromptSectionsResult> {
-    let user_md = render_scope_index(store, MemoryScope::User)?;
-    if !trusted {
-        let Some(user_index) = user_md else {
-            return Ok(PromptSectionsResult {
-                sections: Vec::new(),
-            });
-        };
-        let content = formatdoc! {"
-            ## User Memory
+    let user = store.scope(MemoryScope::User).list()?;
+    let project = if trusted {
+        Some(store.scope(MemoryScope::Project).list()?)
+    } else {
+        None
+    };
 
-            {user_index}
-            Use `memory_search` or `memory_read` for user-scoped notes when relevant.
-        "};
-        return Ok(PromptSectionsResult {
-            sections: vec![PromptSection {
-                name: "memory",
-                content,
-            }],
-        });
-    }
-
-    let project_md = render_scope_index(store, MemoryScope::Project)?;
-    let mut content = String::new();
-    if let Some(project_index) = project_md {
-        _ = writedoc! {content, "
-            ## Project Memory
-
-            {project_index}
-        "};
-    }
-    if let Some(user_index) = user_md {
-        _ = writedoc! {content, "
-            ## User Memory
-
-            {user_index}
-        "};
-    }
-    content.push_str(
-        "Use `memory_search` and `memory_read` before repeating discoveries, and `memory_write` or `memory_delete` to manage durable facts.\n",
-    );
-
-    Ok(PromptSectionsResult {
-        sections: vec![PromptSection {
+    let sections = render_memory_prompt_section(project.as_deref(), &user, false)
+        .into_iter()
+        .map(|content| PromptSection {
             name: "memory",
             content,
-        }],
-    })
+        })
+        .collect();
+
+    Ok(PromptSectionsResult { sections })
 }
 
 pub(super) fn handle_session_start(
@@ -151,12 +118,4 @@ pub(super) fn format_due_reason(gates: &GateStatus) -> Option<String> {
             "{sessions} sessions since last consolidation (threshold: {min_sessions})"
         )),
     }
-}
-
-fn render_scope_index(store: &Store, scope: MemoryScope) -> Result<Option<String>> {
-    let memories = store.scope(scope).list()?;
-    if memories.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(render_memory_md(&memories)))
 }

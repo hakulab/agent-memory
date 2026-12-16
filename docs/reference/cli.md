@@ -137,7 +137,7 @@ agent-memory dream --complete
 
 ### `hook <HARNESS>`
 
-Handle a coding-agent lifecycle hook and evaluate auto-dream gates. `<HARNESS>` is one of `ox`, `claude`, `codex`, `omp`, or `generic`.
+Handle a coding-agent lifecycle hook, injecting `MEMORY.md` indexes on `session-start` and evaluating auto-dream gates. `<HARNESS>` is one of `ox`, `claude`, `codex`, `omp`, `agy`, or `generic`.
 
 | Flag              | Description                                                                                             |
 | ----------------- | ------------------------------------------------------------------------------------------------------- |

@@ -33,7 +33,10 @@ pub use hooks::{
     format_hook_output, handle_hook, parse_event_from_stdin,
 };
 pub use index::{MemoryIndex, SearchHit, SearchQuery, SyncReport};
-pub use markdown::{parse_memory, render_memory, render_memory_md, slugify, validate_slug};
+pub use markdown::{
+    parse_memory, render_memory, render_memory_md, render_memory_prompt_section, slugify,
+    validate_slug,
+};
 pub use model::{
     DeleteOutput, Frontmatter, KindCounts, Memory, MemoryKind, MemoryPatch, MemoryScope, NewMemory,
 };

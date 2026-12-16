@@ -594,6 +594,103 @@ fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
 }
 
 #[test]
+fn hook_session_start_injects_memory_index_and_session_end_omits_it() {
+    let env = TestEnv::new();
+    env.write_project_config(indoc! {"
+        [dream]
+        min_interval_hours = 0
+        min_sessions = 1
+    "});
+
+    let empty_claude = env.cmd(&["hook", "claude", "--event", "session-start"]);
+    assert!(empty_claude.status.success());
+    assert_eq!(String::from_utf8_lossy(&empty_claude.stdout), "");
+
+    parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--scope",
+        "project",
+        "--name",
+        "Build Rule",
+        "--description",
+        "Run hooks first",
+        "--body",
+        "Run hooks.\n",
+    ]));
+    parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--scope",
+        "user",
+        "--name",
+        "Style Pref",
+        "--description",
+        "Prefer small diffs",
+        "--body",
+        "Keep diffs concise.\n",
+    ]));
+
+    let claude_start = parse_json(&env.cmd(&["hook", "claude", "--event", "session-start"]));
+    assert_eq!(
+        claude_start["hookSpecificOutput"]["hookEventName"],
+        "SessionStart"
+    );
+    let claude_ctx = claude_start["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(claude_ctx.contains("## Project Memory"));
+    assert!(claude_ctx.contains("Build Rule"));
+    assert!(claude_ctx.contains("## User Memory"));
+    assert!(claude_ctx.contains("Style Pref"));
+    assert!(!claude_ctx.contains("agent-memory dream --preflight"));
+
+    let agy_start = parse_json(&env.cmd(&["hook", "agy", "--event", "session-start"]));
+    let agy_msg = agy_start["injectSteps"][0]["systemMessage"]["systemMessage"]
+        .as_str()
+        .unwrap();
+    assert!(agy_msg.contains("Build Rule"));
+    assert!(agy_msg.contains("Style Pref"));
+
+    let omp_start = parse_json(&env.cmd(&["hook", "omp", "--event", "session-start"]));
+    assert!(
+        omp_start["context"]
+            .as_str()
+            .unwrap()
+            .contains("Build Rule")
+    );
+    assert!(omp_start.get("notice").is_none());
+
+    let session_end = parse_json(&env.cmd(&["hook", "claude", "--event", "session-end"]));
+    let end_msg = session_end["systemMessage"].as_str().unwrap();
+    assert!(end_msg.contains("agent-memory dream --preflight"));
+    assert!(!end_msg.contains("## Project Memory"));
+    assert!(!end_msg.contains("Build Rule"));
+
+    let codex_with_nudge = parse_json(&env.cmd(&["hook", "codex", "--event", "session-start"]));
+    let codex_ctx = codex_with_nudge["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(codex_ctx.contains("Build Rule"));
+    assert!(codex_ctx.contains("Style Pref"));
+    assert!(codex_ctx.contains("agent-memory dream --preflight"));
+
+    let omp_with_nudge = parse_json(&env.cmd(&["hook", "omp", "--event", "session-start"]));
+    assert!(
+        omp_with_nudge["context"]
+            .as_str()
+            .unwrap()
+            .contains("Build Rule")
+    );
+    assert!(
+        omp_with_nudge["notice"]
+            .as_str()
+            .unwrap()
+            .contains("agent-memory dream --preflight")
+    );
+}
+
+#[test]
 fn oversized_topic_file_writes_cleanly_and_surfaces_advisories() {
     let env = TestEnv::new();
     let large_body = "x".repeat(9_000);
