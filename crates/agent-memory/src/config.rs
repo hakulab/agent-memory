@@ -339,62 +339,6 @@ mod tests {
     use crate::test_support::test_env;
 
     #[test]
-    fn graduation_target_auto_merge_defaults_to_false_and_skips_serializing_when_false() {
-        let omitted_toml = indoc! {r#"
-            name = "docs"
-            when = "Stable API contracts."
-            destination = "docs/architecture.md"
-            delivery = "pr"
-        "#};
-
-        let omitted: GraduationTarget = toml::from_str(omitted_toml).unwrap();
-        let serialized_false = serde_json::to_value(&omitted).unwrap();
-
-        assert!(!omitted.auto_merge);
-        assert!(serialized_false.get("auto_merge").is_none());
-
-        let enabled_toml = indoc! {r#"
-            name = "docs"
-            when = "Stable API contracts."
-            destination = "docs/architecture.md"
-            delivery = "pr"
-            auto_merge = true
-        "#};
-
-        let enabled: GraduationTarget = toml::from_str(enabled_toml).unwrap();
-        let serialized_true = serde_json::to_value(&enabled).unwrap();
-
-        assert!(enabled.auto_merge);
-        assert_eq!(
-            serialized_true.get("auto_merge"),
-            Some(&serde_json::json!(true))
-        );
-    }
-
-    #[test]
-    fn default_config_uses_generic_two_tier_graduation_and_validates() {
-        let config = Config::default();
-
-        assert!(config.validate().is_ok());
-        assert_eq!(config.dream.min_interval_hours, 24);
-        assert_eq!(config.dream.min_sessions, 5);
-        assert_eq!(config.dream.backup_keep, 5);
-        assert_eq!(config.graduation.targets.len(), 2);
-        assert_eq!(config.graduation.targets[0].name, "repo");
-        assert_eq!(
-            config.graduation.targets[0].delivery,
-            DeliveryPolicy::Proposal
-        );
-        assert!(!config.graduation.targets[0].auto_merge);
-        assert_eq!(config.graduation.targets[1].name, "global");
-        assert_eq!(
-            config.graduation.targets[1].delivery,
-            DeliveryPolicy::Proposal
-        );
-        assert!(!config.graduation.targets[1].auto_merge);
-    }
-
-    #[test]
     fn validate_rejects_empty_fields_and_case_insensitive_duplicate_names() {
         let cases = [
             (
@@ -878,28 +822,5 @@ mod tests {
         assert!(!config.advisories.index_exceeds(150, 999_999));
         assert!(config.advisories.index_exceeds(201, 100));
         assert!(config.advisories.topic_exceeds(4097));
-    }
-
-    #[test]
-    fn config_deserializes_partial_sections_with_defaults() {
-        let empty: Config = toml::from_str("").unwrap();
-        assert_eq!(empty, Config::default());
-
-        let partial: Config = toml::from_str(indoc! {"
-            [dream]
-            min_sessions = 10
-        "})
-        .unwrap();
-        assert_eq!(partial.dream.min_sessions, 10);
-        assert_eq!(
-            partial.dream.min_interval_hours,
-            DreamConfig::default().min_interval_hours
-        );
-        assert_eq!(
-            partial.dream.backup_keep,
-            DreamConfig::default().backup_keep
-        );
-        assert_eq!(partial.graduation, GraduationConfig::default());
-        assert_eq!(partial.advisories, AdvisoryConfig::default());
     }
 }

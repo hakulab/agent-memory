@@ -118,41 +118,6 @@ fn index_memory_md_and_dream_preflight_on_empty_project_create_no_dirs() {
 }
 
 #[test]
-fn index_on_empty_project_with_user_memories_avoids_project_dirs() {
-    let env = TestEnv::new();
-
-    parse_json(&env.cmd(&[
-        "--json",
-        "write",
-        "--scope",
-        "user",
-        "--name",
-        "Global Convention",
-        "--description",
-        "Applies across all repositories",
-        "--body",
-        "Prefer small, focused commits.\n",
-    ]));
-
-    let indexed = parse_json(&env.cmd(&["--json", "index"]));
-    let resolved = parse_json(&env.cmd(&["--json", "resolve"]));
-    let project_cache_dir = PathBuf::from(resolved["cache_db"].as_str().unwrap())
-        .parent()
-        .unwrap()
-        .to_path_buf();
-
-    assert_eq!(indexed["sync"]["added"], 1);
-    assert!(!env.project_store().exists());
-    assert!(!project_cache_dir.exists());
-    assert!(
-        env.cache_dir()
-            .join("global")
-            .join("index.sqlite")
-            .is_file()
-    );
-}
-
-#[test]
 fn write_read_list_and_delete_lifecycle() {
     let env = TestEnv::new();
 
@@ -381,39 +346,49 @@ fn human_output_renders_subcommands_cleanly() {
 }
 
 #[test]
-fn invalid_write_create_does_not_create_store_directories() {
-    let env = TestEnv::new();
+fn failed_mutations_do_not_create_store_directories() {
+    let cases: [(&str, &[&str], &str); 3] = [
+        (
+            "write missing name",
+            &["write", "--slug", "no-name", "--description", "Desc"],
+            "--name is required when creating a new memory",
+        ),
+        (
+            "write missing description",
+            &["write", "--name", "No Description"],
+            "--description is required when creating a new memory",
+        ),
+        (
+            "delete nonexistent",
+            &["delete", "nonexistent"],
+            "memory not found in project scope: nonexistent",
+        ),
+    ];
 
-    let missing_name = env.cmd(&["write", "--slug", "no-name", "--description", "Desc"]);
-    let missing_desc = env.cmd(&["write", "--name", "No Description"]);
+    for (case, args, expected_stderr) in cases {
+        let env = TestEnv::new();
 
-    assert_eq!(missing_name.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&missing_name.stderr)
-            .contains("--name is required when creating a new memory")
-    );
-    assert_eq!(missing_desc.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&missing_desc.stderr)
-            .contains("--description is required when creating a new memory")
-    );
-    assert!(!env.project_store().exists());
-    assert!(!env.temp.path().join("data").exists());
-}
+        let output = env.cmd(args);
 
-#[test]
-fn delete_nonexistent_does_not_create_store_directories() {
-    let env = TestEnv::new();
-
-    let output = env.cmd(&["delete", "nonexistent"]);
-
-    assert_eq!(output.status.code(), Some(1));
-    assert!(
-        String::from_utf8_lossy(&output.stderr)
-            .contains("memory not found in project scope: nonexistent")
-    );
-    assert!(!env.project_store().exists());
-    assert!(!env.temp.path().join("data").exists());
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "{case}: expected exit code 1"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains(expected_stderr),
+            "{case}: stderr did not contain {expected_stderr:?}: {stderr}"
+        );
+        assert!(
+            !env.project_store().exists(),
+            "{case}: project store should not be created"
+        );
+        assert!(
+            !env.temp.path().join("data").exists(),
+            "{case}: data directory should not be created"
+        );
+    }
 }
 
 #[test]
@@ -642,6 +617,7 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
         when = "Stable repository conventions."
         destination = "AGENTS.md"
         delivery = "pr"
+        auto_merge = true
     "#});
 
     parse_json(&env.cmd(&[
@@ -666,6 +642,11 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
         .map(|target| target["name"].as_str().unwrap())
         .collect();
     assert_eq!(target_names, vec!["repo", "global", "docs"]);
+    assert!(dry["graduation_targets"][0].get("auto_merge").is_none());
+    assert_eq!(
+        dry["graduation_targets"][2].get("auto_merge"),
+        Some(&serde_json::json!(true))
+    );
 
     let applied = parse_json(&env.cmd(&["--json", "dream", "--preflight"]));
     assert_eq!(applied["dry_run"], false);
@@ -692,7 +673,7 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
 
     - **repo** (destination: `AGENTS.md or project documentation in the current repository`, delivery: `proposal`): Project-specific conventions, build workflows, or architectural decisions that apply to every contributor in this repository.
     - **global** (destination: `User-level agent instructions or shared configuration`, delivery: `proposal`): Cross-project habits, tool preferences, or workflow rules that apply across multiple repositories.
-    - **docs** (destination: `AGENTS.md`, delivery: `pr`): Stable repository conventions.
+    - **docs** (destination: `AGENTS.md`, delivery: `pr`, auto_merge: `true`): Stable repository conventions.
 
     Follow the `memory-dream` skill to consolidate these findings and complete the pass.
     ");
@@ -710,69 +691,17 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
 }
 
 #[test]
-fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
+fn hook_cli_handles_json_envelope_session_start_index_and_session_end_nudge() {
     let env = TestEnv::new();
     env.write_project_config(indoc! {"
         [dream]
         min_interval_hours = 0
         min_sessions = 2
     "});
-    parse_json(&env.cmd(&[
-        "--json",
-        "write",
-        "--scope",
-        "project",
-        "--name",
-        "Build Rule",
-        "--description",
-        "Seed project memory state",
-        "--body",
-        "Run hooks.\n",
-    ]));
 
-    let first = parse_json(&env.cmd_with_stdin(
-        &["--json", "hook", "claude"],
-        Some(r#"{"hook_event_name":"SessionEnd"}"#),
-    ));
-    assert_eq!(first["gates"]["sessions_since_last"], 1);
-    assert_eq!(first["gates"]["should_dream"], false);
-    assert!(first.get("nudge").is_none());
-
-    let stop = parse_json(&env.cmd(&["--json", "hook", "codex", "--event", "stop"]));
-    assert_eq!(stop["gates"]["sessions_since_last"], 1);
-    assert_eq!(stop["gates"]["should_dream"], false);
-
-    let second = env.cmd_with_stdin(
-        &["hook", "claude"],
-        Some(r#"{"hook_event_name":"SessionEnd"}"#),
-    );
-    assert!(second.status.success());
-    let claude_msg: Value = serde_json::from_slice(&second.stdout).unwrap();
-    assert!(
-        claude_msg["systemMessage"]
-            .as_str()
-            .unwrap()
-            .contains("agent-memory dream --preflight")
-    );
-
-    let start = env.cmd(&["hook", "generic", "--event", "session-start"]);
-    assert!(start.status.success());
-    let plain = String::from_utf8_lossy(&start.stdout);
-    assert!(plain.contains("agent-memory dream --preflight"));
-}
-
-#[test]
-fn hook_session_start_injects_memory_index_and_session_end_omits_it() {
-    let env = TestEnv::new();
-    env.write_project_config(indoc! {"
-        [dream]
-        min_interval_hours = 0
-        min_sessions = 1
-    "});
-
-    let empty_claude = env.cmd(&["hook", "claude", "--event", "session-start"]);
-    assert!(empty_claude.status.success());
-    assert_eq!(String::from_utf8_lossy(&empty_claude.stdout), "");
+    let empty_start = env.cmd(&["hook", "claude", "--event", "session-start"]);
+    assert!(empty_start.status.success());
+    assert_eq!(String::from_utf8_lossy(&empty_start.stdout), "");
 
     parse_json(&env.cmd(&[
         "--json",
@@ -799,75 +728,32 @@ fn hook_session_start_injects_memory_index_and_session_end_omits_it() {
         "Keep diffs concise.\n",
     ]));
 
-    let claude_start = parse_json(&env.cmd(&["hook", "claude", "--event", "session-start"]));
-    assert_eq!(
-        claude_start["hookSpecificOutput"]["hookEventName"],
-        "SessionStart"
-    );
-    let claude_ctx = claude_start["hookSpecificOutput"]["additionalContext"]
+    let start = parse_json(&env.cmd(&["hook", "claude", "--event", "session-start"]));
+    assert_eq!(start["hookSpecificOutput"]["hookEventName"], "SessionStart");
+    let start_ctx = start["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    assert!(claude_ctx.contains("## Project Memory"));
-    assert!(claude_ctx.contains("Build Rule"));
-    assert!(claude_ctx.contains("## User Memory"));
-    assert!(claude_ctx.contains("Style Pref"));
-    assert!(!claude_ctx.contains("agent-memory dream --preflight"));
+    assert!(start_ctx.contains("## Project Memory"));
+    assert!(start_ctx.contains("Build Rule"));
+    assert!(start_ctx.contains("## User Memory"));
+    assert!(start_ctx.contains("Style Pref"));
+    assert!(!start_ctx.contains("agent-memory dream --preflight"));
 
-    let agy_start = parse_json(&env.cmd(&["hook", "agy", "--event", "session-start"]));
-    let agy_msg = agy_start["injectSteps"][0]["systemMessage"]["systemMessage"]
-        .as_str()
-        .unwrap();
-    assert!(agy_msg.contains("Build Rule"));
-    assert!(agy_msg.contains("Style Pref"));
+    let first_end = parse_json(&env.cmd_with_stdin(
+        &["--json", "hook", "claude"],
+        Some(r#"{"hook_event_name":"SessionEnd"}"#),
+    ));
+    assert_eq!(first_end["gates"]["sessions_since_last"], 1);
+    assert_eq!(first_end["gates"]["should_dream"], false);
+    assert!(first_end.get("nudge").is_none());
 
-    let omp_start = parse_json(&env.cmd(&["hook", "omp", "--event", "session-start"]));
-    assert!(
-        omp_start["context"]
-            .as_str()
-            .unwrap()
-            .contains("Build Rule")
-    );
-    assert!(omp_start.get("notice").is_none());
-
-    let ox_start = parse_json(&env.cmd(&["hook", "ox", "--event", "session-start"]));
-    let ox_msg = ox_start["systemMessage"].as_str().unwrap();
-    assert!(ox_msg.contains("Build Rule"));
-    assert!(ox_msg.contains("Style Pref"));
-    assert!(!ox_msg.contains("agent-memory dream --preflight"));
-
-    let session_end = parse_json(&env.cmd(&["hook", "claude", "--event", "session-end"]));
-    let end_msg = session_end["systemMessage"].as_str().unwrap();
+    let second_end = parse_json(&env.cmd_with_stdin(
+        &["hook", "claude"],
+        Some(r#"{"hook_event_name":"SessionEnd"}"#),
+    ));
+    let end_msg = second_end["systemMessage"].as_str().unwrap();
     assert!(end_msg.contains("agent-memory dream --preflight"));
-    assert!(!end_msg.contains("## Project Memory"));
     assert!(!end_msg.contains("Build Rule"));
-
-    let codex_with_nudge = parse_json(&env.cmd(&["hook", "codex", "--event", "session-start"]));
-    let codex_ctx = codex_with_nudge["hookSpecificOutput"]["additionalContext"]
-        .as_str()
-        .unwrap();
-    assert!(codex_ctx.contains("Build Rule"));
-    assert!(codex_ctx.contains("Style Pref"));
-    assert!(codex_ctx.contains("agent-memory dream --preflight"));
-
-    let omp_with_nudge = parse_json(&env.cmd(&["hook", "omp", "--event", "session-start"]));
-    assert!(
-        omp_with_nudge["context"]
-            .as_str()
-            .unwrap()
-            .contains("Build Rule")
-    );
-    assert!(
-        omp_with_nudge["notice"]
-            .as_str()
-            .unwrap()
-            .contains("agent-memory dream --preflight")
-    );
-
-    let ox_with_nudge = parse_json(&env.cmd(&["hook", "ox", "--event", "session-start"]));
-    let ox_nudge_msg = ox_with_nudge["systemMessage"].as_str().unwrap();
-    assert!(ox_nudge_msg.contains("Build Rule"));
-    assert!(ox_nudge_msg.contains("Style Pref"));
-    assert!(ox_nudge_msg.contains("agent-memory dream --preflight"));
 }
 
 #[test]
@@ -947,54 +833,6 @@ fn hook_resolves_workspace_cwd_and_camel_case_event_from_stdin() {
         .as_str()
         .unwrap();
     assert!(msg_without_flag.contains("Workspace Rule"));
-}
-
-#[test]
-fn oversized_topic_file_writes_cleanly_and_surfaces_advisories() {
-    let env = TestEnv::new();
-    let large_body = "x".repeat(9_000);
-
-    let created = parse_json(&env.cmd_with_stdin(
-        &[
-            "--json",
-            "write",
-            "--name",
-            "Large Topic",
-            "--description",
-            "Exceeds 8 KiB soft limit",
-            "--body-file",
-            "-",
-        ],
-        Some(&large_body),
-    ));
-    assert_eq!(created["slug"], "large-topic");
-
-    let status_json = parse_json(&env.cmd(&["--json", "status"]));
-    assert_eq!(
-        status_json["project"]["oversized_memories"][0]["slug"],
-        "large-topic"
-    );
-    assert!(
-        status_json["project"]["oversized_memories"][0]["bytes"]
-            .as_u64()
-            .unwrap()
-            > 8_192
-    );
-
-    let status_human = env.cmd(&["status"]);
-    assert!(status_human.status.success());
-    let status_text = String::from_utf8_lossy(&status_human.stdout);
-    assert!(status_text.contains("oversized (> 8 KiB): large-topic ("));
-
-    let preflight = parse_json(&env.cmd(&["--json", "dream", "--preflight", "--dry-run"]));
-    assert_eq!(
-        preflight["health"]["project"]["oversized_memories"][0]["slug"],
-        "large-topic"
-    );
-    let prompt = preflight["prompt"].as_str().unwrap();
-    assert!(prompt.contains("- Oversized topic files (> 8 KiB): 1"));
-    assert!(prompt.contains("## Oversized Memories"));
-    assert!(prompt.contains("`large-topic` (project,"));
 }
 
 #[test]

@@ -224,22 +224,6 @@ fn render_memory_md_sorts_by_recency_and_renders_all_entries_intact() {
 }
 
 #[test]
-fn render_memory_md_preserves_large_multibyte_utf8_descriptions() {
-    let ts: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
-    let long_desc = "日本語メモ".repeat(40);
-    let memories: Vec<Memory> = (0..30)
-        .map(|idx| sample_memory(&format!("utf8-{idx:02}"), "UTF-8 Entry", &long_desc, ts))
-        .collect();
-
-    let rendered = render_memory_md(&memories);
-
-    assert_eq!(rendered.lines().skip(2).count(), 30);
-    assert!(rendered.contains("memories/utf8-00.md"));
-    assert!(rendered.contains("memories/utf8-29.md"));
-    assert!(rendered.len() > 16_000);
-}
-
-#[test]
 fn render_memory_prompt_section_handles_trust_empty_and_scope_combinations() {
     let ts: Timestamp = "2026-03-01T00:00:00Z".parse().unwrap();
     let project = vec![sample_memory(

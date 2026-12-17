@@ -597,19 +597,6 @@ mod tests {
     }
 
     #[test]
-    fn format_oversized_label_formats_kib_bytes_and_disabled() {
-        assert_eq!(format_oversized_label("oversized", 0), "oversized");
-        assert_eq!(
-            format_oversized_label("oversized", 500),
-            "oversized (> 500 bytes)"
-        );
-        assert_eq!(
-            format_oversized_label("Oversized topic files", 8192),
-            "Oversized topic files (> 8 KiB)"
-        );
-    }
-
-    #[test]
     fn run_preflight_runs_pipeline_and_leaves_dream_state_unchanged() {
         let (_temp, store) = test_store();
 

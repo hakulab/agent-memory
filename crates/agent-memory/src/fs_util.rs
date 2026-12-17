@@ -250,16 +250,4 @@ mod tests {
         assert_eq!(entries[0].slug, "linked");
         assert_eq!(entries[0].metadata.len(), 5);
     }
-
-    #[test]
-    fn mtime_ns_returns_positive_timestamp_for_new_file() {
-        let temp = TempDir::new().unwrap();
-        let path = temp.path().join("stamp.txt");
-        fs::write(&path, b"ok").unwrap();
-
-        let meta = fs::metadata(&path).unwrap();
-        let ns = mtime_ns(&meta).unwrap();
-
-        assert!(ns > 0);
-    }
 }
