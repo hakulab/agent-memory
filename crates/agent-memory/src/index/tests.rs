@@ -9,13 +9,15 @@ use std::thread;
 use indoc::indoc;
 use jiff::Timestamp;
 use rusqlite::Connection;
+use tempfile::TempDir;
 
 use super::schema::{SCHEMA_VERSION, apply_pragmas, ensure_schema, recreate_schema};
 use super::tokenize;
 use super::{MemoryIndex, SearchQuery};
 use crate::model::{MemoryKind, MemoryPatch, MemoryScope, NewMemory};
+use crate::paths::StorePaths;
 use crate::store::Store;
-use crate::test_support::test_store;
+use crate::test_support::{test_env, test_store};
 
 #[test]
 fn open_concurrently_initializes_wal_schema_without_busy_errors() {
@@ -221,6 +223,54 @@ fn open_recovers_corrupt_database_and_cleans_sidecar_files() {
     assert_eq!(report.added, 1);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].slug, "recovered-note");
+}
+
+#[test]
+fn open_and_sync_skips_cache_creation_when_both_scopes_are_empty() {
+    let temp = TempDir::new().unwrap();
+    let paths = StorePaths::resolve(temp.path(), &test_env(&temp)).unwrap();
+
+    let index = MemoryIndex::open_and_sync(&paths, true).unwrap();
+    let hits = index.search(&SearchQuery::default()).unwrap();
+
+    assert_eq!(hits, Vec::new());
+    assert!(!paths.cache_db.exists());
+    assert!(!paths.cache_db.parent().unwrap().exists());
+    assert!(!paths.user_cache_db().exists());
+    assert!(!paths.user_cache_db().parent().unwrap().exists());
+}
+
+#[test]
+fn open_and_sync_uses_user_cache_without_creating_project_cache_when_only_user_has_memories() {
+    let temp = TempDir::new().unwrap();
+    let paths = StorePaths::resolve(temp.path(), &test_env(&temp)).unwrap();
+    let store = Store::from_paths(paths.clone());
+    store
+        .create(NewMemory {
+            slug: Some("user-only-note".to_owned()),
+            name: "User Only Note".to_owned(),
+            description: "Stored only in user scope".to_owned(),
+            kind: MemoryKind::User,
+            scope: MemoryScope::User,
+            body: "Contains user_only_token for search.\n".to_owned(),
+            tags: Vec::new(),
+        })
+        .unwrap();
+
+    let index = MemoryIndex::open_and_sync(&paths, true).unwrap();
+    let hits = index
+        .search(&SearchQuery {
+            text: "user_only_token".to_owned(),
+            ..SearchQuery::default()
+        })
+        .unwrap();
+
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].slug, "user-only-note");
+    assert_eq!(hits[0].scope, MemoryScope::User);
+    assert!(paths.user_cache_db().is_file());
+    assert!(!paths.cache_db.exists());
+    assert!(!paths.cache_db.parent().unwrap().exists());
 }
 
 #[test]

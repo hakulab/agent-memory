@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
 use indoc::indoc;
@@ -23,6 +24,132 @@ fn resolve_and_status_are_readonly_and_do_not_create_dirs_or_cache() {
     assert_eq!(status["cache_db"]["exists"], false);
     assert!(!env.project_store().exists());
     assert!(!env.cache_dir().exists());
+}
+
+#[test]
+fn resolve_in_linked_worktree_ignores_inherited_git_env_vars() {
+    let temp = TempDir::new().expect("tempdir should be created");
+    let main_repo = temp.path().join("main-repo");
+    let other_repo = temp.path().join("other-repo");
+    fs::create_dir_all(&main_repo).unwrap();
+    fs::create_dir_all(&other_repo).unwrap();
+
+    init_git_repo(&main_repo, "git@example.com:Org/App.git");
+    init_git_repo(&other_repo, "git@example.com:Other/Unrelated.git");
+
+    let worktree = temp.path().join("linked-wt");
+    run_git(
+        &main_repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "feat-env-isolation",
+            worktree.to_str().unwrap(),
+        ],
+    );
+
+    let run_resolve = |cwd: &Path, git_env: Option<(&Path, &Path)>| {
+        let mut command = Command::new(BIN);
+        command
+            .arg("--cwd")
+            .arg(cwd)
+            .args(["--json", "resolve"])
+            .env("HOME", temp.path().join("home"))
+            .env("XDG_DATA_HOME", temp.path().join("data"))
+            .env("XDG_CACHE_HOME", temp.path().join("xdg-cache"))
+            .env("XDG_CONFIG_HOME", temp.path().join("config"))
+            .env_remove("AGENT_MEMORY_DIR")
+            .env_remove("AGENT_MEMORY_CACHE_DIR");
+        if let Some((git_dir, work_tree)) = git_env {
+            command
+                .env("GIT_DIR", git_dir)
+                .env("GIT_WORK_TREE", work_tree)
+                .env("GIT_COMMON_DIR", git_dir)
+                .env("GIT_INDEX_FILE", git_dir.join("index"));
+        } else {
+            command
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_COMMON_DIR")
+                .env_remove("GIT_INDEX_FILE");
+        }
+        parse_json(&command.output().expect("binary should run"))
+    };
+
+    let main_resolved = run_resolve(&main_repo, None);
+    let other_git_dir = other_repo.join(".git");
+    let invalid_root = temp.path().join("nonexistent-repo");
+    let invalid_git_dir = invalid_root.join(".git");
+
+    for (label, git_env) in [
+        ("other-repo", (&other_git_dir, &other_repo)),
+        ("invalid-path", (&invalid_git_dir, &invalid_root)),
+    ] {
+        let wt_resolved = run_resolve(&worktree, Some((git_env.0.as_path(), git_env.1.as_path())));
+
+        assert_eq!(
+            wt_resolved["project_key"], main_resolved["project_key"],
+            "linked worktree key drifted under {label} GIT_* env"
+        );
+        assert_eq!(
+            wt_resolved["project_key"]["source"], "git_origin",
+            "unexpected key source under {label} GIT_* env"
+        );
+    }
+}
+
+#[test]
+fn index_memory_md_and_dream_preflight_on_empty_project_create_no_dirs() {
+    let env = TestEnv::new();
+
+    let indexed = parse_json(&env.cmd(&["--json", "index", "--memory-md"]));
+    let preflight = parse_json(&env.cmd(&["--json", "dream", "--preflight"]));
+
+    assert_eq!(indexed["sync"]["added"], 0);
+    assert!(indexed.get("memory_md_paths").is_none());
+    assert_eq!(preflight["dry_run"], false);
+    assert_eq!(preflight["lock_acquired"], false);
+    assert!(preflight.get("backup").is_none());
+    assert!(!env.project_store().exists());
+    assert!(!env.temp.path().join("data").exists());
+    assert!(!env.cache_dir().exists());
+    assert!(!env.temp.path().join("xdg-cache").exists());
+}
+
+#[test]
+fn index_on_empty_project_with_user_memories_avoids_project_dirs() {
+    let env = TestEnv::new();
+
+    parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--scope",
+        "user",
+        "--name",
+        "Global Convention",
+        "--description",
+        "Applies across all repositories",
+        "--body",
+        "Prefer small, focused commits.\n",
+    ]));
+
+    let indexed = parse_json(&env.cmd(&["--json", "index"]));
+    let resolved = parse_json(&env.cmd(&["--json", "resolve"]));
+    let project_cache_dir = PathBuf::from(resolved["cache_db"].as_str().unwrap())
+        .parent()
+        .unwrap()
+        .to_path_buf();
+
+    assert_eq!(indexed["sync"]["added"], 1);
+    assert!(!env.project_store().exists());
+    assert!(!project_cache_dir.exists());
+    assert!(
+        env.cache_dir()
+            .join("global")
+            .join("index.sqlite")
+            .is_file()
+    );
 }
 
 #[test]
@@ -141,7 +268,7 @@ fn search_and_index_end_to_end() {
 
     let indexed = parse_json(&env.cmd(&["--json", "index", "--rebuild", "--memory-md"]));
     assert_eq!(indexed["sync"]["added"], 1);
-    assert_eq!(indexed["memory_md_paths"].as_array().unwrap().len(), 2);
+    assert_eq!(indexed["memory_md_paths"].as_array().unwrap().len(), 1);
 
     let hits = parse_json(&env.cmd(&["--json", "search", "entry_point"]));
     assert_eq!(hits.as_array().unwrap().len(), 1);
@@ -590,6 +717,18 @@ fn hook_evaluates_auto_dream_gates_and_formats_harness_output() {
         min_interval_hours = 0
         min_sessions = 2
     "});
+    parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--scope",
+        "project",
+        "--name",
+        "Build Rule",
+        "--description",
+        "Seed project memory state",
+        "--body",
+        "Run hooks.\n",
+    ]));
 
     let first = parse_json(&env.cmd_with_stdin(
         &["--json", "hook", "claude"],
@@ -739,7 +878,7 @@ fn hook_resolves_workspace_cwd_and_camel_case_event_from_stdin() {
     fs::create_dir_all(&plugin_dir).unwrap();
     fs::create_dir_all(&project_dir).unwrap();
 
-    let run_in = |current_dir: &std::path::Path, args: &[&str], stdin_data: Option<&str>| {
+    let run_in = |current_dir: &Path, args: &[&str], stdin_data: Option<&str>| {
         let mut command = Command::new(BIN);
         command
             .current_dir(current_dir)
@@ -921,11 +1060,11 @@ impl TestEnv {
         Self { temp }
     }
 
-    fn work_dir(&self) -> std::path::PathBuf {
+    fn work_dir(&self) -> PathBuf {
         self.temp.path().join("work")
     }
 
-    fn project_store(&self) -> std::path::PathBuf {
+    fn project_store(&self) -> PathBuf {
         self.temp.path().join("project-store")
     }
 
@@ -936,7 +1075,7 @@ impl TestEnv {
         fs::write(path, content).expect("project config should be written");
     }
 
-    fn cache_dir(&self) -> std::path::PathBuf {
+    fn cache_dir(&self) -> PathBuf {
         self.temp.path().join("cache")
     }
 
@@ -1000,6 +1139,34 @@ fn parse_json(output: &Output) -> Value {
         "command failed (code {code:?}): {stderr}"
     );
     serde_json::from_slice(&output.stdout).expect("stdout should be valid JSON")
+}
+
+fn init_git_repo(dir: &Path, origin_url: &str) {
+    run_git(dir, &["init", "-b", "main"]);
+    run_git(dir, &["config", "user.name", "Test User"]);
+    run_git(dir, &["config", "user.email", "test@example.com"]);
+    fs::write(dir.join("README.md"), "hello\n").expect("README.md should be written");
+    run_git(dir, &["add", "README.md"]);
+    run_git(dir, &["commit", "-m", "init"]);
+    run_git(dir, &["remote", "add", "origin", origin_url]);
+}
+
+fn run_git(dir: &Path, args: &[&str]) -> String {
+    let output = Command::new("git")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .expect("git command should spawn");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "git {args:?} failed: {stderr}");
+    String::from_utf8_lossy(&output.stdout).trim().to_owned()
 }
 
 fn mcp_request(stdin: &mut impl Write, stdout: &mut impl BufRead, line: &str) -> Value {

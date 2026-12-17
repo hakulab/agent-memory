@@ -427,6 +427,17 @@ mod tests {
     #[test]
     fn handle_hook_increments_on_session_end_and_nudges_when_gates_pass() {
         let (_temp, store) = test_store();
+        store
+            .create(NewMemory {
+                slug: Some("build-rule".to_owned()),
+                name: "Build Rule".to_owned(),
+                description: "Seed project memory state".to_owned(),
+                kind: MemoryKind::Project,
+                scope: MemoryScope::Project,
+                body: "Run checks.\n".to_owned(),
+                tags: Vec::new(),
+            })
+            .unwrap();
         let mut config = Config::default();
         config.dream.min_sessions = 2;
 

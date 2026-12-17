@@ -169,7 +169,8 @@ impl Store {
         Ok(outcome)
     }
 
-    /// Rebuilds and atomically writes `MEMORY.md` for `scope`.
+    /// Rebuilds and atomically writes `MEMORY.md` for `scope`, returning `Ok(path)` without
+    /// locking or writing when neither `memories/` nor `MEMORY.md` exists.
     pub fn rebuild_memory_md(&self, scope: MemoryScope) -> Result<PathBuf> {
         self.scope(scope).rebuild_memory_md()
     }
@@ -186,8 +187,12 @@ impl Store {
     }
 
     /// Increments `sessions_since_last` in the project's [`DreamState`] under the project store
-    /// lock and returns the updated state.
+    /// lock and returns the updated state, or returns [`DreamState::default`] without creating
+    /// store files when the project has no memory state yet.
     pub fn record_session_end(&self) -> Result<DreamState> {
+        if !self.has_project_memory_state()? {
+            return Ok(DreamState::default());
+        }
         let _lock = self.scope(MemoryScope::Project).lock()?;
         let mut state = self.load_dream_state()?;
         state.sessions_since_last = state.sessions_since_last.saturating_add(1);
@@ -198,6 +203,11 @@ impl Store {
     /// Acquires the project's non-blocking consolidation lock.
     pub fn try_lock_consolidate(&self) -> Result<ConsolidateLock> {
         ConsolidateLock::try_acquire(&self.paths.consolidate_lock_file()?)
+    }
+
+    pub(crate) fn has_project_memory_state(&self) -> Result<bool> {
+        Ok(self.paths.dream_state_file()?.is_file()
+            || self.scope(MemoryScope::Project).has_memory_state()?)
     }
 
     pub(crate) fn save_dream_state_unlocked(&self, state: &DreamState) -> Result<()> {
@@ -293,10 +303,10 @@ impl<'a> ScopeStore<'a> {
     /// Creates a new memory file atomically in this scope and refreshes `MEMORY.md`.
     pub fn create(&self, mut input: NewMemory) -> Result<Memory> {
         input.scope = self.scope;
-        let _lock = self.lock()?;
         let memory = build_new_memory(input, Timestamp::now())?;
         let path = self.store.paths.memory_file(self.scope, &memory.slug)?;
         let rendered = render_memory(&memory)?;
+        let _lock = self.lock()?;
         atomic_create_new(&path, rendered.as_bytes(), &memory.slug)?;
         self.rebuild_memory_md_unlocked()?;
         Ok(memory)
@@ -304,6 +314,14 @@ impl<'a> ScopeStore<'a> {
 
     /// Applies `patch` to a memory in this scope, writes it atomically, and refreshes `MEMORY.md`.
     pub fn update(&self, slug: &str, patch: MemoryPatch) -> Result<Memory> {
+        validate_slug(slug)?;
+        if !self.store.paths.memory_file(self.scope, slug)?.is_file() {
+            return Err(Error::NotFound {
+                slug: slug.to_owned(),
+                scope: Some(self.scope),
+            });
+        }
+
         let _lock = self.lock()?;
         self.update_unlocked(slug, patch)
     }
@@ -391,10 +409,28 @@ impl<'a> ScopeStore<'a> {
         Ok(())
     }
 
-    /// Rebuilds and atomically writes `MEMORY.md` for this scope.
+    /// Rebuilds and atomically writes `MEMORY.md` for this scope, returning `Ok(path)` without
+    /// locking or writing when neither `memories/` nor `MEMORY.md` exists.
     pub fn rebuild_memory_md(&self) -> Result<PathBuf> {
+        match self.rebuild_memory_md_if_initialized()? {
+            Some(path) => Ok(path),
+            None => self.memory_md_path(),
+        }
+    }
+
+    pub(crate) fn rebuild_memory_md_if_initialized(&self) -> Result<Option<PathBuf>> {
+        let path = self.memory_md_path()?;
+        if !self.memories_dir()?.is_dir() && !path.is_file() {
+            return Ok(None);
+        }
+
         let _lock = self.lock()?;
-        self.rebuild_memory_md_unlocked()
+        self.rebuild_memory_md_unlocked().map(Some)
+    }
+
+    pub(crate) fn has_memory_state(&self) -> Result<bool> {
+        Ok(self.memory_md_path()?.is_file()
+            || !list_markdown_files(&self.memories_dir()?)?.is_empty())
     }
 
     pub(crate) fn lock(&self) -> Result<FileLock> {

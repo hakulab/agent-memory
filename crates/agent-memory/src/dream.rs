@@ -203,16 +203,16 @@ pub fn run_preflight(
     config: &Config,
     opts: &DreamPreflightOptions,
 ) -> Result<DreamPreflightReport> {
-    let lock = if opts.dry_run {
-        None
-    } else {
+    let lock = if !opts.dry_run && should_lock_preflight(store, opts.scope)? {
         Some(store.try_lock_consolidate()?)
+    } else {
+        None
     };
     let lock_acquired = lock.is_some();
 
     let dream_state = store.load_dream_state()?;
 
-    let backup = if !opts.dry_run && config.dream.backup_keep > 0 {
+    let backup = if lock_acquired && config.dream.backup_keep > 0 {
         create_backup(store, opts.scope, opts.now, config.dream.backup_keep)?
     } else {
         None
@@ -276,7 +276,7 @@ pub fn create_backup(
     let mut backup_dir: Option<PathBuf> = None;
     let mut files_copied = 0usize;
     for &target_scope in scopes {
-        if !store.scope(target_scope).dir()?.is_dir() {
+        if !store.scope(target_scope).has_memory_state()? {
             continue;
         }
         let _lock = store.scope(target_scope).lock()?;
@@ -451,6 +451,16 @@ fn inspect_memory_md(path: &Path, advisories: &AdvisoryConfig) -> Result<MemoryM
     }
 }
 
+fn should_lock_preflight(store: &Store, scope: Option<MemoryScope>) -> Result<bool> {
+    if store.has_project_memory_state()? || store.paths().consolidate_lock_file()?.is_file() {
+        return Ok(true);
+    }
+    if scope != Some(MemoryScope::Project) {
+        return store.scope(MemoryScope::User).has_memory_state();
+    }
+    Ok(false)
+}
+
 fn allocate_backup_dir(backups_root: &Path, now: Timestamp) -> Result<PathBuf> {
     fs::create_dir_all(backups_root)?;
     let base = now.strftime("%Y%m%dT%H%M%SZ").to_string();
@@ -548,10 +558,12 @@ fn append_graduation_targets_section(out: &mut String, graduation_targets: &[Gra
 
 #[cfg(test)]
 mod tests {
+    use tempfile::TempDir;
+
     use super::*;
     use crate::error::Error;
     use crate::model::{MemoryKind, NewMemory};
-    use crate::test_support::test_store;
+    use crate::test_support::{test_env, test_store};
 
     #[test]
     fn oversized_memory_cmp_by_size_orders_by_bytes_desc_then_slug_asc() {
@@ -681,6 +693,50 @@ mod tests {
                 scope: None,
                 dry_run: false,
                 now,
+            },
+        );
+
+        assert!(matches!(contended, Err(Error::LockContended(_))));
+    }
+
+    #[test]
+    fn run_preflight_project_scope_skips_lock_when_only_user_memories_exist() {
+        let temp = TempDir::new().unwrap();
+        let paths = StorePaths::resolve(temp.path(), &test_env(&temp)).unwrap();
+        let store = Store::from_paths(paths);
+        seed_memory(&store, MemoryScope::User, "user-only");
+
+        let report = run_preflight(
+            &store,
+            &Config::default(),
+            &DreamPreflightOptions {
+                scope: Some(MemoryScope::Project),
+                dry_run: false,
+                now: "2026-04-12T15:30:00Z".parse().unwrap(),
+            },
+        )
+        .unwrap();
+
+        assert!(!report.lock_acquired);
+        assert!(report.backup.is_none());
+        assert!(!store.paths().project_dir().unwrap().exists());
+        assert!(!store.paths().consolidate_lock_file().unwrap().exists());
+    }
+
+    #[test]
+    fn run_preflight_reports_lock_contention_on_empty_project_when_lock_is_held() {
+        let temp = TempDir::new().unwrap();
+        let paths = StorePaths::resolve(temp.path(), &test_env(&temp)).unwrap();
+        let store = Store::from_paths(paths);
+        let _held_lock = store.try_lock_consolidate().unwrap();
+
+        let contended = run_preflight(
+            &store,
+            &Config::default(),
+            &DreamPreflightOptions {
+                scope: None,
+                dry_run: false,
+                now: "2026-04-12T15:30:00Z".parse().unwrap(),
             },
         );
 

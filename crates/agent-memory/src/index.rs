@@ -15,7 +15,7 @@ use rusqlite::{Connection, ErrorCode, TransactionBehavior};
 use serde::Serialize;
 
 use crate::error::{Error, Result};
-use crate::fs_util::FileLock;
+use crate::fs_util::{FileLock, list_markdown_files};
 use crate::model::{MemoryKind, MemoryScope};
 use crate::paths::StorePaths;
 
@@ -84,16 +84,33 @@ impl MemoryIndex {
         Ok(Self { conn })
     }
 
-    /// Opens the appropriate SQLite cache for `trusted` and incrementally synchronizes it.
+    /// Lazily opens the appropriate SQLite cache for `trusted` and incrementally synchronizes it.
+    ///
+    /// Falls back to the global user cache when no project cache or project memories exist, and
+    /// returns an ephemeral in-memory index without creating a cache directory when neither scope
+    /// has a cache file or Markdown memories.
     pub fn open_and_sync(paths: &StorePaths, trusted: bool) -> Result<Self> {
-        if trusted && paths.project.is_some() {
-            let mut index = Self::open(&paths.cache_db)?;
-            index.sync(paths)?;
-            Ok(index)
+        let Some((db_path, scopes)) = select_cache_target(paths, trusted)? else {
+            return Self::open_in_memory();
+        };
+        let mut index = Self::open(&db_path)?;
+        index.sync_scopes(paths, scopes)?;
+        Ok(index)
+    }
+
+    /// Lazily opens the appropriate SQLite cache and synchronizes or rebuilds it.
+    ///
+    /// Returns an empty [`SyncReport`] without creating a cache directory when no cache file or
+    /// Markdown memories exist in any available scope.
+    pub fn sync_or_rebuild(paths: &StorePaths, rebuild: bool) -> Result<SyncReport> {
+        let Some((db_path, scopes)) = select_cache_target(paths, true)? else {
+            return Ok(SyncReport::default());
+        };
+        let mut index = Self::open(&db_path)?;
+        if rebuild {
+            index.rebuild_scopes(paths, scopes)
         } else {
-            let mut index = Self::open(&paths.user_cache_db())?;
-            index.sync_scopes(paths, &[MemoryScope::User])?;
-            Ok(index)
+            index.sync_scopes(paths, scopes)
         }
     }
 
@@ -132,6 +149,15 @@ impl MemoryIndex {
         } else {
             &[MemoryScope::User]
         };
+        self.rebuild_scopes(paths, scopes)
+    }
+
+    /// Drops and recreates the SQLite schema, then repopulates it for the selected `scopes`.
+    pub fn rebuild_scopes(
+        &mut self,
+        paths: &StorePaths,
+        scopes: &[MemoryScope],
+    ) -> Result<SyncReport> {
         let tx = self
             .conn
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -186,4 +212,30 @@ fn remove_sqlite_files(path: &Path) {
         sidecar.push(suffix);
         _ = fs::remove_file(PathBuf::from(sidecar));
     }
+}
+
+fn select_cache_target(
+    paths: &StorePaths,
+    trusted: bool,
+) -> Result<Option<(PathBuf, &'static [MemoryScope])>> {
+    if trusted
+        && paths.project.is_some()
+        && (paths.cache_db.is_file() || has_markdown_files(paths, MemoryScope::Project)?)
+    {
+        return Ok(Some((
+            paths.cache_db.clone(),
+            &[MemoryScope::Project, MemoryScope::User],
+        )));
+    }
+
+    let user_db = paths.user_cache_db();
+    if user_db.is_file() || has_markdown_files(paths, MemoryScope::User)? {
+        return Ok(Some((user_db, &[MemoryScope::User])));
+    }
+
+    Ok(None)
+}
+
+fn has_markdown_files(paths: &StorePaths, scope: MemoryScope) -> Result<bool> {
+    Ok(!list_markdown_files(&paths.memories_dir(scope)?)?.is_empty())
 }
