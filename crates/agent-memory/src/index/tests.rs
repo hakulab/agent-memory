@@ -274,6 +274,34 @@ fn open_and_sync_uses_user_cache_without_creating_project_cache_when_only_user_h
 }
 
 #[test]
+fn sync_or_rebuild_syncs_user_cache_without_creating_project_dirs() {
+    let temp = TempDir::new().unwrap();
+    let paths = StorePaths::resolve(temp.path(), &test_env(&temp)).unwrap();
+    let store = Store::from_paths(paths.clone());
+    store
+        .create(NewMemory {
+            slug: Some("user-only-note".to_owned()),
+            name: "User Only Note".to_owned(),
+            description: "Stored only in user scope".to_owned(),
+            kind: MemoryKind::User,
+            scope: MemoryScope::User,
+            body: "Synced incrementally into the global user cache.\n".to_owned(),
+            tags: Vec::new(),
+        })
+        .unwrap();
+
+    let first = MemoryIndex::sync_or_rebuild(&paths, false).unwrap();
+    let second = MemoryIndex::sync_or_rebuild(&paths, false).unwrap();
+
+    assert_eq!(first.added, 1);
+    assert_eq!(second.unchanged, 1);
+    assert!(paths.user_cache_db().is_file());
+    assert!(!paths.project.as_ref().unwrap().project_dir.exists());
+    assert!(!paths.cache_db.exists());
+    assert!(!paths.cache_db.parent().unwrap().exists());
+}
+
+#[test]
 fn sync_tracks_add_unchanged_mtime_refresh_update_delete_and_corrupt_warning() {
     let (_temp, store) = test_store();
     seed_memory(

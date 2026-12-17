@@ -617,6 +617,7 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
         when = "Stable repository conventions."
         destination = "AGENTS.md"
         delivery = "pr"
+        auto_merge = true
     "#});
 
     parse_json(&env.cmd(&[
@@ -642,6 +643,10 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
         .collect();
     assert_eq!(target_names, vec!["repo", "global", "docs"]);
     assert!(dry["graduation_targets"][0].get("auto_merge").is_none());
+    assert_eq!(
+        dry["graduation_targets"][2].get("auto_merge"),
+        Some(&serde_json::json!(true))
+    );
 
     let applied = parse_json(&env.cmd(&["--json", "dream", "--preflight"]));
     assert_eq!(applied["dry_run"], false);
@@ -668,7 +673,7 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
 
     - **repo** (destination: `AGENTS.md or project documentation in the current repository`, delivery: `proposal`): Project-specific conventions, build workflows, or architectural decisions that apply to every contributor in this repository.
     - **global** (destination: `User-level agent instructions or shared configuration`, delivery: `proposal`): Cross-project habits, tool preferences, or workflow rules that apply across multiple repositories.
-    - **docs** (destination: `AGENTS.md`, delivery: `pr`): Stable repository conventions.
+    - **docs** (destination: `AGENTS.md`, delivery: `pr`, auto_merge: `true`): Stable repository conventions.
 
     Follow the `memory-dream` skill to consolidate these findings and complete the pass.
     ");
@@ -693,6 +698,11 @@ fn hook_cli_handles_json_envelope_session_start_index_and_session_end_nudge() {
         min_interval_hours = 0
         min_sessions = 2
     "});
+
+    let empty_start = env.cmd(&["hook", "claude", "--event", "session-start"]);
+    assert!(empty_start.status.success());
+    assert_eq!(String::from_utf8_lossy(&empty_start.stdout), "");
+
     parse_json(&env.cmd(&[
         "--json",
         "write",
