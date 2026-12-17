@@ -1,5 +1,8 @@
 //! Unit tests for the filesystem-backed memory store.
 
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
+
 use super::*;
 use crate::model::MemoryKind;
 use crate::test_support::test_store;
@@ -282,8 +285,6 @@ fn upsert_handles_create_update_and_overwrite_collision_atomically() {
 #[cfg(unix)]
 #[test]
 fn scope_list_includes_symlinked_markdown_files() {
-    use std::os::unix::fs::symlink;
-
     let (temp, store) = test_store();
     let created = store
         .create(new_memory("External Note", MemoryScope::Project))

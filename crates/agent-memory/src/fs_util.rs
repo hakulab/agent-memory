@@ -198,6 +198,9 @@ fn write_temp_file(path: &Path, content: &[u8]) -> Result<NamedTempFile> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+
     use tempfile::TempDir;
 
     use super::*;
@@ -229,8 +232,6 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn list_markdown_files_follows_file_symlinks_and_skips_dangling_links() {
-        use std::os::unix::fs::symlink;
-
         let temp = TempDir::new().unwrap();
         let target = temp.path().join("external.md");
         fs::write(&target, b"hello").unwrap();

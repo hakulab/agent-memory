@@ -121,6 +121,7 @@
               };
               settings.extraArgs = "--locked --all-targets";
             };
+            rust-conventions.enable = true;
             rustfmt = {
               enable = true;
               packageOverrides = {
