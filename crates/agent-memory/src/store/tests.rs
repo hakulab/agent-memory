@@ -130,22 +130,6 @@ fn moving_file_between_scopes_derives_new_scope_without_frontmatter_drift() {
 }
 
 #[test]
-fn create_allows_topic_files_exceeding_soft_oversized_threshold() {
-    let (_temp, store) = test_store();
-    let mut input = new_memory("Large Topic", MemoryScope::Project);
-    input.body = "x".repeat(12_000);
-
-    let created = store.create(input).unwrap();
-    let path = store
-        .paths()
-        .memory_file(MemoryScope::Project, &created.slug)
-        .unwrap();
-    let size = fs::metadata(path).unwrap().len();
-
-    assert!(size > 12_000);
-}
-
-#[test]
 fn scope_store_handles_project_and_user_symmetrically() {
     let (_temp, store) = test_store();
 

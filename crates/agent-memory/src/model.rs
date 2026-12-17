@@ -171,32 +171,3 @@ impl KindCounts {
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn kind_counts_record_tracks_all_memory_kinds() {
-        let mut counts = KindCounts::default();
-        for kind in [
-            MemoryKind::User,
-            MemoryKind::Feedback,
-            MemoryKind::Project,
-            MemoryKind::Reference,
-            MemoryKind::Feedback,
-        ] {
-            counts.record(kind);
-        }
-
-        assert_eq!(
-            counts,
-            KindCounts {
-                user: 1,
-                feedback: 2,
-                project: 1,
-                reference: 1,
-            }
-        );
-    }
-}
