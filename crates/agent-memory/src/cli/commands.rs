@@ -202,9 +202,8 @@ pub(super) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
     if args.memory_md {
         let store = Store::from_paths(ctx.paths.clone());
         for scope in [MemoryScope::Project, MemoryScope::User] {
-            let scope_store = store.scope(scope);
-            if scope_store.memories_dir()?.is_dir() || scope_store.memory_md_path()?.is_file() {
-                memory_md_paths.push(scope_store.rebuild_memory_md()?);
+            if let Some(path) = store.scope(scope).rebuild_memory_md_if_initialized()? {
+                memory_md_paths.push(path);
             }
         }
     }

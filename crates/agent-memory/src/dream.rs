@@ -212,7 +212,7 @@ pub fn run_preflight(
 
     let dream_state = store.load_dream_state()?;
 
-    let backup = if !opts.dry_run && config.dream.backup_keep > 0 {
+    let backup = if lock_acquired && config.dream.backup_keep > 0 {
         create_backup(store, opts.scope, opts.now, config.dream.backup_keep)?
     } else {
         None
@@ -558,10 +558,12 @@ fn append_graduation_targets_section(out: &mut String, graduation_targets: &[Gra
 
 #[cfg(test)]
 mod tests {
+    use tempfile::TempDir;
+
     use super::*;
     use crate::error::Error;
     use crate::model::{MemoryKind, NewMemory};
-    use crate::test_support::test_store;
+    use crate::test_support::{test_env, test_store};
 
     #[test]
     fn oversized_memory_cmp_by_size_orders_by_bytes_desc_then_slug_asc() {
@@ -691,6 +693,50 @@ mod tests {
                 scope: None,
                 dry_run: false,
                 now,
+            },
+        );
+
+        assert!(matches!(contended, Err(Error::LockContended(_))));
+    }
+
+    #[test]
+    fn run_preflight_project_scope_skips_lock_when_only_user_memories_exist() {
+        let temp = TempDir::new().unwrap();
+        let paths = StorePaths::resolve(temp.path(), &test_env(&temp)).unwrap();
+        let store = Store::from_paths(paths);
+        seed_memory(&store, MemoryScope::User, "user-only");
+
+        let report = run_preflight(
+            &store,
+            &Config::default(),
+            &DreamPreflightOptions {
+                scope: Some(MemoryScope::Project),
+                dry_run: false,
+                now: "2026-04-12T15:30:00Z".parse().unwrap(),
+            },
+        )
+        .unwrap();
+
+        assert!(!report.lock_acquired);
+        assert!(report.backup.is_none());
+        assert!(!store.paths().project_dir().unwrap().exists());
+        assert!(!store.paths().consolidate_lock_file().unwrap().exists());
+    }
+
+    #[test]
+    fn run_preflight_reports_lock_contention_on_empty_project_when_lock_is_held() {
+        let temp = TempDir::new().unwrap();
+        let paths = StorePaths::resolve(temp.path(), &test_env(&temp)).unwrap();
+        let store = Store::from_paths(paths);
+        let _held_lock = store.try_lock_consolidate().unwrap();
+
+        let contended = run_preflight(
+            &store,
+            &Config::default(),
+            &DreamPreflightOptions {
+                scope: None,
+                dry_run: false,
+                now: "2026-04-12T15:30:00Z".parse().unwrap(),
             },
         );
 

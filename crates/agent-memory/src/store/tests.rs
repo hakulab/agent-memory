@@ -3,6 +3,7 @@
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 
+use indoc::indoc;
 use tempfile::TempDir;
 
 use super::*;
@@ -216,7 +217,16 @@ fn list_and_list_all_skip_corrupt_files_while_list_tolerant_reports_them() {
         .paths()
         .memory_file(MemoryScope::Project, "broken-note")
         .unwrap();
-    fs::write(&corrupt_path, "---\nname: [unterminated\n---\nbody\n").unwrap();
+    fs::write(
+        &corrupt_path,
+        indoc! {"
+            ---
+            name: [unterminated
+            ---
+            body
+        "},
+    )
+    .unwrap();
 
     let all = store.list_all().unwrap();
     let outcome = store.list_all_tolerant().unwrap();
@@ -306,24 +316,6 @@ fn scope_list_includes_symlinked_markdown_files() {
 }
 
 #[test]
-fn record_session_end_skips_uninitialized_project_without_creating_files() {
-    let (_temp, store) = uninitialized_store();
-
-    let state = store.record_session_end().unwrap();
-
-    assert_eq!(state, DreamState::default());
-    assert!(!store.paths().project_dir().unwrap().exists());
-    assert!(
-        !store
-            .paths()
-            .store_lock_file(MemoryScope::Project)
-            .unwrap()
-            .exists()
-    );
-    assert!(!store.paths().dream_state_file().unwrap().exists());
-}
-
-#[test]
 fn record_session_end_increments_when_project_state_exists() {
     for case in ["memories-file", "memory-md", "dream-state"] {
         let (_temp, store) = uninitialized_store();
@@ -334,7 +326,17 @@ fn record_session_end_increments_when_project_state_exists() {
                     .memory_file(MemoryScope::Project, "seed-note")
                     .unwrap();
                 fs::create_dir_all(path.parent().unwrap()).unwrap();
-                fs::write(&path, "---\nname: Seed\ndescription: Seed\n---\nBody.\n").unwrap();
+                fs::write(
+                    &path,
+                    indoc! {"
+                        ---
+                        name: Seed
+                        description: Seed
+                        ---
+                        Body.
+                    "},
+                )
+                .unwrap();
             }
             "memory-md" => {
                 let path = store.paths().memory_md(MemoryScope::Project).unwrap();
@@ -368,13 +370,31 @@ fn record_session_end_increments_when_project_state_exists() {
 }
 
 #[test]
+fn record_session_end_skips_uninitialized_project_without_creating_files() {
+    let (_temp, store) = uninitialized_store();
+
+    let state = store.record_session_end().unwrap();
+
+    assert_eq!(state, DreamState::default());
+    assert!(!store.paths().project_dir().unwrap().exists());
+    assert!(
+        !store
+            .paths()
+            .store_lock_file(MemoryScope::Project)
+            .unwrap()
+            .exists()
+    );
+    assert!(!store.paths().dream_state_file().unwrap().exists());
+}
+
+#[test]
 fn scope_operations_on_uninitialized_scope_create_no_files_or_locks() {
     for scope in [MemoryScope::Project, MemoryScope::User] {
         let (_temp, store) = uninitialized_store();
         let scoped = store.scope(scope);
-
         let mut invalid = new_memory("Invalid Slug", scope);
         invalid.slug = Some("Bad Slug!".to_owned());
+
         let create_err = scoped.create(invalid);
         let update_err = scoped.update(
             "missing-note",
@@ -415,13 +435,6 @@ fn scope_operations_on_uninitialized_scope_create_no_files_or_locks() {
     }
 }
 
-fn uninitialized_store() -> (TempDir, Store) {
-    let temp = TempDir::new().unwrap();
-    let env = test_env(&temp);
-    let paths = StorePaths::resolve(temp.path(), &env).unwrap();
-    (temp, Store::from_paths(paths))
-}
-
 fn new_memory(name: &str, scope: MemoryScope) -> NewMemory {
     NewMemory {
         slug: None,
@@ -432,4 +445,11 @@ fn new_memory(name: &str, scope: MemoryScope) -> NewMemory {
         body: format!("Body for {name}\n"),
         tags: vec!["core".to_owned()],
     }
+}
+
+fn uninitialized_store() -> (TempDir, Store) {
+    let temp = TempDir::new().unwrap();
+    let env = test_env(&temp);
+    let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+    (temp, Store::from_paths(paths))
 }

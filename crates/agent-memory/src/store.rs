@@ -412,13 +412,20 @@ impl<'a> ScopeStore<'a> {
     /// Rebuilds and atomically writes `MEMORY.md` for this scope, returning `Ok(path)` without
     /// locking or writing when neither `memories/` nor `MEMORY.md` exists.
     pub fn rebuild_memory_md(&self) -> Result<PathBuf> {
+        match self.rebuild_memory_md_if_initialized()? {
+            Some(path) => Ok(path),
+            None => self.memory_md_path(),
+        }
+    }
+
+    pub(crate) fn rebuild_memory_md_if_initialized(&self) -> Result<Option<PathBuf>> {
         let path = self.memory_md_path()?;
         if !self.memories_dir()?.is_dir() && !path.is_file() {
-            return Ok(path);
+            return Ok(None);
         }
 
         let _lock = self.lock()?;
-        self.rebuild_memory_md_unlocked()
+        self.rebuild_memory_md_unlocked().map(Some)
     }
 
     pub(crate) fn has_memory_state(&self) -> Result<bool> {

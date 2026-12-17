@@ -84,7 +84,11 @@ impl MemoryIndex {
         Ok(Self { conn })
     }
 
-    /// Opens the appropriate SQLite cache for `trusted` and incrementally synchronizes it.
+    /// Lazily opens the appropriate SQLite cache for `trusted` and incrementally synchronizes it.
+    ///
+    /// Falls back to the global user cache when no project cache or project memories exist, and
+    /// returns an ephemeral in-memory index without creating a cache directory when neither scope
+    /// has a cache file or Markdown memories.
     pub fn open_and_sync(paths: &StorePaths, trusted: bool) -> Result<Self> {
         let Some((db_path, scopes)) = select_cache_target(paths, trusted)? else {
             return Self::open_in_memory();
@@ -169,32 +173,6 @@ impl MemoryIndex {
     }
 }
 
-fn select_cache_target(
-    paths: &StorePaths,
-    trusted: bool,
-) -> Result<Option<(PathBuf, &'static [MemoryScope])>> {
-    if trusted
-        && paths.project.is_some()
-        && (paths.cache_db.is_file() || has_markdown_files(paths, MemoryScope::Project)?)
-    {
-        return Ok(Some((
-            paths.cache_db.clone(),
-            &[MemoryScope::Project, MemoryScope::User],
-        )));
-    }
-
-    let user_db = paths.user_cache_db();
-    if user_db.is_file() || has_markdown_files(paths, MemoryScope::User)? {
-        return Ok(Some((user_db, &[MemoryScope::User])));
-    }
-
-    Ok(None)
-}
-
-fn has_markdown_files(paths: &StorePaths, scope: MemoryScope) -> Result<bool> {
-    Ok(!list_markdown_files(&paths.memories_dir(scope)?)?.is_empty())
-}
-
 fn index_lock_path(path: &Path) -> PathBuf {
     match path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
         Some(parent) => parent.join(".index.lock"),
@@ -234,4 +212,30 @@ fn remove_sqlite_files(path: &Path) {
         sidecar.push(suffix);
         _ = fs::remove_file(PathBuf::from(sidecar));
     }
+}
+
+fn select_cache_target(
+    paths: &StorePaths,
+    trusted: bool,
+) -> Result<Option<(PathBuf, &'static [MemoryScope])>> {
+    if trusted
+        && paths.project.is_some()
+        && (paths.cache_db.is_file() || has_markdown_files(paths, MemoryScope::Project)?)
+    {
+        return Ok(Some((
+            paths.cache_db.clone(),
+            &[MemoryScope::Project, MemoryScope::User],
+        )));
+    }
+
+    let user_db = paths.user_cache_db();
+    if user_db.is_file() || has_markdown_files(paths, MemoryScope::User)? {
+        return Ok(Some((user_db, &[MemoryScope::User])));
+    }
+
+    Ok(None)
+}
+
+fn has_markdown_files(paths: &StorePaths, scope: MemoryScope) -> Result<bool> {
+    Ok(!list_markdown_files(&paths.memories_dir(scope)?)?.is_empty())
 }
