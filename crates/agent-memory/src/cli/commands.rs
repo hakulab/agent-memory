@@ -200,18 +200,16 @@ pub(super) fn search(ctx: &CliContext, args: SearchArgs) -> Result<()> {
 pub(super) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
     let mut memory_md_paths = Vec::new();
     if args.memory_md {
-        let store = Store::open(ctx.paths.clone())?;
+        let store = Store::from_paths(ctx.paths.clone());
         for scope in [MemoryScope::Project, MemoryScope::User] {
-            memory_md_paths.push(store.scope(scope).rebuild_memory_md()?);
+            let scope_store = store.scope(scope);
+            if scope_store.memories_dir()?.is_dir() || scope_store.memory_md_path()?.is_file() {
+                memory_md_paths.push(scope_store.rebuild_memory_md()?);
+            }
         }
     }
 
-    let mut index = MemoryIndex::open(&ctx.paths.cache_db)?;
-    let sync = if args.rebuild {
-        index.rebuild(&ctx.paths)?
-    } else {
-        index.sync(&ctx.paths)?
-    };
+    let sync = MemoryIndex::sync_or_rebuild(&ctx.paths, args.rebuild)?;
 
     output::print_or_json(
         &IndexOutput {
@@ -225,7 +223,7 @@ pub(super) fn index(ctx: &CliContext, args: &IndexArgs) -> Result<()> {
 
 pub(super) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
     if args.complete {
-        let store = Store::open(ctx.paths.clone())?;
+        let store = Store::from_paths(ctx.paths.clone());
         let state = complete_dream(&store, Timestamp::now())?;
         return output::print_or_json(&state, ctx.json, output::format_dream_complete);
     }
@@ -237,7 +235,7 @@ pub(super) fn dream(ctx: &CliContext, args: &DreamArgs) -> Result<()> {
     }
 
     let config = load_config(&ctx.paths, &ctx.env)?;
-    let store = open_store(&ctx.paths, args.dry_run)?;
+    let store = Store::from_paths(ctx.paths.clone());
     let report = run_preflight(
         &store,
         &config,
@@ -346,14 +344,6 @@ fn load_body(inline: Option<String>, file: Option<&Path>) -> Result<Option<Strin
         Ok(Some(buf))
     } else {
         Ok(Some(fs::read_to_string(path)?))
-    }
-}
-
-fn open_store(paths: &StorePaths, dry_run: bool) -> Result<Store> {
-    if dry_run {
-        Ok(Store::from_paths(paths.clone()))
-    } else {
-        Store::open(paths.clone())
     }
 }
 

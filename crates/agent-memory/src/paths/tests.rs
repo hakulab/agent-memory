@@ -159,6 +159,60 @@ fn resolve_shares_project_key_across_git_worktree_and_repo_move() {
 }
 
 #[test]
+fn resolve_ignores_worktree_local_origin_override_when_worktree_config_is_enabled() {
+    let temp = TempDir::new().unwrap();
+    let repo = temp.path().join("repo-main");
+    fs::create_dir_all(&repo).unwrap();
+    init_git_repo(&repo);
+    run_git(&repo, &["config", "core.repositoryformatversion", "1"]);
+    run_git(&repo, &["config", "extensions.worktreeConfig", "true"]);
+
+    let worktree = temp.path().join("repo-wt");
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "wt-override",
+            worktree.to_str().unwrap(),
+        ],
+    );
+    run_git(
+        &worktree,
+        &[
+            "config",
+            "--worktree",
+            "remote.origin.url",
+            "git@example.com:Fork/Override.git",
+        ],
+    );
+
+    let env = PathEnv {
+        home: Some(temp.path().join("home")),
+        xdg_data_home: Some(temp.path().join("data")),
+        xdg_cache_home: Some(temp.path().join("cache")),
+        xdg_config_home: None,
+        agent_memory_dir: None,
+        agent_memory_cache_dir: None,
+    };
+
+    let main_paths = StorePaths::resolve(&repo, &env).unwrap();
+    let wt_paths = StorePaths::resolve(&worktree, &env).unwrap();
+
+    assert_eq!(
+        run_git(&worktree, &["remote", "get-url", "origin"]),
+        "git@example.com:Fork/Override.git"
+    );
+    assert_eq!(
+        main_paths.project_key().unwrap().source,
+        ProjectKeySource::GitWorktree
+    );
+    assert_eq!(wt_paths.project_key(), main_paths.project_key());
+    assert_eq!(wt_paths.project_dir(), main_paths.project_dir());
+}
+
+#[test]
 fn resolve_uses_git_worktree_without_origin_and_directory_outside_git() {
     let temp = TempDir::new().unwrap();
     let repo = temp.path().join("local-repo");

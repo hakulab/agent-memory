@@ -3,9 +3,11 @@
 #[cfg(unix)]
 use std::os::unix::fs::symlink;
 
+use tempfile::TempDir;
+
 use super::*;
 use crate::model::MemoryKind;
-use crate::test_support::test_store;
+use crate::test_support::{test_env, test_store};
 
 #[test]
 fn crud_lifecycle_updates_files_and_memory_md() {
@@ -301,6 +303,123 @@ fn scope_list_includes_symlinked_markdown_files() {
 
     assert_eq!(listed.len(), 1);
     assert_eq!(listed[0].slug, "external-note");
+}
+
+#[test]
+fn record_session_end_skips_uninitialized_project_without_creating_files() {
+    let (_temp, store) = uninitialized_store();
+
+    let state = store.record_session_end().unwrap();
+
+    assert_eq!(state, DreamState::default());
+    assert!(!store.paths().project_dir().unwrap().exists());
+    assert!(
+        !store
+            .paths()
+            .store_lock_file(MemoryScope::Project)
+            .unwrap()
+            .exists()
+    );
+    assert!(!store.paths().dream_state_file().unwrap().exists());
+}
+
+#[test]
+fn record_session_end_increments_when_project_state_exists() {
+    for case in ["memories-file", "memory-md", "dream-state"] {
+        let (_temp, store) = uninitialized_store();
+        match case {
+            "memories-file" => {
+                let path = store
+                    .paths()
+                    .memory_file(MemoryScope::Project, "seed-note")
+                    .unwrap();
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, "---\nname: Seed\ndescription: Seed\n---\nBody.\n").unwrap();
+            }
+            "memory-md" => {
+                let path = store.paths().memory_md(MemoryScope::Project).unwrap();
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(&path, "# Memory Index\n").unwrap();
+            }
+            "dream-state" => {
+                DreamState::default()
+                    .save(&store.paths().dream_state_file().unwrap())
+                    .unwrap();
+            }
+            _ => unreachable!(),
+        }
+
+        let state = store.record_session_end().unwrap();
+
+        assert_eq!(
+            state.sessions_since_last, 1,
+            "expected incremented session count for `{case}`"
+        );
+        assert!(
+            store.paths().dream_state_file().unwrap().is_file(),
+            "expected dream-state.json to be persisted for `{case}`"
+        );
+        assert_eq!(
+            store.load_dream_state().unwrap().sessions_since_last,
+            1,
+            "expected persisted session count for `{case}`"
+        );
+    }
+}
+
+#[test]
+fn scope_operations_on_uninitialized_scope_create_no_files_or_locks() {
+    for scope in [MemoryScope::Project, MemoryScope::User] {
+        let (_temp, store) = uninitialized_store();
+        let scoped = store.scope(scope);
+
+        let mut invalid = new_memory("Invalid Slug", scope);
+        invalid.slug = Some("Bad Slug!".to_owned());
+        let create_err = scoped.create(invalid);
+        let update_err = scoped.update(
+            "missing-note",
+            MemoryPatch {
+                description: Some("Should not lock".to_owned()),
+                ..MemoryPatch::default()
+            },
+        );
+        let rebuilt = scoped.rebuild_memory_md().unwrap();
+
+        assert!(
+            matches!(create_err, Err(Error::InvalidSlug(_))),
+            "expected invalid slug error for `{scope:?}`"
+        );
+        assert!(
+            matches!(
+                update_err,
+                Err(Error::NotFound {
+                    slug,
+                    scope: Some(found_scope),
+                }) if slug == "missing-note" && found_scope == scope
+            ),
+            "expected not found error for `{scope:?}`"
+        );
+        assert_eq!(rebuilt, scoped.memory_md_path().unwrap());
+        assert!(
+            !scoped.dir().unwrap().exists(),
+            "scope dir should not be created for `{scope:?}`"
+        );
+        assert!(
+            !store.paths().store_lock_file(scope).unwrap().exists(),
+            ".store.lock should not be created for `{scope:?}`"
+        );
+        assert!(
+            !scoped.memory_md_path().unwrap().exists(),
+            "MEMORY.md should not be created for `{scope:?}`"
+        );
+    }
+}
+
+fn uninitialized_store() -> (TempDir, Store) {
+    let temp = TempDir::new().unwrap();
+    let env = test_env(&temp);
+    let paths = StorePaths::resolve(temp.path(), &env).unwrap();
+    (temp, Store::from_paths(paths))
 }
 
 fn new_memory(name: &str, scope: MemoryScope) -> NewMemory {

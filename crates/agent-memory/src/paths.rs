@@ -388,7 +388,14 @@ fn build_project_key(label: &str, identity: &str, source: ProjectKeySource) -> P
 fn resolve_project_key(cwd: &Path) -> Result<ProjectKey> {
     if let Some(common_dir) = git_stdout(cwd, &["rev-parse", "--git-common-dir"]).map(PathBuf::from)
     {
-        if let Some(origin) = git_stdout(cwd, &["remote", "get-url", "origin"]) {
+        let resolved_common = if common_dir.is_absolute() {
+            common_dir
+        } else {
+            cwd.join(common_dir)
+        };
+        let canonical_common = fs::canonicalize(&resolved_common).unwrap_or(resolved_common);
+
+        if let Some(origin) = git_stdout(&canonical_common, &["remote", "get-url", "origin"]) {
             let normalized = normalize_git_remote(&origin);
             let label = normalized
                 .rsplit('/')
@@ -402,12 +409,6 @@ fn resolve_project_key(cwd: &Path) -> Result<ProjectKey> {
             ));
         }
 
-        let resolved_common = if common_dir.is_absolute() {
-            common_dir
-        } else {
-            cwd.join(common_dir)
-        };
-        let canonical_common = fs::canonicalize(&resolved_common).unwrap_or(resolved_common);
         let main_path = if canonical_common.file_name() == Some(OsStr::new(".git")) {
             canonical_common
                 .parent()

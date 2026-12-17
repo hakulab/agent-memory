@@ -153,6 +153,10 @@ pub(crate) fn mtime_ns(meta: &Metadata) -> Result<i64> {
 /// Runs `git -C <cwd> <args...>` and returns trimmed non-empty UTF-8 stdout on success.
 pub(crate) fn git_stdout(cwd: &Path, args: &[&str]) -> Option<String> {
     let output = Command::new("git")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .env_remove("GIT_COMMON_DIR")
+        .env_remove("GIT_INDEX_FILE")
         .arg("-C")
         .arg(cwd)
         .args(args)

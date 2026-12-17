@@ -203,10 +203,10 @@ pub fn run_preflight(
     config: &Config,
     opts: &DreamPreflightOptions,
 ) -> Result<DreamPreflightReport> {
-    let lock = if opts.dry_run {
-        None
-    } else {
+    let lock = if !opts.dry_run && should_lock_preflight(store, opts.scope)? {
         Some(store.try_lock_consolidate()?)
+    } else {
+        None
     };
     let lock_acquired = lock.is_some();
 
@@ -276,7 +276,7 @@ pub fn create_backup(
     let mut backup_dir: Option<PathBuf> = None;
     let mut files_copied = 0usize;
     for &target_scope in scopes {
-        if !store.scope(target_scope).dir()?.is_dir() {
+        if !store.scope(target_scope).has_memory_state()? {
             continue;
         }
         let _lock = store.scope(target_scope).lock()?;
@@ -449,6 +449,16 @@ fn inspect_memory_md(path: &Path, advisories: &AdvisoryConfig) -> Result<MemoryM
         }),
         Err(err) => Err(err.into()),
     }
+}
+
+fn should_lock_preflight(store: &Store, scope: Option<MemoryScope>) -> Result<bool> {
+    if store.has_project_memory_state()? || store.paths().consolidate_lock_file()?.is_file() {
+        return Ok(true);
+    }
+    if scope != Some(MemoryScope::Project) {
+        return store.scope(MemoryScope::User).has_memory_state();
+    }
+    Ok(false)
 }
 
 fn allocate_backup_dir(backups_root: &Path, now: Timestamp) -> Result<PathBuf> {
