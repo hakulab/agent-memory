@@ -4,6 +4,32 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0-rc.1] - 2026-12-21
+
+### Highlights
+
+- Native plugin manifests at the repository root wire up Claude Code, Codex, Antigravity (`agy`), and Pi / OMP directly, while `SessionStart` hooks inject non-empty project and user `MEMORY.md` indexes formatted per harness and automate background auto-dream nudges without blocking the active turn.
+- `ox-plugin-memory` advertises `protocol_version: 1` for `oxide-code` compatibility and aligns `SessionStart` context injection with concise UI hints, while untrusted workspaces (`trusted: false`) enforce strict read-only `user`-scope access by rejecting all write and delete calls.
+- SQLite search (`SCHEMA_VERSION = 3`, auto-rebuilt) serializes schema initialization and corruption recovery under `.index.lock`, refines Kana punctuation and identifier tokenization to eliminate duplicate BM25 term-frequency inflation, and adds deterministic `project`-before-`user` tie-breaking.
+- Store and dream operations tolerate corrupt `.md` files during scans, surface them in health reports, serialize mutations and backups under `.store.lock`, avoid creating empty project directories or per-project caches, and isolate Git worktree resolution from inherited repo-local Git environment variables.
+
+### Added
+
+- _(hooks,plugins)_ Inject non-empty project and user `MEMORY.md` indexes on `SessionStart` per harness contract (`claude`, `codex`, `agy`, `omp`, `ox`, and `generic`), resolve workspace `cwd` and camelCase `hookEventName` from piped stdin JSON, and ship native plugin manifests for Claude Code, Codex, Antigravity (`agy`), and Pi / OMP reusing `skills/` ([#62](https://github.com/hakulab/agent-memory/pull/62), [#64](https://github.com/hakulab/agent-memory/pull/64))
+- _(cli,config)_ Allow leading-hyphen values (such as Markdown bullet lists) in `agent-memory write --body` and allow `[graduation] targets = []` to clear inherited graduation targets ([#66](https://github.com/hakulab/agent-memory/pull/66))
+
+### Fixed
+
+- _(ox-plugin,hooks)_ Advertise `protocol_version: 1` in `PluginManifest` for `oxide-code` compatibility, differentiate `SessionStart` background auto-dream consolidation directives from `SessionEnd` / `Stop` next-session notices, and route actionable directives into assistant-facing context while keeping OMP and Oxide Code UI hints concise ([#83](https://github.com/hakulab/agent-memory/pull/83))
+- _(security,core)_ Enforce read-only `user`-scope access in untrusted workspaces (`trusted: false`) by rejecting all `memory_write` and `memory_delete` calls regardless of scope, and model project paths as optional in `StorePaths` so user-only mode never touches project directories ([#67](https://github.com/hakulab/agent-memory/pull/67))
+- _(index)_ Serialize `index.sqlite` initialization and corruption recovery with `.index.lock`, set `PRAGMA busy_timeout = 5000` before enabling WAL, re-check `user_version` inside `BEGIN IMMEDIATE`, and clean up `-journal` sidecars alongside `-wal` and `-shm` on rebuild ([#65](https://github.com/hakulab/agent-memory/pull/65))
+- _(index)_ Upgrade `index.sqlite` to `SCHEMA_VERSION = 3` (auto-rebuilt), treating non-letter Kana punctuation as separators, removing duplicate connector-split subtokens to prevent 2x BM25 term-frequency inflation, enforcing word boundaries on connector-term fallback coverage, and adding a deterministic `project`-before-`user` final tie-breaker ([#68](https://github.com/hakulab/agent-memory/pull/68))
+- _(store,dream)_ Skip corrupt or unreadable `.md` files during scans while surfacing them in `ScopeHealth.corrupt_files` (`agent-memory status`, `/memory status`, and `dream --preflight`), make `Store::upsert` atomic under `.store.lock`, serialize `dream-state.json` updates and backups under `.store.lock`, gate preflight backups on `lock_acquired`, and handle symlinked `.md` files consistently while skipping dangling links ([#69](https://github.com/hakulab/agent-memory/pull/69), [#72](https://github.com/hakulab/agent-memory/pull/72))
+- _(store,paths)_ Avoid creating empty project store directories, lock files, backup directories, or per-project SQLite caches for empty projects or untouched scopes, strip inherited repo-local Git environment variables, and query `remote.origin.url` from the canonical common Git directory so linked worktrees resolve the same project key under `extensions.worktreeConfig = true` ([#61](https://github.com/hakulab/agent-memory/pull/61), [#72](https://github.com/hakulab/agent-memory/pull/72))
+- _(config,hooks,skills)_ Reject unknown TOML keys in `config.toml` and `GraduationTarget`, align `codex` `session-end` / `stop` hook output with `claude`, align `memory-dream` graduation rules with target criteria, and update `memory-dream` transcript discovery across all supported harnesses including read-only `~/.codex/state_5.sqlite` inspection (`jsonl` and `jsonl.zst` via `zstdcat`) ([#63](https://github.com/hakulab/agent-memory/pull/63), [#64](https://github.com/hakulab/agent-memory/pull/64), [#66](https://github.com/hakulab/agent-memory/pull/66))
+
+[0.1.0-rc.1]: https://github.com/hakulab/agent-memory/compare/v0.1.0-alpha.2...v0.1.0-rc.1
+
 ## [0.1.0-alpha.2] - 2026-12-15
 
 ### Highlights
