@@ -4,6 +4,68 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.0] - 2026-12-21
+
+### Highlights
+
+- Local-first Markdown memory storage keeps project and user memories readable on disk with minimal YAML frontmatter, `MEMORY.md` prompt index generation, configurable `[advisories]` soft size thresholds, and shared Git worktree project keys.
+- Rebuildable SQLite FTS5 `unicode61` search caches sync lazily on search with identifier splitting, CJK unigrams and overlapping bigrams, AND-first BM25 ranking with OR backfill, recency decay, and raw Markdown snippets.
+- Deterministic zero-token Auto-Dream preflight and completion commands pair with bundled `memory-dream` and `memory-migrate` skills for read-only transcript inspection, shrink-or-hold consolidation, graduation target delivery, and incremental migration from existing harness stores.
+- Harness-agnostic integrations connect through the `agent-memory` CLI, a stdio MCP server (`serve --mcp`), the native `oxide-code` plugin (`ox-plugin-memory` / `serve --ox-plugin`), native repository-root plugin manifests for Claude Code, Codex, Antigravity (`agy`), and Pi / OMP, shell lifecycle hooks with `SessionStart` index injection and auto-dream nudges, and read-only untrusted workspace isolation.
+- Release distributions ship as attested Linux (`x86_64-unknown-linux-gnu`) and macOS (`aarch64-apple-darwin`) archives alongside Nix flake packages and a default overlay.
+
+### Added
+
+#### Storage and search
+
+- **Local-first Markdown store**: Stores project and user memories as plain Markdown files with minimal YAML frontmatter covering name, description, kind, tags, and update timestamp ([#1](https://github.com/hakulab/agent-memory/pull/1), [#10](https://github.com/hakulab/agent-memory/pull/10), [#22](https://github.com/hakulab/agent-memory/pull/22), [#46](https://github.com/hakulab/agent-memory/pull/46)).
+
+  - Resolves stable Git-based project keys shared across linked worktrees, isolating from inherited Git environment variables and supporting worktree-specific Git config without creating empty project directories or unused caches ([#61](https://github.com/hakulab/agent-memory/pull/61), [#72](https://github.com/hakulab/agent-memory/pull/72)).
+  - Serializes writes and backups under `.store.lock`, handles symlinked files while skipping dangling links, and tolerates corrupt or unreadable Markdown files during scans while surfacing them in scope health reports ([#69](https://github.com/hakulab/agent-memory/pull/69), [#72](https://github.com/hakulab/agent-memory/pull/72)).
+
+- **Prompt index and health advisories**: Generates `MEMORY.md` prompt indexes with configurable `[advisories]` soft size thresholds for index lines, index bytes, and topic file size, paired with unified project and user scope health inspection ([#1](https://github.com/hakulab/agent-memory/pull/1), [#10](https://github.com/hakulab/agent-memory/pull/10), [#48](https://github.com/hakulab/agent-memory/pull/48)).
+
+- **SQLite FTS5 search cache**: Maintains a rebuildable `index.sqlite` FTS5 `unicode61` search cache synced lazily on search with scope, kind, and tag filters ([#1](https://github.com/hakulab/agent-memory/pull/1), [#10](https://github.com/hakulab/agent-memory/pull/10), [#19](https://github.com/hakulab/agent-memory/pull/19), [#47](https://github.com/hakulab/agent-memory/pull/47)).
+
+  - Pre-tokenizes identifiers and CJK unigrams and overlapping bigrams, applying AND-first BM25 ranking with coverage-weighted OR backfill, gentle recency decay, deterministic `project`-before-`user` tie-breaking, and word-boundary-aware raw Markdown snippets ([#54](https://github.com/hakulab/agent-memory/pull/54), [#55](https://github.com/hakulab/agent-memory/pull/55), [#68](https://github.com/hakulab/agent-memory/pull/68)).
+  - Serializes schema initialization and corruption recovery under `.index.lock` with WAL concurrency protection and sidecar cleanup on rebuild ([#65](https://github.com/hakulab/agent-memory/pull/65)).
+
+#### CLI and configuration
+
+- **`agent-memory` CLI**: Provides subcommands for listing, reading, writing, deleting, searching, indexing, and inspecting memories with global `--json` and `--cwd` flags ([#4](https://github.com/hakulab/agent-memory/pull/4), [#10](https://github.com/hakulab/agent-memory/pull/10), [#15](https://github.com/hakulab/agent-memory/pull/15), [#27](https://github.com/hakulab/agent-memory/pull/27), [#46](https://github.com/hakulab/agent-memory/pull/46)).
+
+  - Accepts leading-hyphen queries in `search` and leading-hyphen values such as Markdown lists in `write --body` ([#55](https://github.com/hakulab/agent-memory/pull/55), [#66](https://github.com/hakulab/agent-memory/pull/66)).
+  - Avoids creating store directories or lock files when deleting nonexistent slugs ([#56](https://github.com/hakulab/agent-memory/pull/56)).
+
+- **Layered TOML configuration**: Merges built-in defaults with user `config.toml` and project `config.toml`, rejecting unknown keys and configuring `[advisories]` soft size thresholds, `[dream]` trigger gates, and `[[graduation.targets]]` merged by case-insensitive `name` with `targets = []` to clear inherited targets ([#7](https://github.com/hakulab/agent-memory/pull/7), [#13](https://github.com/hakulab/agent-memory/pull/13), [#24](https://github.com/hakulab/agent-memory/pull/24), [#48](https://github.com/hakulab/agent-memory/pull/48), [#49](https://github.com/hakulab/agent-memory/pull/49), [#66](https://github.com/hakulab/agent-memory/pull/66)).
+
+#### Auto-Dream and bundled skills
+
+- **Auto-Dream consolidation engine**: Runs deterministic zero-token `dream --preflight` and `dream --complete` commands with pre-consolidation backup snapshots, `.store.lock` state serialization, lock management, and graduation target delivery policies with optional `auto_merge` ([#7](https://github.com/hakulab/agent-memory/pull/7), [#13](https://github.com/hakulab/agent-memory/pull/13), [#24](https://github.com/hakulab/agent-memory/pull/24), [#27](https://github.com/hakulab/agent-memory/pull/27), [#31](https://github.com/hakulab/agent-memory/pull/31), [#56](https://github.com/hakulab/agent-memory/pull/56), [#69](https://github.com/hakulab/agent-memory/pull/69), [#72](https://github.com/hakulab/agent-memory/pull/72)).
+
+- **Bundled `memory-dream` and `memory-migrate` skills**: Ships self-contained skills for Auto-Dream consolidation and incremental memory migration ([#16](https://github.com/hakulab/agent-memory/pull/16), [#20](https://github.com/hakulab/agent-memory/pull/20), [#24](https://github.com/hakulab/agent-memory/pull/24), [#49](https://github.com/hakulab/agent-memory/pull/49)).
+
+  - `memory-dream` guides read-only transcript inspection across supported harnesses, including `~/.codex/state_5.sqlite` and compressed `jsonl.zst` logs, alongside shrink-or-hold consolidation and graduation target criteria ([#63](https://github.com/hakulab/agent-memory/pull/63), [#64](https://github.com/hakulab/agent-memory/pull/64), [#66](https://github.com/hakulab/agent-memory/pull/66)).
+  - `memory-migrate` guides incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness memory stores with structured Markdown body conventions ([#16](https://github.com/hakulab/agent-memory/pull/16), [#49](https://github.com/hakulab/agent-memory/pull/49)).
+
+#### Harness integrations and security
+
+- **Native plugins and lifecycle hooks**: Ships repository-root plugin manifests for Claude Code, Codex, Antigravity (`agy`), and Pi / OMP reusing `skills/`, alongside shell lifecycle hooks (`hook`) for auto-dream gating ([#7](https://github.com/hakulab/agent-memory/pull/7), [#13](https://github.com/hakulab/agent-memory/pull/13), [#62](https://github.com/hakulab/agent-memory/pull/62), [#64](https://github.com/hakulab/agent-memory/pull/64)).
+
+  - `SessionStart` hooks inject non-empty project and user `MEMORY.md` indexes formatted per harness contract and emit background auto-dream consolidation nudges, while `SessionEnd` and `Stop` hooks record session counts and next-session notices ([#62](https://github.com/hakulab/agent-memory/pull/62), [#64](https://github.com/hakulab/agent-memory/pull/64), [#83](https://github.com/hakulab/agent-memory/pull/83)).
+
+- **MCP server and `oxide-code` plugin**: Exposes the `memory_list`, `memory_read`, `memory_write`, `memory_delete`, and `memory_search` tools with read-only annotations over stdio MCP (`serve --mcp`) and the native `ox-protocol` v1 plugin (`ox-plugin-memory` / `serve --ox-plugin`) ([#5](https://github.com/hakulab/agent-memory/pull/5), [#6](https://github.com/hakulab/agent-memory/pull/6), [#13](https://github.com/hakulab/agent-memory/pull/13), [#15](https://github.com/hakulab/agent-memory/pull/15), [#17](https://github.com/hakulab/agent-memory/pull/17), [#46](https://github.com/hakulab/agent-memory/pull/46), [#47](https://github.com/hakulab/agent-memory/pull/47), [#50](https://github.com/hakulab/agent-memory/pull/50), [#55](https://github.com/hakulab/agent-memory/pull/55)).
+
+  - MCP `initialize` returns server usage instructions, while `ox-plugin-memory` advertises `protocol_version: 1` and adds bounded `MEMORY.md` system prompt sections, `/memory` and `/dream` slash commands, and `SessionStart` / `SessionEnd` auto-dream hook integration ([#6](https://github.com/hakulab/agent-memory/pull/6), [#55](https://github.com/hakulab/agent-memory/pull/55), [#83](https://github.com/hakulab/agent-memory/pull/83)).
+
+- **Untrusted workspace isolation**: Enforces strict read-only `user`-scope access when `trusted` is `false`, rejecting all write and delete calls, backing search with `<cache-root>/global/index.sqlite`, and avoiding project directory access or `git` invocations ([#50](https://github.com/hakulab/agent-memory/pull/50), [#55](https://github.com/hakulab/agent-memory/pull/55), [#56](https://github.com/hakulab/agent-memory/pull/56), [#67](https://github.com/hakulab/agent-memory/pull/67)).
+
+#### Packaging and distribution
+
+- **Nix flake and release archives**: Provides Nix flake packages for `agent-memory`, `ox-plugin-memory`, and bundled `skills` with a default overlay, alongside attested Linux (`x86_64-unknown-linux-gnu`) and macOS (`aarch64-apple-darwin`) `.tar.gz` release archives bundling `agent-memory`, `LICENSE`, `THIRD-PARTY-NOTICES`, and `skills/` ([#15](https://github.com/hakulab/agent-memory/pull/15), [#23](https://github.com/hakulab/agent-memory/pull/23)).
+
+[0.1.0]: https://github.com/hakulab/agent-memory/releases/tag/v0.1.0
+
 ## [0.1.0-rc.1] - 2026-12-21
 
 ### Highlights
