@@ -1,4 +1,4 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>hakulab/devkit#v11"]
+  "extends": ["github>hakulab/devkit#v12"]
 }
