@@ -23,6 +23,7 @@ pub(super) struct PluginConfigInput {
 pub(super) struct PluginManifest {
     pub(super) name: &'static str,
     pub(super) version: &'static str,
+    pub(super) protocol_version: u32,
     pub(super) tools: Vec<ToolSpec>,
     pub(super) commands: Vec<PluginCommand>,
     #[serde(skip_serializing_if = "Vec::is_empty")]

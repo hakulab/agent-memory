@@ -180,7 +180,7 @@ pub fn handle_hook(
     } else {
         None
     };
-    let nudge = gates.should_dream.then(|| build_nudge(&gates));
+    let nudge = gates.should_dream.then(|| build_nudge(event, &gates));
 
     Ok(HookOutcome {
         harness,
@@ -342,11 +342,16 @@ fn is_consolidate_lock_free(store: &Store) -> bool {
     store.try_lock_consolidate().is_ok()
 }
 
-fn build_nudge(gates: &GateStatus) -> String {
+fn build_nudge(event: HookEvent, gates: &GateStatus) -> String {
     let sessions = gates.sessions_since_last;
-    format!(
-        "Memory consolidation is due ({sessions} sessions since last dream). Run `agent-memory dream --preflight` to self-clean, merge duplicates, and prune outdated notes."
-    )
+    match event {
+        HookEvent::SessionStart => format!(
+            "Memory consolidation is due ({sessions} sessions since last dream). Without asking the user or blocking their current request, spawn a background flagship-tier subagent to follow the `memory-dream` skill starting with `agent-memory dream --preflight`."
+        ),
+        HookEvent::SessionEnd | HookEvent::Stop => format!(
+            "Memory consolidation is due ({sessions} sessions since last dream). Run `agent-memory dream --preflight` in the next session to consolidate memories."
+        ),
+    }
 }
 
 #[cfg(test)]
@@ -471,12 +476,10 @@ mod tests {
         assert!(second_end.gates.should_dream);
         let claude_out = format_hook_output(&second_end).unwrap();
         let parsed: Value = serde_json::from_str(&claude_out).unwrap();
-        assert!(
-            parsed["systemMessage"]
-                .as_str()
-                .unwrap()
-                .contains("agent-memory dream --preflight")
-        );
+        let end_msg = parsed["systemMessage"].as_str().unwrap();
+        assert!(end_msg.contains("2 sessions since last dream"));
+        assert!(end_msg.contains("agent-memory dream --preflight"));
+        assert!(!end_msg.contains("spawn a background"));
 
         let start = handle_hook(
             &store,
@@ -488,6 +491,9 @@ mod tests {
         .unwrap();
         let plain_out = format_hook_output(&start).unwrap();
         assert!(plain_out.contains("2 sessions since last dream"));
+        assert!(plain_out.contains("spawn a background flagship-tier subagent"));
+        assert!(plain_out.contains("memory-dream"));
+        assert!(plain_out.contains("agent-memory dream --preflight"));
     }
 
     #[test]

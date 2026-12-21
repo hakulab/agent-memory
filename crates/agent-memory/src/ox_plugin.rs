@@ -135,6 +135,7 @@ impl<R: BufRead, W: Write> PluginServer<'_, R, W> {
         let manifest = PluginManifest {
             name: env!("CARGO_PKG_NAME"),
             version: env!("CARGO_PKG_VERSION"),
+            protocol_version: PROTOCOL_VERSION,
             tools: tools::tool_specs(),
             commands: plugin_commands(),
             hooks: vec![

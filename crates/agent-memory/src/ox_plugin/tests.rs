@@ -38,6 +38,7 @@ fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits()
     let manifest = responses[0].result.as_ref().unwrap();
     assert_eq!(manifest["name"], "agent-memory");
     assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(manifest["protocol_version"], 1);
     let tool_names: Vec<&str> = manifest["tools"]
         .as_array()
         .unwrap()
