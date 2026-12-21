@@ -46,7 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Bundled `memory-dream` and `memory-migrate` skills**: Ships self-contained skills for Auto-Dream consolidation and incremental memory migration ([#16](https://github.com/hakulab/agent-memory/pull/16), [#20](https://github.com/hakulab/agent-memory/pull/20), [#24](https://github.com/hakulab/agent-memory/pull/24), [#49](https://github.com/hakulab/agent-memory/pull/49)).
 
   - `memory-dream` guides read-only transcript inspection across supported harnesses, including `~/.codex/state_5.sqlite` and compressed `jsonl.zst` logs, alongside shrink-or-hold consolidation and graduation target criteria ([#63](https://github.com/hakulab/agent-memory/pull/63), [#64](https://github.com/hakulab/agent-memory/pull/64), [#66](https://github.com/hakulab/agent-memory/pull/66)).
-  - `memory-migrate` guides incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness memory stores with structured Markdown body conventions ([#20](https://github.com/hakulab/agent-memory/pull/20), [#49](https://github.com/hakulab/agent-memory/pull/49)).
+  - `memory-migrate` guides incremental migration from Claude Code, Codex, OpenCode, Pi / OMP, and DeepSeek Harness memory stores with structured Markdown body conventions ([#16](https://github.com/hakulab/agent-memory/pull/16), [#49](https://github.com/hakulab/agent-memory/pull/49)).
 
 #### Harness integrations and security
 
