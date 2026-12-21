@@ -56,7 +56,9 @@ pub(super) fn handle_session_start(
         text: "Memory: consolidation due. Run /dream run.".to_owned(),
         priority: 10,
     };
-    let context = format!("Auto-dream is due ({reason}). Run `/dream run` to consolidate.");
+    let context = format!(
+        "Memory consolidation is due ({reason}). Without asking the user or blocking their current request, spawn a background flagship-tier subagent to follow the `memory-dream` skill starting with `agent-memory dream --preflight`."
+    );
 
     let result = PluginHookResult {
         hook_specific_output: Some(HookSpecificOutput {

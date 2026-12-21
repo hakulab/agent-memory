@@ -298,14 +298,17 @@ fn format_session_start_output(outcome: &HookOutcome) -> Result<String> {
             }))?)
         }
         HookHarness::Omp => {
-            let context = outcome.memory_context.as_deref().map(str::trim_end);
-            let notice = outcome.nudge.as_deref();
+            let context = combined_context(outcome);
+            let notice = outcome.gates.should_dream.then(|| {
+                let sessions = outcome.gates.sessions_since_last;
+                format!("Memory consolidation is due ({sessions} sessions since last dream).")
+            });
             if context.is_none() && notice.is_none() {
                 return Ok(String::new());
             }
             Ok(serde_json::to_string(&OmpSessionStartOutput {
-                context,
-                notice,
+                context: context.as_deref(),
+                notice: notice.as_deref(),
             })?)
         }
         HookHarness::Ox => {
@@ -726,7 +729,10 @@ mod tests {
                 HookHarness::Omp,
                 Some(memory_ctx),
                 Some(nudge),
-                json!({ "context": trimmed_ctx, "notice": nudge }),
+                json!({
+                    "context": combined,
+                    "notice": "Memory consolidation is due (5 sessions since last dream).",
+                }),
             ),
             (
                 HookHarness::Omp,
@@ -738,7 +744,10 @@ mod tests {
                 HookHarness::Omp,
                 None,
                 Some(nudge),
-                json!({ "notice": nudge }),
+                json!({
+                    "context": nudge,
+                    "notice": "Memory consolidation is due (5 sessions since last dream).",
+                }),
             ),
             (
                 HookHarness::Ox,
