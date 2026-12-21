@@ -1,6 +1,6 @@
 {
   "name": "agent-memory",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-rc.1",
   "description": "Local-first, harness-agnostic Markdown memory store, FTS5 search, and auto-dream consolidation for AI coding agents",
   "author": {
     "name": "Hakula",
