@@ -10,7 +10,7 @@ use super::protocol::{
 };
 use crate::config::{DreamConfig, load_config};
 use crate::error::Result;
-use crate::hooks::{GateStatus, evaluate_gates};
+use crate::hooks::{GateStatus, evaluate_gates, format_session_start_nudge};
 use crate::markdown::render_memory_prompt_section;
 use crate::model::MemoryScope;
 use crate::paths::{PathEnv, StorePaths};
@@ -56,7 +56,7 @@ pub(super) fn handle_session_start(
         text: "Memory: consolidation due. Run /dream run.".to_owned(),
         priority: 10,
     };
-    let context = format!("Auto-dream is due ({reason}). Run `/dream run` to consolidate.");
+    let context = format_session_start_nudge(&reason);
 
     let result = PluginHookResult {
         hook_specific_output: Some(HookSpecificOutput {

@@ -180,7 +180,7 @@ pub fn handle_hook(
     } else {
         None
     };
-    let nudge = gates.should_dream.then(|| build_nudge(&gates));
+    let nudge = gates.should_dream.then(|| build_nudge(event, &gates));
 
     Ok(HookOutcome {
         harness,
@@ -298,14 +298,17 @@ fn format_session_start_output(outcome: &HookOutcome) -> Result<String> {
             }))?)
         }
         HookHarness::Omp => {
-            let context = outcome.memory_context.as_deref().map(str::trim_end);
-            let notice = outcome.nudge.as_deref();
+            let context = combined_context(outcome);
+            let notice = outcome.gates.should_dream.then(|| {
+                let sessions = outcome.gates.sessions_since_last;
+                format!("Memory consolidation is due ({sessions} sessions since last dream).")
+            });
             if context.is_none() && notice.is_none() {
                 return Ok(String::new());
             }
             Ok(serde_json::to_string(&OmpSessionStartOutput {
-                context,
-                notice,
+                context: context.as_deref(),
+                notice: notice.as_deref(),
             })?)
         }
         HookHarness::Ox => {
@@ -342,10 +345,21 @@ fn is_consolidate_lock_free(store: &Store) -> bool {
     store.try_lock_consolidate().is_ok()
 }
 
-fn build_nudge(gates: &GateStatus) -> String {
+fn build_nudge(event: HookEvent, gates: &GateStatus) -> String {
     let sessions = gates.sessions_since_last;
+    match event {
+        HookEvent::SessionStart => {
+            format_session_start_nudge(&format!("{sessions} sessions since last dream"))
+        }
+        HookEvent::SessionEnd | HookEvent::Stop => format!(
+            "Memory consolidation is due ({sessions} sessions since last dream). Run `agent-memory dream --preflight` in the next session to consolidate memories."
+        ),
+    }
+}
+
+pub(crate) fn format_session_start_nudge(reason: &str) -> String {
     format!(
-        "Memory consolidation is due ({sessions} sessions since last dream). Run `agent-memory dream --preflight` to self-clean, merge duplicates, and prune outdated notes."
+        "Memory consolidation is due ({reason}). Without asking the user or blocking their current request, spawn a background flagship-tier subagent to follow the `memory-dream` skill starting with `agent-memory dream --preflight`."
     )
 }
 
@@ -471,12 +485,10 @@ mod tests {
         assert!(second_end.gates.should_dream);
         let claude_out = format_hook_output(&second_end).unwrap();
         let parsed: Value = serde_json::from_str(&claude_out).unwrap();
-        assert!(
-            parsed["systemMessage"]
-                .as_str()
-                .unwrap()
-                .contains("agent-memory dream --preflight")
-        );
+        let end_msg = parsed["systemMessage"].as_str().unwrap();
+        assert!(end_msg.contains("2 sessions since last dream"));
+        assert!(end_msg.contains("agent-memory dream --preflight"));
+        assert!(!end_msg.contains("spawn a background"));
 
         let start = handle_hook(
             &store,
@@ -488,6 +500,9 @@ mod tests {
         .unwrap();
         let plain_out = format_hook_output(&start).unwrap();
         assert!(plain_out.contains("2 sessions since last dream"));
+        assert!(plain_out.contains("spawn a background flagship-tier subagent"));
+        assert!(plain_out.contains("memory-dream"));
+        assert!(plain_out.contains("agent-memory dream --preflight"));
     }
 
     #[test]
@@ -720,7 +735,10 @@ mod tests {
                 HookHarness::Omp,
                 Some(memory_ctx),
                 Some(nudge),
-                json!({ "context": trimmed_ctx, "notice": nudge }),
+                json!({
+                    "context": combined,
+                    "notice": "Memory consolidation is due (5 sessions since last dream).",
+                }),
             ),
             (
                 HookHarness::Omp,
@@ -732,7 +750,10 @@ mod tests {
                 HookHarness::Omp,
                 None,
                 Some(nudge),
-                json!({ "notice": nudge }),
+                json!({
+                    "context": nudge,
+                    "notice": "Memory consolidation is due (5 sessions since last dream).",
+                }),
             ),
             (
                 HookHarness::Ox,

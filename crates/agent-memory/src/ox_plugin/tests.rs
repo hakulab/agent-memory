@@ -38,6 +38,7 @@ fn initialize_returns_manifest_rejects_bad_protocol_version_and_shutdown_exits()
     let manifest = responses[0].result.as_ref().unwrap();
     assert_eq!(manifest["name"], "agent-memory");
     assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(manifest["protocol_version"], 1);
     let tool_names: Vec<&str> = manifest["tools"]
         .as_array()
         .unwrap()
@@ -801,8 +802,10 @@ fn hooks_emit_bare_hint_ids_return_camel_case_context_and_increment_dream_sessio
     let additional_context = start_reply["result"]["hookSpecificOutput"]["additionalContext"]
         .as_str()
         .unwrap();
-    assert!(additional_context.contains("Auto-dream is due"));
-    assert!(additional_context.contains("Run `/dream run` to consolidate."));
+    assert!(additional_context.contains("Memory consolidation is due"));
+    assert!(additional_context.contains("spawn a background flagship-tier subagent"));
+    assert!(additional_context.contains("memory-dream"));
+    assert!(additional_context.contains("agent-memory dream --preflight"));
 
     host.send_json(&json!({
         "jsonrpc": "2.0",

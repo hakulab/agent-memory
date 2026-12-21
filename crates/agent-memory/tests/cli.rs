@@ -516,6 +516,7 @@ fn serve_ox_plugin_handles_stdio_session_end_to_end() {
         .collect();
     assert_eq!(replies.len(), 6);
     assert_eq!(replies[0]["result"]["name"], "agent-memory");
+    assert_eq!(replies[0]["result"]["protocol_version"], 1);
     let ox_tools = replies[0]["result"]["tools"].as_array().unwrap();
     let ox_tool_names: Vec<&str> = ox_tools
         .iter()
@@ -753,7 +754,21 @@ fn hook_cli_handles_json_envelope_session_start_index_and_session_end_nudge() {
     ));
     let end_msg = second_end["systemMessage"].as_str().unwrap();
     assert!(end_msg.contains("agent-memory dream --preflight"));
+    assert!(!end_msg.contains("spawn a background"));
     assert!(!end_msg.contains("Build Rule"));
+
+    let due_start = parse_json(&env.cmd(&["hook", "claude", "--event", "session-start"]));
+    assert_eq!(
+        due_start["hookSpecificOutput"]["hookEventName"],
+        "SessionStart"
+    );
+    let due_start_ctx = due_start["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap();
+    assert!(due_start_ctx.contains("Build Rule"));
+    assert!(due_start_ctx.contains("spawn a background flagship-tier subagent"));
+    assert!(due_start_ctx.contains("memory-dream"));
+    assert!(due_start_ctx.contains("agent-memory dream --preflight"));
 }
 
 #[test]
