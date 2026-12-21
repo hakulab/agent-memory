@@ -348,13 +348,19 @@ fn is_consolidate_lock_free(store: &Store) -> bool {
 fn build_nudge(event: HookEvent, gates: &GateStatus) -> String {
     let sessions = gates.sessions_since_last;
     match event {
-        HookEvent::SessionStart => format!(
-            "Memory consolidation is due ({sessions} sessions since last dream). Without asking the user or blocking their current request, spawn a background flagship-tier subagent to follow the `memory-dream` skill starting with `agent-memory dream --preflight`."
-        ),
+        HookEvent::SessionStart => {
+            format_session_start_nudge(&format!("{sessions} sessions since last dream"))
+        }
         HookEvent::SessionEnd | HookEvent::Stop => format!(
             "Memory consolidation is due ({sessions} sessions since last dream). Run `agent-memory dream --preflight` in the next session to consolidate memories."
         ),
     }
+}
+
+pub(crate) fn format_session_start_nudge(reason: &str) -> String {
+    format!(
+        "Memory consolidation is due ({reason}). Without asking the user or blocking their current request, spawn a background flagship-tier subagent to follow the `memory-dream` skill starting with `agent-memory dream --preflight`."
+    )
 }
 
 #[cfg(test)]
