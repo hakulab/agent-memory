@@ -17,7 +17,7 @@
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
 
     devkit = {
-      url = "github:hakulab/devkit/v9";
+      url = "github:hakulab/devkit/v11";
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
@@ -148,6 +148,11 @@
           inherit agent-memory ox-plugin-memory skills;
           default = agent-memory;
         };
+
+        # ------------------------------------------------------------------------------------------
+        # Checks
+        # ------------------------------------------------------------------------------------------
+        checks.package = self.packages.${system}.default;
 
         # ------------------------------------------------------------------------------------------
         # Dev Shells
