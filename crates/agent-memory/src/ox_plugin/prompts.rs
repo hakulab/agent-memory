@@ -51,11 +51,7 @@ pub(super) fn handle_session_start(
         return Ok((PluginHookResult::default(), None));
     };
 
-    let hint = PluginHint {
-        id: "session-start".to_owned(),
-        text: "Memory: consolidation due. Run /dream run.".to_owned(),
-        priority: 10,
-    };
+    let hint = consolidation_due_hint();
     let context = format_session_start_nudge(&reason);
 
     let result = PluginHookResult {
@@ -79,11 +75,7 @@ pub(super) fn handle_session_end(
     let dream_state = store.record_session_end()?;
 
     let gates = evaluate_gates(&store, &dream_state, &dream_cfg, now);
-    let hint = format_due_reason(&gates).map(|reason| PluginHint {
-        id: "dream-due".to_owned(),
-        text: format!("Memory consolidation is due ({reason}). Run /dream run."),
-        priority: 10,
-    });
+    let hint = gates.should_dream.then(consolidation_due_hint);
 
     Ok((PluginHookResult::default(), hint))
 }
@@ -117,5 +109,13 @@ pub(super) fn format_due_reason(gates: &GateStatus) -> Option<String> {
         None => Some(format!(
             "{sessions} sessions since last consolidation (threshold: {min_sessions})"
         )),
+    }
+}
+
+fn consolidation_due_hint() -> PluginHint {
+    PluginHint {
+        id: "dream-due".to_owned(),
+        text: "Memory consolidation is due (/dream run).".to_owned(),
+        priority: 10,
     }
 }
