@@ -53,7 +53,7 @@ pub(super) fn handle_session_start(
 
     let hint = PluginHint {
         id: "session-start".to_owned(),
-        text: "Memory: consolidation due. Run /dream run.".to_owned(),
+        text: "Memory consolidation is due (/dream run).".to_owned(),
         priority: 10,
     };
     let context = format_session_start_nudge(&reason);
@@ -81,7 +81,7 @@ pub(super) fn handle_session_end(
     let gates = evaluate_gates(&store, &dream_state, &dream_cfg, now);
     let hint = format_due_reason(&gates).map(|reason| PluginHint {
         id: "dream-due".to_owned(),
-        text: format!("Memory consolidation is due ({reason}). Run /dream run."),
+        text: format!("Memory consolidation is due ({reason}). Use /dream run."),
         priority: 10,
     });
 
