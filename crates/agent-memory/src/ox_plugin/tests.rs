@@ -818,7 +818,7 @@ fn hooks_emit_bare_hint_ids_return_camel_case_context_and_increment_dream_sessio
     assert_eq!(end_hint["params"]["id"], "dream-due");
     assert_eq!(
         end_hint["params"]["text"],
-        "Memory consolidation is due (2 sessions since last consolidation (threshold: 1)). Use /dream run."
+        "Memory consolidation is due (/dream run)."
     );
     host.send_json(&json!({
         "jsonrpc": "2.0",
