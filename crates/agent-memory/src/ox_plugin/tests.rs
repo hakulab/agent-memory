@@ -786,7 +786,7 @@ fn hooks_emit_bare_hint_ids_return_camel_case_context_and_increment_dream_sessio
     }));
     let start_hint = host.recv_json();
     assert_eq!(start_hint["method"], "host/emit_hint");
-    assert_eq!(start_hint["params"]["id"], "session-start");
+    assert_eq!(start_hint["params"]["id"], "dream-due");
     assert_eq!(
         start_hint["params"]["text"],
         "Memory consolidation is due (/dream run)."
