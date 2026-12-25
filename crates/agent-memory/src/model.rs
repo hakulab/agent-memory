@@ -62,6 +62,13 @@ pub enum MemoryScope {
 }
 
 impl MemoryScope {
+    pub(crate) const fn directory_override(self) -> &'static str {
+        match self {
+            Self::Project => "AGENT_MEMORY_DIR",
+            Self::User => "XDG_DATA_HOME",
+        }
+    }
+
     /// Returns the canonical snake-case string representation.
     pub const fn as_str(self) -> &'static str {
         match self {

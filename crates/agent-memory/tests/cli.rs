@@ -1,7 +1,7 @@
 //! End-to-end integration tests for the `agent-memory` binary.
 
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
@@ -343,6 +343,28 @@ fn human_output_renders_subcommands_cleanly() {
         String::from_utf8_lossy(&scoped_missing.stderr)
             .contains("memory not found in project scope: does-not-exist")
     );
+}
+
+#[test]
+fn closed_stdout_pipe_exits_quietly() {
+    let env = TestEnv::new();
+    let memories = env.project_store().join("memories");
+    fs::create_dir_all(&memories).unwrap();
+    fs::write(memories.join("note.md"), "A note.\n").unwrap();
+
+    for args in [
+        &["resolve", "--json"][..],
+        &["resolve"],
+        &["read", "note", "--raw"],
+    ] {
+        let (reader, writer) = io::pipe().unwrap();
+        drop(reader);
+
+        let output = env.command(args).stdout(writer).output().unwrap();
+
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+    }
 }
 
 #[test]
@@ -689,6 +711,46 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
     assert_eq!(completed["consolidated_count"], 1);
     assert_eq!(completed["sessions_since_last"], 0);
     assert!(completed["last_consolidated_at"].is_string());
+}
+
+#[test]
+fn dream_preflight_reports_redacted_lock_and_backup_failures() {
+    for (target, operation) in [("consolidate.lock", "open"), ("backups", "create")] {
+        let env = TestEnv::new();
+        let store = env.project_store();
+        fs::create_dir(&store).unwrap();
+        fs::write(store.join("MEMORY.md"), "Private memory contents").unwrap();
+        let blocked = store.join(target);
+        if target == "consolidate.lock" {
+            fs::create_dir(blocked).unwrap();
+        } else {
+            fs::write(blocked, "").unwrap();
+        }
+
+        let output = env
+            .command(&["dream", "--preflight", "--json"])
+            .env("HOME", env.temp.path())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1), "{target}: {output:?}");
+
+        let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+        let message = error["error"].as_str().unwrap();
+        assert!(message.contains(operation), "{target}: {message}");
+        assert!(
+            message.contains(&format!("~/project-store/{target}")),
+            "{message}"
+        );
+        assert!(message.contains("AGENT_MEMORY_DIR"), "{target}: {message}");
+        assert!(
+            !message.contains(env.temp.path().to_str().unwrap()),
+            "{target}: {message}"
+        );
+        assert!(
+            !message.contains("Private memory contents"),
+            "{target}: {message}"
+        );
+    }
 }
 
 #[test]

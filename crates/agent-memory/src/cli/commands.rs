@@ -16,7 +16,7 @@ use crate::config::{AdvisoryConfig, load_config};
 use crate::dream::{
     DreamPreflightOptions, ScopeHealth, StoreHealthSnapshot, complete_dream, run_preflight,
 };
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, storage_error};
 use crate::hooks::{HookEvent, handle_hook, parse_cwd_from_stdin, parse_event_from_stdin};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{slugify, validate_slug};
@@ -113,10 +113,16 @@ pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
                     scope: Some(scope),
                 });
             }
-            Err(err) => return Err(err.into()),
+            Err(err) => {
+                return Err(storage_error(
+                    "read memory",
+                    &path,
+                    scope.directory_override(),
+                    err,
+                ));
+            }
         };
-        print!("{raw}");
-        return Ok(());
+        return output::write_stdout(format_args!("{raw}"));
     }
 
     let memory = store.get(scope, &args.slug)?;
@@ -358,7 +364,12 @@ fn inspect_cache_db(path: &Path) -> Result<CacheDbStatus> {
             exists: false,
             size_bytes: 0,
         }),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(storage_error(
+            "inspect cache",
+            path,
+            "AGENT_MEMORY_CACHE_DIR",
+            err,
+        )),
     }
 }
 

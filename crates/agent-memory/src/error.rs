@@ -1,6 +1,8 @@
 //! Error types for memory store and search index operations.
 
-use std::path::PathBuf;
+use std::env;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
@@ -43,7 +45,7 @@ pub enum Error {
     UnsupportedSchemaVersion(u32),
 
     /// Consolidation lock is already held by another process.
-    #[error("consolidation lock is already held: {0}")]
+    #[error("consolidation lock is already held: {} (AGENT_MEMORY_DIR)", display_path(.0))]
     LockContended(PathBuf),
 
     /// Store or cache directory could not be resolved.
@@ -66,6 +68,16 @@ pub enum Error {
     #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 
+    /// A storage operation failed at a configured path.
+    #[error("failed to {operation} {path} ({override_name}): {source}")]
+    Storage {
+        operation: &'static str,
+        path: String,
+        override_name: &'static str,
+        #[source]
+        source: io::Error,
+    },
+
     /// Filesystem I/O failed.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
@@ -85,6 +97,32 @@ impl From<serde_saphyr::SerializeError> for Error {
 
 /// Result alias using [`enum@Error`].
 pub type Result<T> = std::result::Result<T, Error>;
+
+pub(crate) fn storage_error(
+    operation: &'static str,
+    path: &Path,
+    override_name: &'static str,
+    source: io::Error,
+) -> Error {
+    Error::Storage {
+        operation,
+        path: display_path(path),
+        override_name,
+        source,
+    }
+}
+
+pub(crate) fn display_path(path: &Path) -> String {
+    if let Some(home) = env::var_os("HOME").filter(|value| !value.is_empty())
+        && let Some(relative) = path.strip_prefix(&home).ok().or_else(|| {
+            let canonical = Path::new(&home).canonicalize().ok()?;
+            path.strip_prefix(canonical).ok()
+        })
+    {
+        return Path::new("~").join(relative).display().to_string();
+    }
+    path.display().to_string()
+}
 
 fn format_not_found(scope: Option<MemoryScope>, slug: &str) -> String {
     match scope {

@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, storage_error};
 use crate::fs_util::{FileLock, atomic_create_new, atomic_write, list_markdown_files};
 use crate::markdown::{parse_memory, render_memory, render_memory_md, slugify, validate_slug};
 use crate::model::{Frontmatter, Memory, MemoryPatch, MemoryScope, NewMemory};
@@ -58,10 +58,20 @@ impl Store {
     /// Opens a store at `paths`, ensuring available scope directories exist.
     pub fn open(paths: StorePaths) -> Result<Self> {
         let store = Self { paths };
-        if store.paths.project.is_some() {
-            fs::create_dir_all(store.scope(MemoryScope::Project).memories_dir()?)?;
+        for scope in [MemoryScope::Project, MemoryScope::User] {
+            if scope == MemoryScope::Project && store.paths.project.is_none() {
+                continue;
+            }
+            let dir = store.scope(scope).memories_dir()?;
+            fs::create_dir_all(&dir).map_err(|err| {
+                storage_error(
+                    "create memory directory",
+                    &dir,
+                    scope.directory_override(),
+                    err,
+                )
+            })?;
         }
-        fs::create_dir_all(store.scope(MemoryScope::User).memories_dir()?)?;
         Ok(store)
     }
 
@@ -253,7 +263,7 @@ impl<'a> ScopeStore<'a> {
         let dir = self.memories_dir()?;
         let mut memories = Vec::new();
         let mut corrupt = Vec::new();
-        for entry in list_markdown_files(&dir)? {
+        for entry in list_markdown_files(&dir, self.scope)? {
             let raw = match fs::read_to_string(&entry.path) {
                 Ok(text) => text,
                 Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
@@ -295,7 +305,14 @@ impl<'a> ScopeStore<'a> {
                     scope: Some(self.scope),
                 });
             }
-            Err(err) => return Err(err.into()),
+            Err(err) => {
+                return Err(storage_error(
+                    "read memory",
+                    &path,
+                    self.scope.directory_override(),
+                    err,
+                ));
+            }
         };
         parse_memory(self.scope, slug, &raw)
     }
@@ -307,7 +324,7 @@ impl<'a> ScopeStore<'a> {
         let path = self.store.paths.memory_file(self.scope, &memory.slug)?;
         let rendered = render_memory(&memory)?;
         let _lock = self.lock()?;
-        atomic_create_new(&path, rendered.as_bytes(), &memory.slug)?;
+        atomic_create_new(&path, rendered.as_bytes(), &memory.slug, self.scope)?;
         self.rebuild_memory_md_unlocked()?;
         Ok(memory)
     }
@@ -369,7 +386,7 @@ impl<'a> ScopeStore<'a> {
         };
         let memory = build_new_memory(input, Timestamp::now())?;
         let rendered = render_memory(&memory)?;
-        atomic_create_new(&memory_path, rendered.as_bytes(), &memory.slug)?;
+        atomic_create_new(&memory_path, rendered.as_bytes(), &memory.slug, self.scope)?;
         self.rebuild_memory_md_unlocked()?;
         Ok(UpsertOutcome {
             memory,
@@ -403,7 +420,14 @@ impl<'a> ScopeStore<'a> {
                     scope: Some(self.scope),
                 });
             }
-            Err(err) => return Err(err.into()),
+            Err(err) => {
+                return Err(storage_error(
+                    "delete memory",
+                    &path,
+                    self.scope.directory_override(),
+                    err,
+                ));
+            }
         }
         self.rebuild_memory_md_unlocked()?;
         Ok(())
@@ -430,11 +454,14 @@ impl<'a> ScopeStore<'a> {
 
     pub(crate) fn has_memory_state(&self) -> Result<bool> {
         Ok(self.memory_md_path()?.is_file()
-            || !list_markdown_files(&self.memories_dir()?)?.is_empty())
+            || !list_markdown_files(&self.memories_dir()?, self.scope)?.is_empty())
     }
 
     pub(crate) fn lock(&self) -> Result<FileLock> {
-        FileLock::acquire_blocking(&self.store.paths.store_lock_file(self.scope)?)
+        FileLock::acquire_blocking(
+            &self.store.paths.store_lock_file(self.scope)?,
+            self.scope.directory_override(),
+        )
     }
 
     fn update_unlocked(&self, slug: &str, patch: MemoryPatch) -> Result<Memory> {
@@ -468,14 +495,14 @@ impl<'a> ScopeStore<'a> {
         let memories = self.list_tolerant()?.memories;
         let rendered = render_memory_md(&memories);
         let path = self.memory_md_path()?;
-        atomic_write(&path, rendered.as_bytes())?;
+        atomic_write(&path, rendered.as_bytes(), self.scope)?;
         Ok(path)
     }
 
     fn write_memory(&self, memory: &Memory) -> Result<()> {
         let path = self.store.paths.memory_file(self.scope, &memory.slug)?;
         let rendered = render_memory(memory)?;
-        atomic_write(&path, rendered.as_bytes())
+        atomic_write(&path, rendered.as_bytes(), self.scope)
     }
 }
 

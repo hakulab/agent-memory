@@ -11,7 +11,7 @@ use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::config::{AdvisoryConfig, Config, DeliveryPolicy, GraduationTarget};
-use crate::error::Result;
+use crate::error::{Error, Result, display_path, storage_error};
 use crate::fs_util::list_markdown_files;
 use crate::markdown::parse_memory;
 use crate::model::{KindCounts, MemoryScope};
@@ -121,7 +121,7 @@ pub fn inspect_scope_health(
     let mut oversized_memories = Vec::new();
     let mut corrupt_files = Vec::new();
 
-    for entry in list_markdown_files(&paths.memories_dir(scope)?)? {
+    for entry in list_markdown_files(&paths.memories_dir(scope)?, scope)? {
         let raw = match fs::read_to_string(&entry.path) {
             Ok(text) => text,
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
@@ -162,7 +162,7 @@ pub fn inspect_scope_health(
     oversized_memories.sort_by(OversizedMemory::cmp_by_size);
     corrupt_files.sort_by(CorruptMemory::cmp_by_slug);
 
-    let memory_md = inspect_memory_md(&paths.memory_md(scope)?, advisories)?;
+    let memory_md = inspect_memory_md(&paths.memory_md(scope)?, scope, advisories)?;
 
     Ok(ScopeHealth {
         scope,
@@ -281,7 +281,8 @@ pub fn create_backup(
         }
         let _lock = store.scope(target_scope).lock()?;
         let memory_md = store.paths().memory_md(target_scope)?;
-        let memory_files = list_markdown_files(&store.paths().memories_dir(target_scope)?)?;
+        let memory_files =
+            list_markdown_files(&store.paths().memories_dir(target_scope)?, target_scope)?;
         let has_memory_md = memory_md.is_file();
 
         if !has_memory_md && memory_files.is_empty() {
@@ -295,15 +296,22 @@ pub fn create_backup(
         let scope_dir = dir.join(target_scope.as_str());
         let backup_memories = scope_dir.join("memories");
 
-        fs::create_dir_all(&backup_memories)?;
+        fs::create_dir_all(&backup_memories).map_err(|err| {
+            storage_error(
+                "create backup directory",
+                &backup_memories,
+                "AGENT_MEMORY_DIR",
+                err,
+            )
+        })?;
         if has_memory_md {
-            fs::copy(&memory_md, scope_dir.join("MEMORY.md"))?;
+            copy_backup(&memory_md, &scope_dir.join("MEMORY.md"), target_scope)?;
             files_copied += 1;
         }
 
         for entry in memory_files {
             if let Some(name) = entry.path.file_name() {
-                fs::copy(&entry.path, backup_memories.join(name))?;
+                copy_backup(&entry.path, &backup_memories.join(name), target_scope)?;
                 files_copied += 1;
             }
         }
@@ -425,7 +433,11 @@ fn format_byte_threshold(bytes: usize) -> String {
     }
 }
 
-fn inspect_memory_md(path: &Path, advisories: &AdvisoryConfig) -> Result<MemoryMdHealth> {
+fn inspect_memory_md(
+    path: &Path,
+    scope: MemoryScope,
+    advisories: &AdvisoryConfig,
+) -> Result<MemoryMdHealth> {
     match fs::read_to_string(path) {
         Ok(content) => {
             let lines = content.lines().count();
@@ -447,7 +459,12 @@ fn inspect_memory_md(path: &Path, advisories: &AdvisoryConfig) -> Result<MemoryM
             advisory_bytes: advisories.index_max_bytes,
             over_advisory: false,
         }),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(storage_error(
+            "read memory index",
+            path,
+            scope.directory_override(),
+            err,
+        )),
     }
 }
 
@@ -462,33 +479,67 @@ fn should_lock_preflight(store: &Store, scope: Option<MemoryScope>) -> Result<bo
 }
 
 fn allocate_backup_dir(backups_root: &Path, now: Timestamp) -> Result<PathBuf> {
-    fs::create_dir_all(backups_root)?;
+    fs::create_dir_all(backups_root).map_err(|err| {
+        storage_error(
+            "create backup directory",
+            backups_root,
+            "AGENT_MEMORY_DIR",
+            err,
+        )
+    })?;
     let base = now.strftime("%Y%m%dT%H%M%SZ").to_string();
-    let first = backups_root.join(&base);
-    match fs::create_dir(&first) {
-        Ok(()) => return Ok(first),
-        Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(err) => return Err(err.into()),
-    }
-
-    for suffix in 1u32.. {
-        let candidate = backups_root.join(format!("{base}-{suffix:03}"));
+    for suffix in 0u32.. {
+        let candidate = if suffix == 0 {
+            backups_root.join(&base)
+        } else {
+            backups_root.join(format!("{base}-{suffix:03}"))
+        };
         match fs::create_dir(&candidate) {
             Ok(()) => return Ok(candidate),
             Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(err) => return Err(err.into()),
+            Err(err) => {
+                return Err(storage_error(
+                    "create backup directory",
+                    &candidate,
+                    "AGENT_MEMORY_DIR",
+                    err,
+                ));
+            }
         }
     }
 
     unreachable!("backup directory counter exhausted")
 }
 
+fn copy_backup(from: &Path, to: &Path, scope: MemoryScope) -> Result<()> {
+    fs::copy(from, to).map_err(|source| {
+        let from = display_path(from);
+        let to = display_path(to);
+        Error::Storage {
+            operation: "copy backup from",
+            path: format!("{from} to {to}"),
+            override_name: match scope {
+                MemoryScope::Project => "AGENT_MEMORY_DIR",
+                MemoryScope::User => "XDG_DATA_HOME to AGENT_MEMORY_DIR",
+            },
+            source,
+        }
+    })?;
+    Ok(())
+}
+
 fn prune_old_backups(backups_root: &Path, keep: usize) -> Result<usize> {
     let mut dirs = Vec::new();
-    for entry in fs::read_dir(backups_root)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            dirs.push(entry.path());
+    let list_error = |err| storage_error("list backups in", backups_root, "AGENT_MEMORY_DIR", err);
+    for entry in fs::read_dir(backups_root).map_err(list_error)? {
+        let entry = entry.map_err(list_error)?;
+        let path = entry.path();
+        if entry
+            .file_type()
+            .map_err(|err| storage_error("inspect backup", &path, "AGENT_MEMORY_DIR", err))?
+            .is_dir()
+        {
+            dirs.push(path);
         }
     }
     dirs.sort();
@@ -499,7 +550,8 @@ fn prune_old_backups(backups_root: &Path, keep: usize) -> Result<usize> {
 
     let remove_count = dirs.len() - keep;
     for dir in dirs.into_iter().take(remove_count) {
-        fs::remove_dir_all(dir)?;
+        fs::remove_dir_all(&dir)
+            .map_err(|err| storage_error("remove backup", &dir, "AGENT_MEMORY_DIR", err))?;
     }
 
     Ok(remove_count)

@@ -9,7 +9,7 @@ use rusqlite::{Connection, Transaction, params};
 use super::SyncReport;
 use super::schema::{DELETE_FTS_ROW_SQL, INSERT_FTS_ROW_SQL, UPDATE_FILE_META_SQL, UPSERT_ROW_SQL};
 use super::tokenize;
-use crate::error::Result;
+use crate::error::{Result, storage_error};
 use crate::fs_util::{MarkdownEntry, list_markdown_files, mtime_ns, sha256_hex};
 use crate::markdown::parse_memory;
 use crate::model::{Memory, MemoryScope};
@@ -33,7 +33,7 @@ pub(super) fn sync_in_tx(
 
     for &scope in scopes {
         let dir = paths.memories_dir(scope)?;
-        for entry in list_markdown_files(&dir)? {
+        for entry in list_markdown_files(&dir, scope)? {
             sync_file_entry(tx, scope, &entry, &existing, &mut seen, &mut report)?;
         }
     }
@@ -81,7 +81,14 @@ fn sync_file_entry(
     report: &mut SyncReport,
 ) -> Result<()> {
     let key = (scope.as_str().to_owned(), entry.slug.clone());
-    let file_mtime = mtime_ns(&entry.metadata)?;
+    let file_mtime = mtime_ns(&entry.metadata).map_err(|err| {
+        storage_error(
+            "inspect memory",
+            &entry.path,
+            scope.directory_override(),
+            err,
+        )
+    })?;
     let file_size = i64::try_from(entry.metadata.len()).unwrap_or(i64::MAX);
 
     if let Some(prev) = existing.get(&key)
@@ -96,7 +103,14 @@ fn sync_file_entry(
     let bytes = match fs::read(&entry.path) {
         Ok(bytes) => bytes,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err.into()),
+        Err(err) => {
+            return Err(storage_error(
+                "read memory",
+                &entry.path,
+                scope.directory_override(),
+                err,
+            ));
+        }
     };
     let sha = sha256_hex(&bytes);
 

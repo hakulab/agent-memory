@@ -7,8 +7,9 @@ use std::path::Path;
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, storage_error};
 use crate::fs_util::{FileLock, atomic_write};
+use crate::model::MemoryScope;
 
 /// Current JSON schema version for [`DreamState`].
 pub const DREAM_STATE_SCHEMA_VERSION: u32 = 1;
@@ -52,7 +53,12 @@ impl DreamState {
                 Ok(state)
             }
             Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(err) => Err(err.into()),
+            Err(err) => Err(storage_error(
+                "read dream state",
+                path,
+                "AGENT_MEMORY_DIR",
+                err,
+            )),
         }
     }
 
@@ -60,7 +66,7 @@ impl DreamState {
     pub fn save(&self, path: &Path) -> Result<()> {
         let mut json = serde_json::to_vec_pretty(self)?;
         json.push(b'\n');
-        atomic_write(path, &json)
+        atomic_write(path, &json, MemoryScope::Project)
     }
 
     /// Formats `last_consolidated_at` as an ISO-8601 timestamp or `"never"`.

@@ -63,7 +63,7 @@ impl MemoryIndex {
     /// Opens or creates the SQLite cache at `path`, auto-rebuilding on schema version mismatch
     /// or database corruption.
     pub fn open(path: &Path) -> Result<Self> {
-        let _lock = FileLock::acquire_blocking(&index_lock_path(path))?;
+        let _lock = FileLock::acquire_blocking(&index_lock_path(path), "AGENT_MEMORY_CACHE_DIR")?;
 
         match open_and_init_file(path) {
             Ok(conn) => Ok(Self { conn }),
@@ -237,5 +237,5 @@ fn select_cache_target(
 }
 
 fn has_markdown_files(paths: &StorePaths, scope: MemoryScope) -> Result<bool> {
-    Ok(!list_markdown_files(&paths.memories_dir(scope)?)?.is_empty())
+    Ok(!list_markdown_files(&paths.memories_dir(scope)?, scope)?.is_empty())
 }
