@@ -298,21 +298,6 @@ impl<'a> ScopeStore<'a> {
         parse_memory(self.scope, slug, &raw)
     }
 
-    pub(crate) fn read_raw(&self, slug: &str) -> Result<String> {
-        validate_slug(slug)?;
-        let path = self.store.paths.memory_file(self.scope, slug)?;
-        fs::read_to_string(&path).map_err(|err| {
-            if err.kind() == io::ErrorKind::NotFound {
-                Error::NotFound {
-                    slug: slug.to_owned(),
-                    scope: Some(self.scope),
-                }
-            } else {
-                storage_error("read memory", &path, self.scope.directory_override(), err)
-            }
-        })
-    }
-
     /// Creates a new memory file atomically in this scope and refreshes `MEMORY.md`.
     pub fn create(&self, mut input: NewMemory) -> Result<Memory> {
         input.scope = self.scope;
@@ -436,6 +421,21 @@ impl<'a> ScopeStore<'a> {
             Some(path) => Ok(path),
             None => self.memory_md_path(),
         }
+    }
+
+    pub(crate) fn read_raw(&self, slug: &str) -> Result<String> {
+        validate_slug(slug)?;
+        let path = self.store.paths.memory_file(self.scope, slug)?;
+        fs::read_to_string(&path).map_err(|err| {
+            if err.kind() == io::ErrorKind::NotFound {
+                Error::NotFound {
+                    slug: slug.to_owned(),
+                    scope: Some(self.scope),
+                }
+            } else {
+                storage_error("read memory", &path, self.scope.directory_override(), err)
+            }
+        })
     }
 
     pub(crate) fn rebuild_memory_md_if_initialized(&self) -> Result<Option<PathBuf>> {

@@ -40,6 +40,15 @@ pub(super) fn print_hook(outcome: &HookOutcome, json: bool) -> Result<()> {
     Ok(())
 }
 
+pub(super) fn write_stdout(args: fmt::Arguments<'_>) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    match stdout.write_fmt(args).and_then(|()| stdout.flush()) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(err) => Err(Error::Stdout(err)),
+    }
+}
+
 pub(super) fn format_resolve(paths: &StorePaths) -> String {
     let global_dir = paths.global_dir.display();
     let cache_db = paths.cache_db.display();
@@ -230,15 +239,6 @@ pub(super) fn format_status(status: &StatusOutput) -> String {
 fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     let rendered = serde_json::to_string_pretty(value)?;
     write_stdout(format_args!("{rendered}\n"))
-}
-
-pub(super) fn write_stdout(args: fmt::Arguments<'_>) -> Result<()> {
-    let mut stdout = io::stdout().lock();
-    match stdout.write_fmt(args).and_then(|()| stdout.flush()) {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        Err(err) => Err(Error::Stdout(err)),
-    }
 }
 
 fn write_scope_status(

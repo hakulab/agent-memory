@@ -31,7 +31,7 @@ Run periodic memory consolidation for `agent-memory` using the `agent-memory` CL
 
 ### Layer 1: Deterministic Zero-Token Preflight
 
-Run preflight first to create a backup snapshot, check `MEMORY.md` and store health, and load configured graduation targets:
+Run preflight first to back up existing memories when enabled, check `MEMORY.md` and store health, and load configured graduation targets:
 
 ```bash
 agent-memory dream --preflight

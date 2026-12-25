@@ -88,7 +88,7 @@ pub enum Error {
 
     /// Other I/O failed.
     #[error("io error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] io::Error),
 }
 
 impl From<serde_saphyr::Error> for Error {

@@ -43,8 +43,8 @@ impl FileLock {
     }
 
     /// Attempts a non-blocking exclusive advisory lock on `path`.
-    pub(crate) fn try_acquire(path: &Path) -> Result<Self> {
-        let file = open_lock_file(path, "AGENT_MEMORY_DIR")?;
+    pub(crate) fn try_acquire(path: &Path, override_name: &'static str) -> Result<Self> {
+        let file = open_lock_file(path, override_name)?;
         match file.try_lock() {
             Ok(()) => Ok(Self {
                 file,
@@ -52,7 +52,7 @@ impl FileLock {
             }),
             Err(TryLockError::WouldBlock) => Err(Error::LockContended(path.to_path_buf())),
             Err(TryLockError::Error(err)) => {
-                Err(storage_error("acquire lock", path, "AGENT_MEMORY_DIR", err))
+                Err(storage_error("acquire lock", path, override_name, err))
             }
         }
     }
@@ -74,9 +74,9 @@ impl Drop for FileLock {
 /// Writes `content` to `path` atomically via a sibling temporary file and rename.
 pub(crate) fn atomic_write(path: &Path, content: &[u8], scope: MemoryScope) -> Result<()> {
     let temp = write_temp_file(path, content, scope)?;
-    temp.persist(path)
-        .map_err(|err| err.error)
-        .map_err(|err| storage_error("replace file", path, scope.directory_override(), err))?;
+    temp.persist(path).map_err(|err| {
+        storage_error("replace file", path, scope.directory_override(), err.error)
+    })?;
     Ok(())
 }
 
@@ -223,10 +223,12 @@ fn write_temp_file(path: &Path, content: &[u8], scope: MemoryScope) -> Result<Na
         .map_err(|err| storage_error("create directory", parent, override_name, err))?;
 
     // Keep only the error kind so the full path cannot bypass home redaction.
-    let mut temp = NamedTempFile::new_in(parent)
-        .map_err(|err| io::Error::from(err.kind()))
-        .map_err(|err| storage_error("create temporary file for", path, override_name, err))?;
-    temp.write_all(content)
+    let mut temp = NamedTempFile::new_in(parent).map_err(|err| {
+        let source = io::Error::from(err.kind());
+        storage_error("create temporary file for", path, override_name, source)
+    })?;
+    temp.as_file_mut()
+        .write_all(content)
         .map_err(|err| storage_error("write temporary file for", path, override_name, err))?;
     temp.as_file()
         .sync_all()

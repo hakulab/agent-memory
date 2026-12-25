@@ -88,7 +88,7 @@ impl ConsolidateLock {
     /// Attempts a non-blocking exclusive lock on `path`.
     pub fn try_acquire(path: &Path) -> Result<Self> {
         Ok(Self {
-            lock: FileLock::try_acquire(path)?,
+            lock: FileLock::try_acquire(path, "AGENT_MEMORY_DIR")?,
         })
     }
 

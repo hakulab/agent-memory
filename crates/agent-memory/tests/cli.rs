@@ -2,6 +2,8 @@
 
 use std::fs;
 use std::io::{self, BufRead, BufReader, Write};
+#[cfg(unix)]
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
 
@@ -348,14 +350,20 @@ fn human_output_renders_subcommands_cleanly() {
 #[test]
 fn closed_stdout_pipe_exits_quietly() {
     let env = TestEnv::new();
-    let memories = env.project_store().join("memories");
-    fs::create_dir_all(&memories).unwrap();
-    fs::write(memories.join("note.md"), "A note.\n").unwrap();
+    parse_json(&env.cmd(&[
+        "--json",
+        "write",
+        "--name",
+        "Note",
+        "--description",
+        "A note",
+    ]));
 
     for args in [
         &["resolve", "--json"][..],
         &["resolve"],
         &["read", "note", "--raw"],
+        &["hook", "claude", "--event", "session-start"],
     ] {
         let (reader, writer) = io::pipe().unwrap();
         drop(reader);
@@ -365,6 +373,33 @@ fn closed_stdout_pipe_exits_quietly() {
         assert!(output.status.success(), "{args:?}: {output:?}");
         assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn write_redacts_parent_when_temporary_file_creation_fails() {
+    let env = TestEnv::new();
+    let store = env.project_store();
+    fs::create_dir(&store).unwrap();
+    // The descriptor directory exists but rejects new files even for privileged users.
+    symlink("/dev/fd", store.join("memories")).unwrap();
+
+    let output = env
+        .command(&["write", "--name", "Note", "--description", "A note"])
+        .env("HOME", env.temp.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+
+    let message = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        message.contains("create temporary file for ~/project-store/memories/note.md"),
+        "{message}"
+    );
+    assert!(
+        !message.contains(env.temp.path().to_str().unwrap()),
+        "{message}"
+    );
 }
 
 #[test]
@@ -758,7 +793,7 @@ fn dream_preflight_reports_redacted_lock_and_backup_failures() {
         assert!(message.contains(operation), "{target}: {message}");
         assert!(
             message.contains(&format!("~/{directory}/{target}")),
-            "{message}"
+            "{target}: {message}"
         );
         assert!(message.contains(override_name), "{target}: {message}");
         assert!(
