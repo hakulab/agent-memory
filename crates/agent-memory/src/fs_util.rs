@@ -12,6 +12,7 @@ use tempfile::NamedTempFile;
 
 use crate::error::{Error, Result, storage_error};
 use crate::model::MemoryScope;
+use crate::paths::StorePaths;
 
 /// A Markdown file discovered in a memories directory.
 pub(crate) struct MarkdownEntry {
@@ -97,10 +98,14 @@ pub(crate) fn atomic_create_new(
     Ok(())
 }
 
-/// Lists all `.md` files directly inside `dir`, returning an empty list when `dir` is missing.
-pub(crate) fn list_markdown_files(dir: &Path, scope: MemoryScope) -> Result<Vec<MarkdownEntry>> {
-    let list_error = |err| storage_error("list memories in", dir, scope.directory_override(), err);
-    let entries = match fs::read_dir(dir) {
+/// Lists Markdown files in the scope's memories directory, returning an empty list if absent.
+pub(crate) fn list_markdown_files(
+    paths: &StorePaths,
+    scope: MemoryScope,
+) -> Result<Vec<MarkdownEntry>> {
+    let dir = paths.memories_dir(scope)?;
+    let list_error = |err| storage_error("list memories in", &dir, scope.directory_override(), err);
+    let entries = match fs::read_dir(&dir) {
         Ok(iter) => iter,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(err) => return Err(list_error(err)),
@@ -217,7 +222,7 @@ fn write_temp_file(path: &Path, content: &[u8], scope: MemoryScope) -> Result<Na
     fs::create_dir_all(parent)
         .map_err(|err| storage_error("create directory", parent, override_name, err))?;
 
-    // tempfile includes the full path in its error message.
+    // Keep only the error kind so the full path cannot bypass home redaction.
     let mut temp = NamedTempFile::new_in(parent)
         .map_err(|err| io::Error::from(err.kind()))
         .map_err(|err| storage_error("create temporary file for", path, override_name, err))?;
@@ -268,12 +273,17 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let target = temp.path().join("external.md");
         fs::write(&target, b"hello").unwrap();
-        let dir = temp.path().join("memories");
+        let paths = StorePaths {
+            project: None,
+            global_dir: temp.path().to_path_buf(),
+            cache_db: temp.path().join("index.sqlite"),
+        };
+        let dir = paths.memories_dir(MemoryScope::User).unwrap();
         fs::create_dir_all(&dir).unwrap();
         symlink(&target, dir.join("linked.md")).unwrap();
         symlink(temp.path().join("missing.md"), dir.join("dangling.md")).unwrap();
 
-        let entries = list_markdown_files(&dir, MemoryScope::Project).unwrap();
+        let entries = list_markdown_files(&paths, MemoryScope::User).unwrap();
 
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].slug, "linked");

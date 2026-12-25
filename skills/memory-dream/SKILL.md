@@ -14,7 +14,7 @@ Run periodic memory consolidation for `agent-memory` using the `agent-memory` CL
 
 ## Safety Invariants
 
-- **Preflight before mutation**: always run `agent-memory dream --preflight` before writing or deleting any memory so `agent-memory` serializes preflight with `consolidate.lock` and creates a rolling backup snapshot under `backups/`. Because `consolidate.lock` is released before `--preflight` returns and re-acquired during `dream --complete`, re-read entries before rewriting them in Layer 3.
+- **Preflight before mutation**: always run `agent-memory dream --preflight` before writing or deleting any memory. Preflight backs up existing memory files under `backups/` when backups are enabled. Re-read entries before rewriting them in Layer 3 because any `consolidate.lock` acquired during preflight is released before the command returns.
 
 - **Per-target graduation delivery**: follow each configured graduation target's `delivery` and `auto_merge` policy when promoting mature memories:
 
@@ -45,7 +45,7 @@ agent-memory dream --preflight --dry-run --json
 
 Review the preflight report before taking further action:
 
-- Note the backup path and `dream_state` (`last_consolidated_at` and `sessions_since_last`).
+- Note the backup path if present and check `dream_state` (`last_consolidated_at` and `sessions_since_last`).
 - Check `MEMORY.md` line and byte size advisories for both project and user scopes.
 - Check any oversized topic file advisories surfaced in the preflight report across both project and user scopes.
 - Read the configured `graduation_targets` criteria, `delivery` modes, and `auto_merge` flags so you can handle mature memories at the end.

@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::cli::commands::{IndexOutput, ScopeStatus, StatusOutput};
 use crate::dream::{DreamPreflightReport, format_oversized_label};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::hooks::{HookOutcome, format_hook_output};
 use crate::index::SearchHit;
 use crate::model::{DeleteOutput, Memory};
@@ -237,7 +237,7 @@ pub(super) fn write_stdout(args: fmt::Arguments<'_>) -> Result<()> {
     match stdout.write_fmt(args).and_then(|()| stdout.flush()) {
         Ok(()) => Ok(()),
         Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(Error::Stdout(err)),
     }
 }
 

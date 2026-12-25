@@ -260,10 +260,9 @@ impl<'a> ScopeStore<'a> {
 
     /// Lists all memories in this scope, collecting unreadable or malformed files in `corrupt`.
     pub fn list_tolerant(&self) -> Result<ScopeListOutcome> {
-        let dir = self.memories_dir()?;
         let mut memories = Vec::new();
         let mut corrupt = Vec::new();
-        for entry in list_markdown_files(&dir, self.scope)? {
+        for entry in list_markdown_files(self.store.paths(), self.scope)? {
             let raw = match fs::read_to_string(&entry.path) {
                 Ok(text) => text,
                 Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
@@ -295,26 +294,23 @@ impl<'a> ScopeStore<'a> {
 
     /// Reads and parses a single memory by `slug` in this scope.
     pub fn get(&self, slug: &str) -> Result<Memory> {
+        let raw = self.read_raw(slug)?;
+        parse_memory(self.scope, slug, &raw)
+    }
+
+    pub(crate) fn read_raw(&self, slug: &str) -> Result<String> {
         validate_slug(slug)?;
         let path = self.store.paths.memory_file(self.scope, slug)?;
-        let raw = match fs::read_to_string(&path) {
-            Ok(content) => content,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Err(Error::NotFound {
+        fs::read_to_string(&path).map_err(|err| {
+            if err.kind() == io::ErrorKind::NotFound {
+                Error::NotFound {
                     slug: slug.to_owned(),
                     scope: Some(self.scope),
-                });
+                }
+            } else {
+                storage_error("read memory", &path, self.scope.directory_override(), err)
             }
-            Err(err) => {
-                return Err(storage_error(
-                    "read memory",
-                    &path,
-                    self.scope.directory_override(),
-                    err,
-                ));
-            }
-        };
-        parse_memory(self.scope, slug, &raw)
+        })
     }
 
     /// Creates a new memory file atomically in this scope and refreshes `MEMORY.md`.
@@ -454,7 +450,7 @@ impl<'a> ScopeStore<'a> {
 
     pub(crate) fn has_memory_state(&self) -> Result<bool> {
         Ok(self.memory_md_path()?.is_file()
-            || !list_markdown_files(&self.memories_dir()?, self.scope)?.is_empty())
+            || !list_markdown_files(self.store.paths(), self.scope)?.is_empty())
     }
 
     pub(crate) fn lock(&self) -> Result<FileLock> {

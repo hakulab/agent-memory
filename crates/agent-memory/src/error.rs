@@ -45,7 +45,7 @@ pub enum Error {
     UnsupportedSchemaVersion(u32),
 
     /// Consolidation lock is already held by another process.
-    #[error("consolidation lock is already held: {} (AGENT_MEMORY_DIR)", display_path(.0))]
+    #[error("consolidation lock is already held: {} (override: AGENT_MEMORY_DIR)", display_path(.0))]
     LockContended(PathBuf),
 
     /// Store or cache directory could not be resolved.
@@ -69,16 +69,24 @@ pub enum Error {
     Sqlite(#[from] rusqlite::Error),
 
     /// A storage operation failed at a configured path.
-    #[error("failed to {operation} {path} ({override_name}): {source}")]
+    #[error("failed to {operation} {path} (override: {override_name}): {source}")]
     Storage {
+        /// Operation that failed.
         operation: &'static str,
+        /// Display text for the attempted path or copy endpoints, with the home directory redacted.
         path: String,
+        /// Display text naming the environment variables that control the affected paths.
         override_name: &'static str,
+        /// Underlying I/O failure with any embedded temporary path removed.
         #[source]
         source: io::Error,
     },
 
-    /// Filesystem I/O failed.
+    /// Writing or flushing a CLI result failed.
+    #[error("failed to write command result to stdout: {0}")]
+    Stdout(#[source] io::Error),
+
+    /// Other I/O failed.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
 }
@@ -113,9 +121,9 @@ pub(crate) fn storage_error(
 }
 
 pub(crate) fn display_path(path: &Path) -> String {
-    if let Some(home) = env::var_os("HOME").filter(|value| !value.is_empty())
+    if let Some(home) = env::home_dir().filter(|path| !path.as_os_str().is_empty())
         && let Some(relative) = path.strip_prefix(&home).ok().or_else(|| {
-            let canonical = Path::new(&home).canonicalize().ok()?;
+            let canonical = home.canonicalize().ok()?;
             path.strip_prefix(canonical).ok()
         })
     {

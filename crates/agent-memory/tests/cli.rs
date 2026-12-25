@@ -715,21 +715,40 @@ fn dream_preflight_runs_backup_and_renders_graduation_targets() {
 
 #[test]
 fn dream_preflight_reports_redacted_lock_and_backup_failures() {
-    for (target, operation) in [("consolidate.lock", "open"), ("backups", "create")] {
+    for (directory, target, operation, override_name) in [
+        (
+            "project-store",
+            "consolidate.lock",
+            "open",
+            "AGENT_MEMORY_DIR",
+        ),
+        ("project-store", "backups", "create", "AGENT_MEMORY_DIR"),
+        (
+            "data/agent-memory/global",
+            ".store.lock",
+            "open",
+            "XDG_DATA_HOME",
+        ),
+    ] {
         let env = TestEnv::new();
-        let store = env.project_store();
-        fs::create_dir(&store).unwrap();
+        let store = env.temp.path().join(directory);
+        fs::create_dir_all(&store).unwrap();
         fs::write(store.join("MEMORY.md"), "Private memory contents").unwrap();
         let blocked = store.join(target);
-        if target == "consolidate.lock" {
-            fs::create_dir(blocked).unwrap();
-        } else {
+        if target == "backups" {
             fs::write(blocked, "").unwrap();
+        } else {
+            fs::create_dir(blocked).unwrap();
         }
+        let home = if target == "consolidate.lock" {
+            env.work_dir().join("..")
+        } else {
+            env.temp.path().to_owned()
+        };
 
         let output = env
             .command(&["dream", "--preflight", "--json"])
-            .env("HOME", env.temp.path())
+            .env("HOME", home)
             .output()
             .unwrap();
         assert_eq!(output.status.code(), Some(1), "{target}: {output:?}");
@@ -738,10 +757,10 @@ fn dream_preflight_reports_redacted_lock_and_backup_failures() {
         let message = error["error"].as_str().unwrap();
         assert!(message.contains(operation), "{target}: {message}");
         assert!(
-            message.contains(&format!("~/project-store/{target}")),
+            message.contains(&format!("~/{directory}/{target}")),
             "{message}"
         );
-        assert!(message.contains("AGENT_MEMORY_DIR"), "{target}: {message}");
+        assert!(message.contains(override_name), "{target}: {message}");
         assert!(
             !message.contains(env.temp.path().to_str().unwrap()),
             "{target}: {message}"

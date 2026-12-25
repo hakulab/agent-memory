@@ -373,7 +373,7 @@ pub fn run(cli: Cli) -> Result<()> {
     match cli.command {
         Command::Resolve => commands::resolve(&ctx),
         Command::List(args) => commands::list(&ctx, &args),
-        Command::Read(args) => commands::read(&ctx, args),
+        Command::Read(args) => commands::read(&ctx, &args),
         Command::Write(args) => commands::write(&ctx, args),
         Command::Delete(args) => commands::delete(&ctx, args),
         Command::Search(args) => commands::search(&ctx, args),

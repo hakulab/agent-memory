@@ -237,5 +237,5 @@ fn select_cache_target(
 }
 
 fn has_markdown_files(paths: &StorePaths, scope: MemoryScope) -> Result<bool> {
-    Ok(!list_markdown_files(&paths.memories_dir(scope)?, scope)?.is_empty())
+    Ok(!list_markdown_files(paths, scope)?.is_empty())
 }

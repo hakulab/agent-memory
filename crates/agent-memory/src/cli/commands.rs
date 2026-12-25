@@ -89,13 +89,12 @@ pub(super) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
     output::print_or_json(filtered.as_slice(), ctx.json, output::format_list)
 }
 
-pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
+pub(super) fn read(ctx: &CliContext, args: &ReadArgs) -> Result<()> {
     if args.raw && ctx.json {
         return Err(Error::InvalidArgument(
             "--raw cannot be combined with --json".to_owned(),
         ));
     }
-    validate_slug(&args.slug)?;
 
     let store = Store::from_paths(ctx.paths.clone());
     let scope = match args.scope {
@@ -104,24 +103,7 @@ pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     };
 
     if args.raw {
-        let path = ctx.paths.memory_file(scope, &args.slug)?;
-        let raw = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Err(Error::NotFound {
-                    slug: args.slug,
-                    scope: Some(scope),
-                });
-            }
-            Err(err) => {
-                return Err(storage_error(
-                    "read memory",
-                    &path,
-                    scope.directory_override(),
-                    err,
-                ));
-            }
-        };
+        let raw = store.scope(scope).read_raw(&args.slug)?;
         return output::write_stdout(format_args!("{raw}"));
     }
 

@@ -121,7 +121,7 @@ pub fn inspect_scope_health(
     let mut oversized_memories = Vec::new();
     let mut corrupt_files = Vec::new();
 
-    for entry in list_markdown_files(&paths.memories_dir(scope)?, scope)? {
+    for entry in list_markdown_files(paths, scope)? {
         let raw = match fs::read_to_string(&entry.path) {
             Ok(text) => text,
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
@@ -281,8 +281,7 @@ pub fn create_backup(
         }
         let _lock = store.scope(target_scope).lock()?;
         let memory_md = store.paths().memory_md(target_scope)?;
-        let memory_files =
-            list_markdown_files(&store.paths().memories_dir(target_scope)?, target_scope)?;
+        let memory_files = list_markdown_files(store.paths(), target_scope)?;
         let has_memory_md = memory_md.is_file();
 
         if !has_memory_md && memory_files.is_empty() {
