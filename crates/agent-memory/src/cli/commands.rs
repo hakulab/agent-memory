@@ -16,7 +16,7 @@ use crate::config::{AdvisoryConfig, load_config};
 use crate::dream::{
     DreamPreflightOptions, ScopeHealth, StoreHealthSnapshot, complete_dream, run_preflight,
 };
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, storage_error};
 use crate::hooks::{HookEvent, handle_hook, parse_cwd_from_stdin, parse_event_from_stdin};
 use crate::index::{MemoryIndex, SearchQuery, SyncReport};
 use crate::markdown::{slugify, validate_slug};
@@ -89,13 +89,12 @@ pub(super) fn list(ctx: &CliContext, args: &ListArgs) -> Result<()> {
     output::print_or_json(filtered.as_slice(), ctx.json, output::format_list)
 }
 
-pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
+pub(super) fn read(ctx: &CliContext, args: &ReadArgs) -> Result<()> {
     if args.raw && ctx.json {
         return Err(Error::InvalidArgument(
             "--raw cannot be combined with --json".to_owned(),
         ));
     }
-    validate_slug(&args.slug)?;
 
     let store = Store::from_paths(ctx.paths.clone());
     let scope = match args.scope {
@@ -104,19 +103,8 @@ pub(super) fn read(ctx: &CliContext, args: ReadArgs) -> Result<()> {
     };
 
     if args.raw {
-        let path = ctx.paths.memory_file(scope, &args.slug)?;
-        let raw = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(err) if err.kind() == io::ErrorKind::NotFound => {
-                return Err(Error::NotFound {
-                    slug: args.slug,
-                    scope: Some(scope),
-                });
-            }
-            Err(err) => return Err(err.into()),
-        };
-        print!("{raw}");
-        return Ok(());
+        let raw = store.scope(scope).read_raw(&args.slug)?;
+        return output::write_stdout(format_args!("{raw}"));
     }
 
     let memory = store.get(scope, &args.slug)?;
@@ -358,7 +346,12 @@ fn inspect_cache_db(path: &Path) -> Result<CacheDbStatus> {
             exists: false,
             size_bytes: 0,
         }),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(storage_error(
+            "inspect cache",
+            path,
+            "AGENT_MEMORY_CACHE_DIR",
+            err,
+        )),
     }
 }
 

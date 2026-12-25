@@ -69,6 +69,13 @@ impl MemoryScope {
             Self::User => "user",
         }
     }
+
+    pub(crate) const fn directory_override(self) -> &'static str {
+        match self {
+            Self::Project => "AGENT_MEMORY_DIR",
+            Self::User => "XDG_DATA_HOME",
+        }
+    }
 }
 
 impl fmt::Display for MemoryScope {

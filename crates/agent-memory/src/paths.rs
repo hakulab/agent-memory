@@ -10,7 +10,7 @@ use etcetera::BaseStrategy as _;
 use etcetera::base_strategy::Xdg;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, display_path};
 use crate::fs_util::{git_stdout, sha256_prefix};
 use crate::markdown::slugify;
 use crate::model::MemoryScope;
@@ -427,7 +427,7 @@ fn resolve_project_key(cwd: &Path) -> Result<ProjectKey> {
     }
 
     let canonical = fs::canonicalize(cwd).map_err(|err| {
-        let cwd_display = cwd.display();
+        let cwd_display = display_path(cwd);
         Error::PathResolution(format!("failed to canonicalize {cwd_display}: {err}"))
     })?;
     let label = dir_label(&canonical);

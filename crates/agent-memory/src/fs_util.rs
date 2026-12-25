@@ -10,7 +10,9 @@ use std::time::UNIX_EPOCH;
 use sha2::{Digest as _, Sha256};
 use tempfile::NamedTempFile;
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, storage_error};
+use crate::model::MemoryScope;
+use crate::paths::StorePaths;
 
 /// A Markdown file discovered in a memories directory.
 pub(crate) struct MarkdownEntry {
@@ -30,9 +32,10 @@ pub(crate) struct FileLock {
 
 impl FileLock {
     /// Acquires an exclusive advisory lock on `path`, blocking until available.
-    pub(crate) fn acquire_blocking(path: &Path) -> Result<Self> {
-        let file = open_lock_file(path)?;
-        file.lock()?;
+    pub(crate) fn acquire_blocking(path: &Path, override_name: &'static str) -> Result<Self> {
+        let file = open_lock_file(path, override_name)?;
+        file.lock()
+            .map_err(|err| storage_error("acquire lock", path, override_name, err))?;
         Ok(Self {
             file,
             path: path.to_path_buf(),
@@ -40,15 +43,17 @@ impl FileLock {
     }
 
     /// Attempts a non-blocking exclusive advisory lock on `path`.
-    pub(crate) fn try_acquire(path: &Path) -> Result<Self> {
-        let file = open_lock_file(path)?;
+    pub(crate) fn try_acquire(path: &Path, override_name: &'static str) -> Result<Self> {
+        let file = open_lock_file(path, override_name)?;
         match file.try_lock() {
             Ok(()) => Ok(Self {
                 file,
                 path: path.to_path_buf(),
             }),
             Err(TryLockError::WouldBlock) => Err(Error::LockContended(path.to_path_buf())),
-            Err(TryLockError::Error(err)) => Err(Error::Io(err)),
+            Err(TryLockError::Error(err)) => {
+                Err(storage_error("acquire lock", path, override_name, err))
+            }
         }
     }
 
@@ -67,36 +72,48 @@ impl Drop for FileLock {
 }
 
 /// Writes `content` to `path` atomically via a sibling temporary file and rename.
-pub(crate) fn atomic_write(path: &Path, content: &[u8]) -> Result<()> {
-    let temp = write_temp_file(path, content)?;
-    temp.persist(path).map_err(|err| err.error)?;
+pub(crate) fn atomic_write(path: &Path, content: &[u8], scope: MemoryScope) -> Result<()> {
+    let temp = write_temp_file(path, content, scope)?;
+    temp.persist(path).map_err(|err| {
+        storage_error("replace file", path, scope.directory_override(), err.error)
+    })?;
     Ok(())
 }
 
 /// Atomically creates `path` with `content`, returning [`Error::AlreadyExists`] if it exists.
-pub(crate) fn atomic_create_new(path: &Path, content: &[u8], slug: &str) -> Result<()> {
-    let temp = write_temp_file(path, content)?;
+pub(crate) fn atomic_create_new(
+    path: &Path,
+    content: &[u8],
+    slug: &str,
+    scope: MemoryScope,
+) -> Result<()> {
+    let temp = write_temp_file(path, content, scope)?;
     temp.persist_noclobber(path).map_err(|err| {
         if err.error.kind() == io::ErrorKind::AlreadyExists {
             Error::AlreadyExists(slug.to_owned())
         } else {
-            Error::Io(err.error)
+            storage_error("create memory", path, scope.directory_override(), err.error)
         }
     })?;
     Ok(())
 }
 
-/// Lists all `.md` files directly inside `dir`, returning an empty list when `dir` is missing.
-pub(crate) fn list_markdown_files(dir: &Path) -> Result<Vec<MarkdownEntry>> {
-    let entries = match fs::read_dir(dir) {
+/// Lists Markdown files in the scope's memories directory, returning an empty list if absent.
+pub(crate) fn list_markdown_files(
+    paths: &StorePaths,
+    scope: MemoryScope,
+) -> Result<Vec<MarkdownEntry>> {
+    let dir = paths.memories_dir(scope)?;
+    let list_error = |err| storage_error("list memories in", &dir, scope.directory_override(), err);
+    let entries = match fs::read_dir(&dir) {
         Ok(iter) => iter,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(err) => return Err(err.into()),
+        Err(err) => return Err(list_error(err)),
     };
 
     let mut files = Vec::new();
     for entry in entries {
-        let entry = entry?;
+        let entry = entry.map_err(list_error)?;
         let path = entry.path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("md") {
             continue;
@@ -107,7 +124,14 @@ pub(crate) fn list_markdown_files(dir: &Path) -> Result<Vec<MarkdownEntry>> {
         let metadata = match fs::metadata(&path) {
             Ok(meta) => meta,
             Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-            Err(err) => return Err(err.into()),
+            Err(err) => {
+                return Err(storage_error(
+                    "inspect memory",
+                    &path,
+                    scope.directory_override(),
+                    err,
+                ));
+            }
         };
         if !metadata.is_file() {
             continue;
@@ -139,7 +163,7 @@ pub(crate) fn sha256_prefix(bytes: &[u8], len: usize) -> String {
 }
 
 /// Returns the file modification time in nanoseconds since the Unix epoch.
-pub(crate) fn mtime_ns(meta: &Metadata) -> Result<i64> {
+pub(crate) fn mtime_ns(meta: &Metadata) -> io::Result<i64> {
     let modified = meta.modified()?;
     match modified.duration_since(UNIX_EPOCH) {
         Ok(dur) => Ok(i64::try_from(dur.as_nanos()).unwrap_or(i64::MAX)),
@@ -174,29 +198,41 @@ pub(crate) fn git_stdout(cwd: &Path, args: &[&str]) -> Option<String> {
     }
 }
 
-fn open_lock_file(path: &Path) -> Result<File> {
+fn open_lock_file(path: &Path, override_name: &'static str) -> Result<File> {
     if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        fs::create_dir_all(parent)?;
+        fs::create_dir_all(parent)
+            .map_err(|err| storage_error("create lock directory", parent, override_name, err))?;
     }
 
-    Ok(OpenOptions::new()
+    OpenOptions::new()
         .create(true)
         .read(true)
         .write(true)
         .truncate(false)
-        .open(path)?)
+        .open(path)
+        .map_err(|err| storage_error("open lock file", path, override_name, err))
 }
 
-fn write_temp_file(path: &Path, content: &[u8]) -> Result<NamedTempFile> {
+fn write_temp_file(path: &Path, content: &[u8], scope: MemoryScope) -> Result<NamedTempFile> {
     let parent = path
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
+    let override_name = scope.directory_override();
+    fs::create_dir_all(parent)
+        .map_err(|err| storage_error("create directory", parent, override_name, err))?;
 
-    let mut temp = NamedTempFile::new_in(parent)?;
-    temp.write_all(content)?;
-    temp.as_file().sync_all()?;
+    // Keep only the error kind so the full path cannot bypass home redaction.
+    let mut temp = NamedTempFile::new_in(parent).map_err(|err| {
+        let source = io::Error::from(err.kind());
+        storage_error("create temporary file for", path, override_name, source)
+    })?;
+    temp.as_file_mut()
+        .write_all(content)
+        .map_err(|err| storage_error("write temporary file for", path, override_name, err))?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|err| storage_error("sync temporary file for", path, override_name, err))?;
     Ok(temp)
 }
 
@@ -214,10 +250,10 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let path = temp.path().join("nested").join("note.md");
 
-        atomic_write(&path, b"first").unwrap();
+        atomic_write(&path, b"first", MemoryScope::Project).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "first");
 
-        atomic_write(&path, b"second").unwrap();
+        atomic_write(&path, b"second", MemoryScope::Project).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), "second");
     }
 
@@ -226,8 +262,8 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let path = temp.path().join("memories").join("entry.md");
 
-        atomic_create_new(&path, b"original", "entry").unwrap();
-        let duplicate = atomic_create_new(&path, b"replacement", "entry");
+        atomic_create_new(&path, b"original", "entry", MemoryScope::Project).unwrap();
+        let duplicate = atomic_create_new(&path, b"replacement", "entry", MemoryScope::Project);
 
         assert!(matches!(duplicate, Err(Error::AlreadyExists(slug)) if slug == "entry"));
         assert_eq!(fs::read_to_string(&path).unwrap(), "original");
@@ -239,12 +275,17 @@ mod tests {
         let temp = TempDir::new().unwrap();
         let target = temp.path().join("external.md");
         fs::write(&target, b"hello").unwrap();
-        let dir = temp.path().join("memories");
+        let paths = StorePaths {
+            project: None,
+            global_dir: temp.path().to_path_buf(),
+            cache_db: temp.path().join("index.sqlite"),
+        };
+        let dir = paths.memories_dir(MemoryScope::User).unwrap();
         fs::create_dir_all(&dir).unwrap();
         symlink(&target, dir.join("linked.md")).unwrap();
         symlink(temp.path().join("missing.md"), dir.join("dangling.md")).unwrap();
 
-        let entries = list_markdown_files(&dir).unwrap();
+        let entries = list_markdown_files(&paths, MemoryScope::User).unwrap();
 
         assert_eq!(entries.len(), 1);
         assert_eq!(entries[0].slug, "linked");

@@ -102,8 +102,8 @@ agent-memory index --rebuild
 
 `agent-memory dream --preflight` coordinates safe consolidation:
 
-1. Acquires `consolidate.lock` for the duration of preflight so concurrent `dream --preflight` and `dream --complete` calls cannot race, then drops the lock before returning (skipped under `--dry-run`).
-2. Writes a pre-consolidation snapshot into `backups/` and prunes older snapshots beyond `dream.backup_keep`.
+1. Acquires `consolidate.lock` for the duration of preflight if that file already exists or the project has memory files or `dream-state.json`. User memory files also trigger locking when the user scope is included. A dry run skips the lock and backup.
+2. With the lock held and `dream.backup_keep` above zero, snapshots any `MEMORY.md` and `memories/*.md` files in the selected scopes under `backups/`. It prunes older snapshots beyond the configured limit only after creating a snapshot.
 3. Runs deterministic oversized topic file detection and store health checks.
 4. Emits deterministic preflight telemetry summarizing store health, backup location, oversized topic files, and `[[graduation.targets]]`, followed by a one-line pointer to the bundled `memory-dream` skill. The skill owns the consolidation workflow, read-only transcript inspection, shrink-or-hold pruning rules, and `dream --complete` completion step.
 

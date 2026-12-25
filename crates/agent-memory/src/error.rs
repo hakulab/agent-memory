@@ -1,6 +1,8 @@
 //! Error types for memory store and search index operations.
 
-use std::path::PathBuf;
+use std::env;
+use std::io;
+use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
@@ -43,7 +45,7 @@ pub enum Error {
     UnsupportedSchemaVersion(u32),
 
     /// Consolidation lock is already held by another process.
-    #[error("consolidation lock is already held: {0}")]
+    #[error("consolidation lock is already held: {} (override: AGENT_MEMORY_DIR)", display_path(.0))]
     LockContended(PathBuf),
 
     /// Store or cache directory could not be resolved.
@@ -66,9 +68,27 @@ pub enum Error {
     #[error("sqlite error: {0}")]
     Sqlite(#[from] rusqlite::Error),
 
-    /// Filesystem I/O failed.
+    /// A storage operation failed at a configured path.
+    #[error("failed to {operation} {path} (override: {override_name}): {source}")]
+    Storage {
+        /// Operation that failed.
+        operation: &'static str,
+        /// Display text for the attempted path or copy endpoints, with the home directory redacted.
+        path: String,
+        /// Display text naming the environment variables that control the affected paths.
+        override_name: &'static str,
+        /// Underlying I/O failure with any embedded temporary path removed.
+        #[source]
+        source: io::Error,
+    },
+
+    /// Writing or flushing a CLI result failed.
+    #[error("failed to write command result to stdout: {0}")]
+    Stdout(#[source] io::Error),
+
+    /// Other I/O failed.
     #[error("io error: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] io::Error),
 }
 
 impl From<serde_saphyr::Error> for Error {
@@ -85,6 +105,32 @@ impl From<serde_saphyr::SerializeError> for Error {
 
 /// Result alias using [`enum@Error`].
 pub type Result<T> = std::result::Result<T, Error>;
+
+pub(crate) fn storage_error(
+    operation: &'static str,
+    path: &Path,
+    override_name: &'static str,
+    source: io::Error,
+) -> Error {
+    Error::Storage {
+        operation,
+        path: display_path(path),
+        override_name,
+        source,
+    }
+}
+
+pub(crate) fn display_path(path: &Path) -> String {
+    if let Some(home) = env::home_dir().filter(|path| !path.as_os_str().is_empty())
+        && let Some(relative) = path.strip_prefix(&home).ok().or_else(|| {
+            let canonical = home.canonicalize().ok()?;
+            path.strip_prefix(canonical).ok()
+        })
+    {
+        return Path::new("~").join(relative).display().to_string();
+    }
+    path.display().to_string()
+}
 
 fn format_not_found(scope: Option<MemoryScope>, slug: &str) -> String {
     match scope {

@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, storage_error};
 use crate::paths::{PathEnv, StorePaths};
 
 /// Default minimum hours elapsed between automatic dream nudges.
@@ -242,21 +242,28 @@ pub fn load_config_from_paths(global: Option<&Path>, overrides: &[&Path]) -> Res
     let mut config = Config::default();
 
     if let Some(path) = global {
-        apply_overlay_file(&mut config, path)?;
+        apply_overlay_file(&mut config, path, "XDG_CONFIG_HOME")?;
     }
     for path in overrides {
-        apply_overlay_file(&mut config, path)?;
+        apply_overlay_file(&mut config, path, "AGENT_MEMORY_DIR")?;
     }
 
     config.validate()?;
     Ok(config)
 }
 
-fn apply_overlay_file(config: &mut Config, path: &Path) -> Result<()> {
+fn apply_overlay_file(config: &mut Config, path: &Path, override_name: &'static str) -> Result<()> {
     let raw = match fs::read_to_string(path) {
         Ok(content) => content,
         Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(err) => return Err(err.into()),
+        Err(err) => {
+            return Err(storage_error(
+                "read configuration",
+                path,
+                override_name,
+                err,
+            ));
+        }
     };
 
     let overlay: PartialConfig = toml::from_str(&raw)?;

@@ -1,13 +1,14 @@
 //! Human-readable and JSON formatters for CLI output.
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
+use std::io::{self, Write as _};
 
 use indoc::{formatdoc, writedoc};
 use serde::Serialize;
 
 use crate::cli::commands::{IndexOutput, ScopeStatus, StatusOutput};
 use crate::dream::{DreamPreflightReport, format_oversized_label};
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::hooks::{HookOutcome, format_hook_output};
 use crate::index::SearchHit;
 use crate::model::{DeleteOutput, Memory};
@@ -24,8 +25,7 @@ pub(super) fn print_or_json<T: Serialize + ?Sized>(
     }
 
     let formatted = format(value);
-    print!("{formatted}");
-    Ok(())
+    write_stdout(format_args!("{formatted}"))
 }
 
 pub(super) fn print_hook(outcome: &HookOutcome, json: bool) -> Result<()> {
@@ -35,9 +35,18 @@ pub(super) fn print_hook(outcome: &HookOutcome, json: bool) -> Result<()> {
 
     let formatted = format_hook_output(outcome)?;
     if !formatted.is_empty() {
-        println!("{formatted}");
+        write_stdout(format_args!("{formatted}\n"))?;
     }
     Ok(())
+}
+
+pub(super) fn write_stdout(args: fmt::Arguments<'_>) -> Result<()> {
+    let mut stdout = io::stdout().lock();
+    match stdout.write_fmt(args).and_then(|()| stdout.flush()) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        Err(err) => Err(Error::Stdout(err)),
+    }
 }
 
 pub(super) fn format_resolve(paths: &StorePaths) -> String {
@@ -229,8 +238,7 @@ pub(super) fn format_status(status: &StatusOutput) -> String {
 
 fn print_json<T: Serialize + ?Sized>(value: &T) -> Result<()> {
     let rendered = serde_json::to_string_pretty(value)?;
-    println!("{rendered}");
-    Ok(())
+    write_stdout(format_args!("{rendered}\n"))
 }
 
 fn write_scope_status(
